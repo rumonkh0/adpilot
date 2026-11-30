@@ -1,0 +1,657 @@
+// AdPilot — Prisma schema (MVP)
+// Place at: apps/api/prisma/schema.prisma
+// Rules: money = BigInt micros + currency (never Float). Dates = UTC, account timezone stored separately.
+// Note: For Prisma 7+, datasource url moves to prisma.config.ts if upgrading beyond Prisma 6.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── ENUMS ─────────────────────────
+
+enum Platform {
+  GOOGLE
+  META
+}
+
+enum Mode {
+  DEMO
+  SANDBOX
+  LIVE
+}
+
+enum ConnectionStatus {
+  PENDING
+  HEALTHY
+  DEGRADED
+  FAILED
+  EXPIRED
+}
+
+enum EntityType {
+  ACCOUNT
+  CAMPAIGN
+  AD_GROUP // Google Ad Group / Meta Ad Set
+  AD
+  KEYWORD
+}
+
+enum EntityStatus {
+  ACTIVE
+  PAUSED
+  REMOVED
+  ARCHIVED
+  PENDING_REVIEW
+  DISAPPROVED
+}
+
+enum BreakdownType {
+  DEVICE
+  PLACEMENT
+  AGE_GENDER
+  COUNTRY
+  REGION
+  HOUR_OF_DAY
+  DAY_OF_WEEK
+  HOUR_X_DAY // value = "mon|14"
+  NETWORK
+}
+
+enum CreativeType {
+  RSA // Google responsive search ad
+  PMAX_ASSET_GROUP
+  IMAGE
+  VIDEO
+  CAROUSEL
+}
+
+enum DraftKind {
+  CAMPAIGN
+  AD_GROUP
+  AD
+  BUDGET_CHANGE
+  STATUS_CHANGE
+}
+
+enum DraftStatus {
+  DRAFT
+  VALIDATED
+  PENDING_APPROVAL
+  APPROVED
+  PUBLISHED // created on platform, still PAUSED
+  ACTIVATED // explicitly turned on
+  REJECTED
+  FAILED
+}
+
+enum AuditOutcome {
+  SUCCESS
+  BLOCKED // guardrail refused
+  FAILED
+}
+
+enum SyncJob {
+  ACCOUNTS
+  STRUCTURE // campaigns, ad groups, ads, creatives
+  METRICS_DAILY
+  BREAKDOWNS
+  SEARCH_TERMS
+  QUALITY
+}
+
+enum SyncStatus {
+  RUNNING
+  SUCCESS
+  PARTIAL
+  FAILED
+}
+
+enum GuardrailScope {
+  GLOBAL
+  PLATFORM
+  ACCOUNT
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+enum TouchType {
+  CLICK
+  VIEW
+}
+
+// ───────────────────── CONNECTIONS & ACCOUNTS ─────────────────────
+
+model Connection {
+  id                   String           @id @default(uuid())
+  platform             Platform
+  mode                 Mode             @default(DEMO)
+  label                String
+  encryptedCredentials String? // AES-256-GCM payload (base64). null in DEMO
+  keyVersion           Int              @default(1)
+  status               ConnectionStatus @default(PENDING)
+  grantedScopes        Json? // e.g. ["ads_read","ads_management"]
+  accessLevel          String? // Google: TEST/BASIC/STANDARD
+  lastCheckedAt        DateTime?        @db.Timestamptz(3)
+  lastError            String?
+  tokenExpiresAt       DateTime?        @db.Timestamptz(3)
+  createdAt            DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime         @updatedAt @db.Timestamptz(3)
+
+  adAccounts  AdAccount[]
+  syncRuns    SyncRun[]
+  syncCursors SyncCursor[]
+
+  @@unique([platform, label])
+  @@map("connections")
+}
+
+model AdAccount {
+  id           String       @id @default(uuid())
+  connectionId String
+  platform     Platform
+  externalId   String // Google customer id / Meta act_xxx
+  name         String
+  currency     String // ISO 4217
+  timezone     String // IANA, e.g. "Asia/Dhaka"
+  status       EntityStatus @default(ACTIVE)
+  managerId    String? // Google MCC id
+  createdAt    DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime     @updatedAt @db.Timestamptz(3)
+
+  connection   Connection        @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  campaigns    Campaign[]
+  creatives    Creative[]
+  metricsDaily MetricDaily[]
+  breakdowns   MetricBreakdown[]
+  drafts       Draft[]
+  policies     GuardrailPolicy[]
+
+  @@unique([platform, externalId])
+  @@index([connectionId])
+  @@map("ad_accounts")
+}
+
+// ───────────────────── STRUCTURE ─────────────────────
+
+model Campaign {
+  id                String       @id @default(uuid())
+  accountId         String
+  platform          Platform
+  externalId        String
+  name              String
+  objective         String? // Meta objective / Google advertising_channel_type
+  channelType       String? // SEARCH, PERFORMANCE_MAX, VIDEO, ...
+  status            EntityStatus @default(PAUSED)
+  dailyBudgetMicros BigInt?
+  biddingStrategy   String?
+  startDate         DateTime?    @db.Date
+  endDate           DateTime?    @db.Date
+  raw               Json? // Key portion of platform raw response (for debugging)
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+
+  account          AdAccount         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  adGroups         AdGroup[]
+  searchTerms      SearchTerm[]
+  negativeKeywords NegativeKeyword[]
+  auctionInsights  AuctionInsight[]
+
+  @@unique([accountId, externalId])
+  @@index([accountId, status])
+  @@map("campaigns")
+}
+
+model AdGroup {
+  id                String       @id @default(uuid())
+  campaignId        String
+  platform          Platform
+  externalId        String
+  name              String
+  status            EntityStatus @default(PAUSED)
+  targeting         Json? // audience, geo, age, placements
+  dailyBudgetMicros BigInt? // Meta ad set budget
+  bidAmountMicros   BigInt?
+  learningStatus    String? // Meta: LEARNING / LEARNING_LIMITED / ACTIVE
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+
+  campaign    Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  ads         Ad[]
+  keywords    Keyword[]
+  searchTerms SearchTerm[]
+
+  @@unique([campaignId, externalId])
+  @@map("ad_groups")
+}
+
+model Creative {
+  id           String       @id @default(uuid())
+  accountId    String
+  platform     Platform
+  externalId   String?
+  type         CreativeType
+  name         String
+  headline     String?
+  body         String?
+  callToAction String?
+  landingUrl   String?
+  mediaUrl     String?
+  thumbnailUrl String?
+  assets       Json? // RSA: [{text, pinned, performanceLabel: BEST|GOOD|LOW}]
+  createdAt    DateTime     @default(now()) @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  ads     Ad[]
+
+  @@index([accountId])
+  @@map("creatives")
+}
+
+model Ad {
+  id                String       @id @default(uuid())
+  adGroupId         String
+  creativeId        String?
+  platform          Platform
+  externalId        String
+  name              String
+  status            EntityStatus @default(PAUSED)
+  // Meta quality rankings (latest snapshot)
+  qualityRanking    String?
+  engagementRanking String?
+  conversionRanking String?
+  disapprovalReason String?
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+
+  adGroup  AdGroup   @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+  creative Creative? @relation(fields: [creativeId], references: [id], onDelete: SetNull)
+
+  @@unique([adGroupId, externalId])
+  @@map("ads")
+}
+
+model Keyword {
+  id                    String       @id @default(uuid())
+  adGroupId             String
+  externalId            String
+  text                  String
+  matchType             String // EXACT | PHRASE | BROAD
+  status                EntityStatus @default(ACTIVE)
+  qualityScore          Int?
+  expectedCtr           String? // BELOW_AVERAGE | AVERAGE | ABOVE_AVERAGE
+  adRelevance           String?
+  landingPageExperience String?
+  avgCpcMicros          BigInt?
+  updatedAt             DateTime     @updatedAt @db.Timestamptz(3)
+
+  adGroup AdGroup @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+
+  @@unique([adGroupId, externalId])
+  @@map("keywords")
+}
+
+model NegativeKeyword {
+  id         String   @id @default(uuid())
+  campaignId String
+  externalId String?
+  text       String
+  matchType  String
+  source     String   @default("manual") // manual | search_term_report
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, text, matchType])
+  @@map("negative_keywords")
+}
+
+// ───────────────────── FACT TABLES (MOST CRITICAL) ─────────────────────
+
+// One row = one entity's daily total performance.
+// entityId is polymorphic (internal id), so no FK; campaignId is denormalized for fast filtering.
+model MetricDaily {
+  id         String     @id @default(uuid())
+  accountId  String
+  platform   Platform
+  entityType EntityType
+  entityId   String
+  campaignId String?
+  date       DateTime   @db.Date // Day in account timezone
+  currency   String
+
+  impressions           Int     @default(0)
+  clicks                Int     @default(0)
+  costMicros            BigInt  @default(0)
+  conversions           Decimal @default(0) @db.Decimal(18, 4)
+  conversionValueMicros BigInt  @default(0)
+
+  // Meta-specific
+  reach        Int?
+  frequency    Decimal? @db.Decimal(8, 4)
+  videoViews3s Int?
+  thruPlays    Int?
+  videoP25     Int?
+  videoP50     Int?
+  videoP75     Int?
+  videoP100    Int?
+
+  // Google-specific
+  impressionShare Decimal? @db.Decimal(6, 4)
+  lostIsBudget    Decimal? @db.Decimal(6, 4)
+  lostIsRank      Decimal? @db.Decimal(6, 4)
+
+  syncedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  // Foundation for idempotent upsert: INSERT ... ON CONFLICT (platform, entityType, entityId, date)
+  @@unique([platform, entityType, entityId, date])
+  @@index([accountId, date])
+  @@index([campaignId, date])
+  @@index([entityType, entityId, date])
+  @@map("metrics_daily")
+}
+
+model MetricBreakdown {
+  id                    String        @id @default(uuid())
+  accountId             String
+  platform              Platform
+  entityType            EntityType
+  entityId              String
+  campaignId            String?
+  date                  DateTime      @db.Date
+  breakdownType         BreakdownType
+  breakdownValue        String // "mobile", "reels", "25-34|female", "BD-Dhaka", "mon|14"
+  impressions           Int           @default(0)
+  clicks                Int           @default(0)
+  costMicros            BigInt        @default(0)
+  conversions           Decimal       @default(0) @db.Decimal(18, 4)
+  conversionValueMicros BigInt        @default(0)
+  syncedAt              DateTime      @default(now()) @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([platform, entityType, entityId, date, breakdownType, breakdownValue])
+  @@index([accountId, breakdownType, date])
+  @@index([campaignId, breakdownType, date])
+  @@map("metrics_breakdown")
+}
+
+model SearchTerm {
+  id                    String   @id @default(uuid())
+  campaignId            String
+  adGroupId             String
+  date                  DateTime @db.Date
+  term                  String
+  matchType             String
+  impressions           Int      @default(0)
+  clicks                Int      @default(0)
+  costMicros            BigInt   @default(0)
+  conversions           Decimal  @default(0) @db.Decimal(18, 4)
+  conversionValueMicros BigInt   @default(0)
+  syncedAt              DateTime @default(now()) @db.Timestamptz(3)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  adGroup  AdGroup  @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+
+  @@unique([adGroupId, term, matchType, date])
+  @@index([campaignId, date])
+  @@index([term])
+  @@map("search_terms")
+}
+
+model AuctionInsight {
+  id               String   @id @default(uuid())
+  campaignId       String
+  date             DateTime @db.Date
+  competitorDomain String
+  impressionShare  Decimal  @db.Decimal(6, 4)
+  overlapRate      Decimal  @db.Decimal(6, 4)
+  outrankingShare  Decimal  @db.Decimal(6, 4)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, date, competitorDomain])
+  @@map("auction_insights")
+}
+
+// ───────────────────── FIRST-PARTY BUSINESS DATA (Blended ROAS, nCAC, Dedup) ─────────────────────
+
+model Customer {
+  id                 String    @id @default(uuid())
+  externalId         String    @unique
+  firstOrderAt       DateTime? @db.Timestamptz(3)
+  acquisitionChannel String? // google_ads | meta_ads | organic | direct | ...
+  country            String?
+
+  orders Order[]
+
+  @@map("customers")
+}
+
+model Order {
+  id            String   @id @default(uuid())
+  externalId    String   @unique
+  customerId    String
+  orderedAt     DateTime @db.Timestamptz(3)
+  revenueMicros BigInt
+  currency      String
+  isNewCustomer Boolean  @default(false)
+  utmSource     String?
+  utmCampaign   String?
+
+  customer    Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  touchpoints TouchPoint[]
+
+  @@index([orderedAt])
+  @@map("orders")
+}
+
+model TouchPoint {
+  id         String    @id @default(uuid())
+  orderId    String
+  channel    String // google_ads | meta_ads | organic | email | direct
+  platform   Platform?
+  campaignId String?
+  touchType  TouchType @default(CLICK)
+  touchedAt  DateTime  @db.Timestamptz(3)
+  position   Int // Touch index in the customer journey
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, position])
+  @@map("touchpoints")
+}
+
+// ───────────────────── PHASE 2 (Optional in MVP, can be populated via later migrations) ─────────────────────
+
+model FunnelStepDaily {
+  id          String   @id @default(uuid())
+  date        DateTime @db.Date
+  step        String // VISIT | VIEW_PRODUCT | ADD_TO_CART | CHECKOUT | PURCHASE
+  stepOrder   Int
+  source      String
+  device      String
+  landingPage String
+  count       Int
+
+  @@unique([date, step, source, device, landingPage])
+  @@map("funnel_steps_daily")
+}
+
+model OrganicKeywordDaily {
+  id          String   @id @default(uuid())
+  date        DateTime @db.Date
+  query       String
+  page        String
+  clicks      Int
+  impressions Int
+  position    Decimal  @db.Decimal(6, 2)
+
+  @@unique([date, query, page])
+  @@map("organic_keywords_daily")
+}
+
+// ───────────────────── WRITE PATH: DRAFT → VALIDATE → PUBLISH ─────────────────────
+
+model Draft {
+  id               String      @id @default(uuid())
+  accountId        String
+  platform         Platform
+  kind             DraftKind
+  status           DraftStatus @default(DRAFT)
+  payload          Json // Target structure/change payload (Zod-validated)
+  validationResult Json?
+  guardrailResult  Json?
+  externalRef      String? // External platform ID after creation
+  errorMessage     String?
+  createdBy        String
+  approvedBy       String?
+  publishedAt      DateTime?   @db.Timestamptz(3)
+  version          Int         @default(1) // optimistic locking
+  createdAt        DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime    @updatedAt @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, status])
+  @@map("drafts")
+}
+
+model GuardrailPolicy {
+  id                     String         @id @default(uuid())
+  scope                  GuardrailScope @default(GLOBAL)
+  platform               Platform?
+  accountId              String?
+  currency               String         @default("USD")
+  maxDailyBudgetMicros   BigInt
+  maxChangePct           Int            @default(20)
+  requireApproval        Boolean        @default(true)
+  requireActivateConfirm Boolean        @default(true)
+  enabled                Boolean        @default(true)
+  updatedAt              DateTime       @updatedAt @db.Timestamptz(3)
+
+  account AdAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([scope, platform, accountId])
+  @@map("guardrail_policies")
+}
+
+model AuditLog {
+  id         String       @id @default(uuid())
+  occurredAt DateTime     @default(now()) @db.Timestamptz(3)
+  requestId  String
+  actor      String
+  action     String // draft.create, draft.publish, budget.update, campaign.activate...
+  entityType String
+  entityId   String?
+  platform   Platform?
+  mode       Mode
+  outcome    AuditOutcome
+  reason     String? // Guardrail rule name if BLOCKED
+  before     Json?
+  after      Json?
+  draftId    String?
+
+  @@index([occurredAt])
+  @@index([entityType, entityId])
+  @@index([action, occurredAt])
+  @@map("audit_log")
+}
+
+// ───────────────────── SYNC & OBSERVABILITY ─────────────────────
+
+model SyncRun {
+  id           String     @id @default(uuid())
+  connectionId String
+  platform     Platform
+  job          SyncJob
+  status       SyncStatus @default(RUNNING)
+  dateFrom     DateTime?  @db.Date
+  dateTo       DateTime?  @db.Date
+  rowsUpserted Int        @default(0)
+  attempts     Int        @default(1)
+  durationMs   Int?
+  error        String?
+  startedAt    DateTime   @default(now()) @db.Timestamptz(3)
+  finishedAt   DateTime?  @db.Timestamptz(3)
+
+  connection Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, job, startedAt])
+  @@map("sync_runs")
+}
+
+// Tracks the latest successful date per job; incremental sync starts from (lastSuccessfulDate - 3 days)
+model SyncCursor {
+  id                 String   @id @default(uuid())
+  connectionId       String
+  job                SyncJob
+  lastSuccessfulDate DateTime @db.Date
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  connection Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, job])
+  @@map("sync_cursors")
+}
+
+model ApiCallLog {
+  id         String   @id @default(uuid())
+  platform   Platform
+  mode       Mode
+  endpoint   String
+  statusCode Int?
+  latencyMs  Int
+  retryCount Int      @default(0)
+  error      String?
+  requestId  String?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([platform, createdAt])
+  @@map("api_call_log")
+}
+
+model Alert {
+  id         String        @id @default(uuid())
+  dedupeKey  String        @unique // Prevents duplicate alerts for the same ongoing issue
+  type       String // CREATIVE_FATIGUE | BUDGET_LIMITED | TRACKING_BROKEN | ANOMALY | SPEND_PACING
+  severity   AlertSeverity
+  status     AlertStatus   @default(OPEN)
+  platform   Platform?
+  entityType EntityType?
+  entityId   String?
+  title      String
+  message    String
+  data       Json?
+  detectedAt DateTime      @default(now()) @db.Timestamptz(3)
+  resolvedAt DateTime?     @db.Timestamptz(3)
+
+  @@index([status, severity])
+  @@map("alerts")
+}
+
+model Annotation {
+  id       String    @id @default(uuid())
+  date     DateTime  @db.Date
+  text     String // e.g. "Eid Sale Started"
+  platform Platform?
+
+  @@index([date])
+  @@map("annotations")
+}
