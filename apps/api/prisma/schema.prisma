@@ -282,6 +282,7 @@ model Ad {
   creative Creative? @relation(fields: [creativeId], references: [id], onDelete: SetNull)
 
   @@unique([adGroupId, externalId])
+  @@index([creativeId])
   @@map("ads")
 }
 
@@ -475,6 +476,8 @@ model TouchPoint {
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId, position])
+  @@index([platform, touchedAt])
+  @@index([campaignId])
   @@map("touchpoints")
 }
 
