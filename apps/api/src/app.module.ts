@@ -1,14 +1,16 @@
 import { Global, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AdaptersModule } from './adapters/adapters.module';
 import { ApiTokenGuard } from './common/auth/api-token.guard';
 import { APP_ENV_CONFIG, validateEnvConfig } from './common/config/env.config';
 import { HealthModule } from './modules/health/health.module';
+import { SyncModule } from './modules/sync/sync.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Global()
 @Module({
-  imports: [PrismaModule, AdaptersModule, HealthModule],
+  imports: [ScheduleModule.forRoot(), PrismaModule, AdaptersModule, HealthModule, SyncModule],
   providers: [
     {
       provide: APP_ENV_CONFIG,

@@ -129,3 +129,91 @@ export const HealthResponseSchema = z.object({
   time: z.string(),
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+
+// ─── Sync Contract Schemas (docs/API.md §5) ───
+
+export const SyncJobSchema = z.enum([
+  'ACCOUNTS',
+  'STRUCTURE',
+  'METRICS_DAILY',
+  'BREAKDOWNS',
+  'SEARCH_TERMS',
+  'QUALITY',
+]);
+export type SyncJobType = z.infer<typeof SyncJobSchema>;
+
+export const SyncStatusSchema = z.enum(['RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED']);
+export type SyncStatusType = z.infer<typeof SyncStatusSchema>;
+
+export const RunSyncRequestSchema = z
+  .object({
+    connectionId: z.string().uuid(),
+    jobs: z.array(SyncJobSchema).min(1).optional(),
+    from: IsoDateSchema.optional(),
+    to: IsoDateSchema.optional(),
+  })
+  .refine(
+    (data) => {
+      if (data.from && data.to) {
+        return data.from <= data.to;
+      }
+      return true;
+    },
+    { message: '"from" must be less than or equal to "to"', path: ['from'] },
+  );
+export type RunSyncRequest = z.infer<typeof RunSyncRequestSchema>;
+
+export const RunSyncResponseSchema = z.object({
+  runIds: z.array(z.string().uuid()),
+});
+export type RunSyncResponse = z.infer<typeof RunSyncResponseSchema>;
+
+export const SyncRunsQuerySchema = z.object({
+  connectionId: z.string().uuid().optional(),
+  job: SyncJobSchema.optional(),
+  status: SyncStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.string().optional(),
+});
+export type SyncRunsQuery = z.infer<typeof SyncRunsQuerySchema>;
+
+export const SyncRunItemSchema = z.object({
+  id: z.string().uuid(),
+  connectionId: z.string().uuid(),
+  platform: PlatformSchema,
+  job: SyncJobSchema,
+  status: SyncStatusSchema,
+  dateFrom: IsoDateSchema.nullable(),
+  dateTo: IsoDateSchema.nullable(),
+  rowsUpserted: z.number().int(),
+  attempts: z.number().int(),
+  durationMs: z.number().int().nullable(),
+  error: z.string().nullable(),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable(),
+});
+export type SyncRunItem = z.infer<typeof SyncRunItemSchema>;
+
+export const SyncRunsResponseSchema = z.object({
+  data: z.array(SyncRunItemSchema),
+  nextCursor: z.string().nullable(),
+});
+export type SyncRunsResponse = z.infer<typeof SyncRunsResponseSchema>;
+
+export const SyncCursorsQuerySchema = z.object({
+  connectionId: z.string().uuid().optional(),
+});
+export type SyncCursorsQuery = z.infer<typeof SyncCursorsQuerySchema>;
+
+export const SyncCursorItemSchema = z.object({
+  connectionId: z.string().uuid(),
+  job: SyncJobSchema,
+  lastSuccessfulDate: IsoDateSchema,
+  updatedAt: z.string(),
+});
+export type SyncCursorItem = z.infer<typeof SyncCursorItemSchema>;
+
+export const SyncCursorsResponseSchema = z.object({
+  data: z.array(SyncCursorItemSchema),
+});
+export type SyncCursorsResponse = z.infer<typeof SyncCursorsResponseSchema>;
