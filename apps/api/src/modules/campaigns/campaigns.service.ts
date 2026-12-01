@@ -36,6 +36,7 @@ import {
 } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
 import { AuditService } from '../audit/audit.service';
+import { ConnectionsService } from '../connections/connections.service';
 import { GuardrailsService } from '../guardrails/guardrails.service';
 import { CampaignsRepository } from './campaigns.repository';
 
@@ -77,9 +78,15 @@ export class CampaignsService {
   constructor(
     private readonly repo: CampaignsRepository,
     private readonly adapterFactory: AdapterFactory,
+    private readonly connectionsService: ConnectionsService,
     private readonly guardrailsService: GuardrailsService,
     private readonly auditService: AuditService,
   ) {}
+
+  private adapterFor(connection: import('@prisma/client').Connection) {
+    const creds = this.connectionsService.resolveCredentials(connection);
+    return this.adapterFactory.getAdapter(connection.platform, connection.mode, creds);
+  }
 
   // ───────────────────────── DRAFTS LIFECYCLE ─────────────────────────
 
@@ -185,7 +192,7 @@ export class CampaignsService {
     }
 
     const mode = draft.account.connection.mode as DbMode;
-    const adapter = this.adapterFactory.getAdapter(draft.platform, mode);
+    const adapter = this.adapterFor(draft.account.connection);
     const payload = (draft.payload as Record<string, unknown>) ?? {};
 
     // 1. Platform validate-only check (pure, no side effects)
@@ -488,7 +495,7 @@ export class CampaignsService {
       await this.repo.updateDraftWithVersion(draft.id, body.version, {});
     }
 
-    const adapter = this.adapterFactory.getAdapter(draft.platform, mode);
+    const adapter = this.adapterFor(draft.account.connection);
 
     try {
       if (draft.kind === 'CAMPAIGN') {
@@ -768,7 +775,7 @@ export class CampaignsService {
       );
     }
 
-    const adapter = this.adapterFactory.getAdapter(campaign.platform, mode);
+    const adapter = this.adapterFor(campaign.account.connection);
     await adapter.setStatus(
       {
         platform: campaign.platform,
@@ -833,7 +840,7 @@ export class CampaignsService {
       }
     }
 
-    const adapter = this.adapterFactory.getAdapter(campaign.platform, mode);
+    const adapter = this.adapterFor(campaign.account.connection);
     await adapter.setStatus(
       {
         platform: campaign.platform,
@@ -901,7 +908,7 @@ export class CampaignsService {
       );
     }
 
-    const adapter = this.adapterFactory.getAdapter(campaign.platform, mode);
+    const adapter = this.adapterFor(campaign.account.connection);
     await adapter.updateBudget(
       {
         platform: campaign.platform,
@@ -991,7 +998,7 @@ export class CampaignsService {
       }
     }
 
-    const adapter = this.adapterFactory.getAdapter(ag.platform, mode);
+    const adapter = this.adapterFor(ag.campaign.account.connection);
     await adapter.setStatus(
       {
         platform: ag.platform,
@@ -1058,7 +1065,7 @@ export class CampaignsService {
         );
       }
 
-      const adapter = this.adapterFactory.getAdapter(ag.platform, mode);
+      const adapter = this.adapterFor(ag.campaign.account.connection);
       await adapter.updateBudget(
         {
           platform: ag.platform,
@@ -1112,7 +1119,7 @@ export class CampaignsService {
     if (!ag) throw new NotFoundError(`AdGroup ${id} was not found.`);
 
     const mode = ag.campaign.account.connection.mode as DbMode;
-    const adapter = this.adapterFactory.getAdapter(ag.platform, mode);
+    const adapter = this.adapterFor(ag.campaign.account.connection);
 
     await adapter.updateTargeting(
       {
@@ -1196,7 +1203,7 @@ export class CampaignsService {
       }
     }
 
-    const adapter = this.adapterFactory.getAdapter(ad.platform, mode);
+    const adapter = this.adapterFor(ad.adGroup.campaign.account.connection);
     await adapter.setStatus(
       {
         platform: ad.platform,
@@ -1282,7 +1289,7 @@ export class CampaignsService {
     }
 
     const mode = ag.campaign.account.connection.mode as DbMode;
-    const adapter = this.adapterFactory.getAdapter('GOOGLE', mode);
+    const adapter = this.adapterFor(ag.campaign.account.connection);
     const refs = await adapter.addKeywords(
       {
         platform: 'GOOGLE',
@@ -1323,7 +1330,7 @@ export class CampaignsService {
     if (!kw) throw new NotFoundError(`Keyword ${id} was not found.`);
 
     const mode = kw.adGroup.campaign.account.connection.mode as DbMode;
-    const adapter = this.adapterFactory.getAdapter('GOOGLE', mode);
+    const adapter = this.adapterFor(kw.adGroup.campaign.account.connection);
     await adapter.setStatus(
       {
         platform: 'GOOGLE',
@@ -1384,7 +1391,7 @@ export class CampaignsService {
     }
 
     const mode = campaign.account.connection.mode as DbMode;
-    const adapter = this.adapterFactory.getAdapter('GOOGLE', mode);
+    const adapter = this.adapterFor(campaign.account.connection);
     const refs = await adapter.addNegativeKeywords(
       {
         platform: 'GOOGLE',
@@ -1440,7 +1447,7 @@ export class CampaignsService {
     }
 
     const mode = campaign.account.connection.mode as DbMode;
-    const adapter = this.adapterFactory.getAdapter('GOOGLE', mode);
+    const adapter = this.adapterFor(campaign.account.connection);
     if (existing.externalId) {
       await adapter.removeNegativeKeyword(
         {

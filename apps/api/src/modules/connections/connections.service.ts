@@ -1,0 +1,381 @@
+import {
+  AccountsListResponse,
+  ConnectionDiagnostic,
+  ConnectionItem,
+  ConnectionsListResponse,
+  CreateConnectionRequest,
+  DbMode,
+  GoogleCredentialsInputSchema,
+  HealthConnectionsResponse,
+  MetaCredentialsInputSchema,
+  Platform,
+  TestConnectionRequest,
+  UpdateConnectionRequest,
+} from '@adpilot/shared';
+import { Injectable } from '@nestjs/common';
+import { Connection } from '@prisma/client';
+import { AdapterFactory, PlatformCredentialsOverride } from '../../adapters/adapter.factory';
+import { NotFoundError, ValidationError } from '../../common/errors/adpilot.error';
+import { RequestContext } from '../../common/request-id/request-context.decorator';
+import { AuditService } from '../audit/audit.service';
+import {
+  ConnectionsRepository,
+  ConnectionWithAccountsAndRuns,
+} from './connections.repository';
+import { TokenVaultService } from './token-vault.service';
+
+function extractScopes(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((v): v is string => typeof v === 'string');
+}
+
+function mapConnection(c: ConnectionWithAccountsAndRuns): ConnectionItem {
+  return {
+    id: c.id,
+    platform: c.platform,
+    label: c.label,
+    mode: c.mode,
+    status: c.status,
+    accessLevel: c.accessLevel,
+    grantedScopes: extractScopes(c.grantedScopes),
+    lastCheckedAt: c.lastCheckedAt ? c.lastCheckedAt.toISOString() : null,
+    lastError: c.lastError,
+    tokenExpiresAt: c.tokenExpiresAt ? c.tokenExpiresAt.toISOString() : null,
+    hasCredentials: Boolean(c.encryptedCredentials),
+    accounts: c.adAccounts.map((a) => ({
+      id: a.id,
+      externalId: a.externalId,
+      name: a.name,
+      currency: a.currency,
+      timezone: a.timezone,
+      status: a.status,
+    })),
+  };
+}
+
+function mapLastSync(c: ConnectionWithAccountsAndRuns): ConnectionDiagnostic['lastSync'] {
+  const latest = c.syncRuns[0];
+  if (!latest) return null;
+  return {
+    job: latest.job,
+    status: latest.status,
+    at: (latest.finishedAt ?? latest.startedAt).toISOString(),
+    error: latest.error,
+  };
+}
+
+@Injectable()
+export class ConnectionsService {
+  constructor(
+    private readonly repo: ConnectionsRepository,
+    private readonly tokenVault: TokenVaultService,
+    private readonly adapterFactory: AdapterFactory,
+    private readonly auditService: AuditService,
+  ) {}
+
+  private validatePlatformCredentials(
+    platform: Platform,
+    credentials: Record<string, unknown>,
+  ): Record<string, unknown> {
+    if (platform === 'GOOGLE') {
+      return GoogleCredentialsInputSchema.parse(credentials);
+    }
+    return MetaCredentialsInputSchema.parse(credentials);
+  }
+
+  resolveCredentials(connection: Connection): PlatformCredentialsOverride | undefined {
+    if (connection.mode === 'DEMO' || !connection.encryptedCredentials) {
+      return undefined;
+    }
+    return this.tokenVault.decryptJson<Record<string, unknown>>(
+      connection.encryptedCredentials,
+    ) as unknown as PlatformCredentialsOverride;
+  }
+
+  async listConnections(): Promise<ConnectionsListResponse> {
+    const items = await this.repo.listAllWithAccounts();
+    return { data: items.map(mapConnection) };
+  }
+
+  async listAccounts(platform?: Platform): Promise<AccountsListResponse> {
+    const accounts = await this.repo.listAccounts(platform);
+    return {
+      data: accounts.map((a) => ({
+        id: a.id,
+        connectionId: a.connectionId,
+        platform: a.platform,
+        externalId: a.externalId,
+        name: a.name,
+        currency: a.currency,
+        timezone: a.timezone,
+        status: a.status,
+        managerId: a.managerId,
+      })),
+    };
+  }
+
+  async createConnection(
+    body: CreateConnectionRequest,
+    ctx: RequestContext,
+  ): Promise<ConnectionItem> {
+    let encryptedCredentials: string | null = null;
+    let keyVersion = 1;
+
+    if (body.mode !== 'DEMO' && !body.credentials) {
+      throw new ValidationError(
+        `Credentials are required when creating a ${body.mode} connection for ${body.platform}.`,
+      );
+    }
+
+    if (body.credentials) {
+      const validatedCreds = this.validatePlatformCredentials(body.platform, body.credentials);
+      const encrypted = this.tokenVault.encryptJson(validatedCreds);
+      encryptedCredentials = encrypted.encryptedCredentials;
+      keyVersion = encrypted.keyVersion;
+    }
+
+    const created = await this.repo.create({
+      platform: body.platform,
+      mode: body.mode,
+      label: body.label,
+      encryptedCredentials,
+      keyVersion,
+      status: body.mode === 'DEMO' ? 'HEALTHY' : 'PENDING',
+    });
+
+    const mapped = mapConnection(created);
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      action: 'connection.create',
+      entityType: 'CONNECTION',
+      entityId: created.id,
+      platform: created.platform,
+      mode: created.mode as DbMode,
+      outcome: 'SUCCESS',
+      // Never log raw or encrypted credentials in audit_log
+      after: {
+        id: mapped.id,
+        platform: mapped.platform,
+        label: mapped.label,
+        mode: mapped.mode,
+        status: mapped.status,
+        hasCredentials: mapped.hasCredentials,
+      },
+    });
+
+    return mapped;
+  }
+
+  async updateConnection(
+    id: string,
+    body: UpdateConnectionRequest,
+    ctx: RequestContext,
+  ): Promise<ConnectionItem> {
+    const existing = await this.repo.findByIdWithAccounts(id);
+    if (!existing) {
+      throw new NotFoundError(`Connection ${id} was not found.`);
+    }
+
+    let encryptedCredentials: string | null | undefined = undefined;
+    let keyVersion: number | undefined = undefined;
+
+    if (body.credentials) {
+      const validatedCreds = this.validatePlatformCredentials(existing.platform, body.credentials);
+      const encrypted = this.tokenVault.encryptJson(validatedCreds);
+      encryptedCredentials = encrypted.encryptedCredentials;
+      keyVersion = encrypted.keyVersion;
+    }
+
+    const updated = await this.repo.update(id, {
+      label: body.label,
+      mode: body.mode,
+      status: body.status,
+      encryptedCredentials,
+      keyVersion,
+    });
+
+    const mapped = mapConnection(updated);
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      action: 'connection.update',
+      entityType: 'CONNECTION',
+      entityId: updated.id,
+      platform: updated.platform,
+      mode: updated.mode as DbMode,
+      outcome: 'SUCCESS',
+      before: {
+        label: existing.label,
+        mode: existing.mode,
+        status: existing.status,
+        hasCredentials: Boolean(existing.encryptedCredentials),
+      },
+      after: {
+        label: mapped.label,
+        mode: mapped.mode,
+        status: mapped.status,
+        hasCredentials: mapped.hasCredentials,
+      },
+    });
+
+    return mapped;
+  }
+
+  async testConnection(
+    platform: Platform,
+    body: TestConnectionRequest,
+  ): Promise<ConnectionDiagnostic> {
+    let target: ConnectionWithAccountsAndRuns | null = null;
+
+    if (body.connectionId) {
+      target = await this.repo.findByIdWithAccounts(body.connectionId);
+      if (!target || target.platform !== platform) {
+        throw new NotFoundError(
+          `Connection ${body.connectionId} was not found for platform ${platform}.`,
+        );
+      }
+    } else {
+      const matches = await this.repo.findByPlatform(platform);
+      if (matches.length === 0) {
+        throw new NotFoundError(`No connection configured for platform ${platform}.`);
+      }
+      if (matches.length > 1) {
+        throw new ValidationError(
+          `Multiple connections exist for ${platform}; specify connectionId in request body.`,
+        );
+      }
+      target = matches[0]!;
+    }
+
+    const creds = this.resolveCredentials(target);
+    const adapter = this.adapterFactory.getAdapter(target.platform, target.mode, creds);
+    const report = await adapter.checkConnection();
+
+    const firstFailedCheck = report.checks.find((c) => !c.ok);
+    const updated = await this.repo.updateDiagnostics(target.id, {
+      status: report.status,
+      grantedScopes: report.grantedScopes,
+      accessLevel: report.accessLevel ?? null,
+      lastCheckedAt: new Date(),
+      lastError: firstFailedCheck?.message ?? null,
+      tokenExpiresAt: report.tokenExpiresAt ? new Date(report.tokenExpiresAt) : null,
+    });
+
+    return {
+      connectionId: updated.id,
+      platform: updated.platform,
+      label: updated.label,
+      mode: updated.mode,
+      status: report.status,
+      checks: report.checks,
+      lastSync: mapLastSync(updated),
+      whatToFix: report.whatToFix,
+    };
+  }
+
+  async getHealthDiagnostics(): Promise<HealthConnectionsResponse> {
+    const connections = await this.repo.listAllWithAccounts();
+    const diagnostics: ConnectionDiagnostic[] = [];
+
+    for (const conn of connections) {
+      if (conn.mode === 'DEMO') {
+        const adapter = this.adapterFactory.getAdapter(conn.platform, 'DEMO');
+        const report = await adapter.checkConnection();
+        diagnostics.push({
+          connectionId: conn.id,
+          platform: conn.platform,
+          label: conn.label,
+          mode: conn.mode,
+          status: report.status,
+          checks: report.checks,
+          lastSync: mapLastSync(conn),
+          whatToFix: report.whatToFix,
+        });
+        continue;
+      }
+
+      const scopes = extractScopes(conn.grantedScopes) ?? [];
+      const requiredScopes =
+        conn.platform === 'GOOGLE'
+          ? ['https://www.googleapis.com/auth/adwords']
+          : ['ads_read', 'ads_management'];
+      const missingScopes =
+        conn.lastCheckedAt !== null ? requiredScopes.filter((s) => !scopes.includes(s)) : [];
+
+      const hasCreds = Boolean(conn.encryptedCredentials);
+      const tokenOk = hasCreds && conn.status !== 'EXPIRED';
+      const accountVisible = conn.adAccounts.length > 0 && conn.status !== 'FAILED';
+      const whatToFix: string[] = [];
+
+      if (!hasCreds) {
+        whatToFix.push(`Supply encrypted credentials for ${conn.platform} connection "${conn.label}".`);
+      }
+      if (conn.status === 'EXPIRED') {
+        whatToFix.push(`Refresh or regenerate the expired ${conn.platform} access/refresh token.`);
+      }
+      if (missingScopes.length > 0) {
+        whatToFix.push(`Grant missing ${conn.platform} scopes: ${missingScopes.join(', ')}.`);
+      }
+      if (conn.status === 'PENDING') {
+        whatToFix.push(`Run POST /api/v1/connections/${conn.platform}/test to verify live connectivity.`);
+      }
+      if (conn.lastError) {
+        whatToFix.push(`Resolve last error: ${conn.lastError}`);
+      }
+
+      diagnostics.push({
+        connectionId: conn.id,
+        platform: conn.platform,
+        label: conn.label,
+        mode: conn.mode,
+        status: conn.status,
+        checks: [
+          {
+            name: 'token_valid',
+            ok: tokenOk,
+            ...(tokenOk ? {} : { message: conn.lastError ?? 'Token missing or expired.' }),
+          },
+          {
+            name: 'required_scopes',
+            ok: missingScopes.length === 0,
+            ...(missingScopes.length > 0
+              ? {
+                  missing: missingScopes,
+                  message: `${conn.platform}: ${missingScopes.join(', ')} permission is missing.`,
+                }
+              : {}),
+          },
+          {
+            name: 'ad_account_visible',
+            ok: accountVisible,
+            ...(accountVisible
+              ? { value: conn.adAccounts[0]?.externalId }
+              : { message: 'No synced ad accounts visible yet; run connection test and ACCOUNTS sync.' }),
+          },
+          {
+            name: 'api_access_level',
+            ok: conn.status !== 'FAILED',
+            value: conn.accessLevel ?? 'UNKNOWN',
+          },
+        ],
+        lastSync: mapLastSync(conn),
+        whatToFix,
+      });
+    }
+
+    const unhealthyCount = diagnostics.filter((d) => d.status !== 'HEALTHY').length;
+    const overall: 'HEALTHY' | 'DEGRADED' | 'FAILED' =
+      diagnostics.length === 0 || unhealthyCount === 0
+        ? 'HEALTHY'
+        : unhealthyCount === diagnostics.length
+          ? 'FAILED'
+          : 'DEGRADED';
+
+    return {
+      overall,
+      connections: diagnostics,
+    };
+  }
+}

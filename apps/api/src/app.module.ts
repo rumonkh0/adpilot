@@ -9,6 +9,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AnnotationsModule } from './modules/annotations/annotations.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { CampaignsModule } from './modules/campaigns/campaigns.module';
+import { ConnectionsModule } from './modules/connections/connections.module';
 import { GuardrailsModule } from './modules/guardrails/guardrails.module';
 import { HealthModule } from './modules/health/health.module';
 import { SyncModule } from './modules/sync/sync.module';
@@ -21,6 +22,7 @@ import { PrismaModule } from './prisma/prisma.module';
     PrismaModule,
     AdaptersModule,
     AuditModule,
+    ConnectionsModule,
     GuardrailsModule,
     HealthModule,
     SyncModule,
