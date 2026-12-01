@@ -16,6 +16,7 @@ const RawEnvSchema = z.object({
     .default('50000000'),
   GUARDRAIL_MAX_CHANGE_PCT: z.coerce.number().int().min(1).max(500).default(20),
 
+  GOOGLE_ADS_API_VERSION: z.string().default('v26'),
   GOOGLE_ADS_CLIENT_ID: z.string().optional(),
   GOOGLE_ADS_CLIENT_SECRET: z.string().optional(),
   GOOGLE_ADS_REFRESH_TOKEN: z.string().optional(),
@@ -23,10 +24,17 @@ const RawEnvSchema = z.object({
   GOOGLE_ADS_LOGIN_CUSTOMER_ID: z.string().optional(),
   GOOGLE_ADS_CUSTOMER_ID: z.string().optional(),
 
+  META_GRAPH_API_VERSION: z.string().default('v22.0'),
   META_APP_ID: z.string().optional(),
   META_APP_SECRET: z.string().optional(),
   META_SYSTEM_USER_TOKEN: z.string().optional(),
   META_AD_ACCOUNT_ID: z.string().optional(),
+
+  // Optional Phase 2 Google Analytics 4 (GA4) & Google Search Console (GSC)
+  GA4_PROPERTY_ID: z.string().optional(),
+  GA4_REFRESH_TOKEN: z.string().optional(),
+  GSC_SITE_URL: z.string().optional(),
+  GSC_REFRESH_TOKEN: z.string().optional(),
 });
 
 export type AppEnvConfig = z.infer<typeof RawEnvSchema>;

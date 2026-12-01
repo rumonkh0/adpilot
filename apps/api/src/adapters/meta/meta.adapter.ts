@@ -5,7 +5,12 @@ import {
   parseMicros,
   Platform,
 } from '@adpilot/shared';
-import { AuthError, NotSupportedError, PermissionError } from '../../common/errors/adpilot.error';
+import {
+  AuthError,
+  NotSupportedError,
+  PermissionError,
+  PlatformValidationError,
+} from '../../common/errors/adpilot.error';
 import {
   AccountStructure,
   AdAccountDomain,
@@ -72,6 +77,11 @@ import {
 
 const REQUIRED_META_SCOPES = ['ads_read', 'ads_management'] as const;
 
+const EU_DSA_COUNTRIES = new Set([
+  'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE',
+  'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE',
+]);
+
 const META_DAY_INDEX: Record<AdScheduleWindowDomain['dayOfWeek'], number> = {
   SUN: 0,
   MON: 1,
@@ -91,6 +101,23 @@ function convertScheduleToMeta(
     days: [META_DAY_INDEX[w.dayOfWeek]],
     timezone_type: 'USER',
   }));
+}
+
+function formatMetaTimestamp(dateOrIso: string, endOfDay = false): string {
+  if (dateOrIso.includes('T')) return dateOrIso;
+  return endOfDay ? `${dateOrIso}T23:59:59+0000` : `${dateOrIso}T00:00:00+0000`;
+}
+
+function extractTargetedCountries(targeting: Record<string, unknown>): string[] {
+  const geoLocs = targeting['geo_locations'];
+  if (typeof geoLocs === 'object' && geoLocs !== null) {
+    const countries = (geoLocs as Record<string, unknown>)['countries'];
+    if (Array.isArray(countries)) return countries.map((c) => String(c).toUpperCase());
+  }
+  if (Array.isArray(targeting['geo'])) {
+    return (targeting['geo'] as unknown[]).map((c) => String(c).toUpperCase());
+  }
+  return [];
 }
 
 export class MetaAdapter implements PlatformAdapter {
@@ -311,6 +338,74 @@ export class MetaAdapter implements PlatformAdapter {
       });
     }
 
+    const hasCampaignDaily =
+      payload['dailyBudgetMicros'] !== undefined && payload['dailyBudgetMicros'] !== null;
+    const hasCampaignLifetime =
+      payload['lifetimeBudgetMicros'] !== undefined && payload['lifetimeBudgetMicros'] !== null;
+    const hasCampaignBudget = hasCampaignDaily || hasCampaignLifetime;
+
+    const rawSets = Array.isArray(payload['adSets'])
+      ? payload['adSets']
+      : Array.isArray(payload['adGroups'])
+        ? payload['adGroups']
+        : [];
+
+    rawSets.forEach((rawSet: unknown, idx: number) => {
+      if (typeof rawSet !== 'object' || rawSet === null) return;
+      const s = rawSet as Record<string, unknown>;
+      const hasSetBudget =
+        (s['dailyBudgetMicros'] !== undefined && s['dailyBudgetMicros'] !== null) ||
+        (s['lifetimeBudgetMicros'] !== undefined && s['lifetimeBudgetMicros'] !== null);
+
+      if (hasCampaignBudget && hasSetBudget) {
+        warnings.push({
+          path: `adSets[${idx}]`,
+          code: 'CBO_ADSET_BUDGET_CONFLICT',
+          message:
+            'Campaign-level budget (CBO) is set; Ad Set budgets will be omitted on Meta to avoid CBO/ABO conflict.',
+        });
+      }
+
+      const schedule = Array.isArray(s['adSchedule']) ? s['adSchedule'] : [];
+      if (schedule.length > 0) {
+        const hasLifetime =
+          hasCampaignLifetime ||
+          (s['lifetimeBudgetMicros'] !== undefined && s['lifetimeBudgetMicros'] !== null);
+        const hasEnd =
+          typeof s['endTime'] === 'string' ||
+          typeof s['endDate'] === 'string' ||
+          typeof payload['endDate'] === 'string';
+        if (!hasLifetime || !hasEnd) {
+          errors.push({
+            path: `adSets[${idx}].adSchedule`,
+            code: 'META_SCHEDULE_REQUIRES_LIFETIME_AND_END_TIME',
+            message:
+              'Meta adset_schedule (dayparting) requires both a lifetimeBudgetMicros and an endDate/endTime.',
+          });
+        }
+      }
+
+      const targeting =
+        typeof s['audience'] === 'object' && s['audience'] !== null
+          ? (s['audience'] as Record<string, unknown>)
+          : typeof s['targeting'] === 'object' && s['targeting'] !== null
+            ? (s['targeting'] as Record<string, unknown>)
+            : {};
+      const countries = extractTargetedCountries(targeting);
+      const targetsEu = countries.some((c) => EU_DSA_COUNTRIES.has(c));
+      const hasDsa =
+        Boolean(s['dsaBeneficiary'] ?? payload['dsaBeneficiary']) &&
+        Boolean(s['dsaPayor'] ?? payload['dsaPayor']);
+      if (targetsEu && !hasDsa) {
+        warnings.push({
+          path: `adSets[${idx}]`,
+          code: 'META_DSA_COMPLIANCE_WARNING',
+          message:
+            'EU targeting requires dsaBeneficiary and dsaPayor on the Ad Set unless default DSA values are configured on the Meta Ad Account.',
+        });
+      }
+    });
+
     return { valid: errors.length === 0, errors, warnings };
   }
 
@@ -326,10 +421,10 @@ export class MetaAdapter implements PlatformAdapter {
   }
 
   /**
-   * Single-click nested publish on Meta Marketing API v21.0:
-   * Campaign (PAUSED, daily/lifetime minor units, Advantage+ Shopping, DPA catalog)
-   * -> Ad Sets (PAUSED, targeting, dayparting schedule, promoted_object)
-   * -> AdCreatives (object_story_spec) -> Ads (PAUSED).
+   * Single-click nested publish on Meta Marketing API v22.0:
+   * Campaign (PAUSED, CBO/ABO budget isolation, Advantage+ Shopping, DPA catalog)
+   * -> Ad Sets (PAUSED, required bid_strategy, targeting, dayparting schedule + end_time, EU DSA, promoted_object)
+   * -> AdCreatives (IMAGE / VIDEO / CAROUSEL child_attachments / DYNAMIC_CATALOG template_data) -> Ads (PAUSED).
    */
   async publishCampaignTree(draft: DraftPayload): Promise<PublishedCampaignTree> {
     const actId = ensureMetaActPrefix(draft.accountExternalId);
@@ -343,6 +438,7 @@ export class MetaAdapter implements PlatformAdapter {
       payload['lifetimeBudgetMicros'] !== undefined && payload['lifetimeBudgetMicros'] !== null
         ? parseMicros(String(payload['lifetimeBudgetMicros']))
         : 0n;
+    const hasCampaignBudget = dailyBudgetMicros > 0n || lifetimeBudgetMicros > 0n;
 
     const campaignBody: Record<string, unknown> = {
       name: String(payload['name']),
@@ -371,10 +467,10 @@ export class MetaAdapter implements PlatformAdapter {
     }
 
     if (typeof payload['startDate'] === 'string') {
-      campaignBody['start_time'] = `${payload['startDate']}T00:00:00+0000`;
+      campaignBody['start_time'] = formatMetaTimestamp(payload['startDate'], false);
     }
     if (typeof payload['endDate'] === 'string') {
-      campaignBody['stop_time'] = `${payload['endDate']}T23:59:59+0000`;
+      campaignBody['stop_time'] = formatMetaTimestamp(payload['endDate'], true);
     }
 
     const createdCampaign = await this.client.requestJson<{ id: string }>(
@@ -422,27 +518,78 @@ export class MetaAdapter implements PlatformAdapter {
         ? (s['adSchedule'] as AdScheduleWindowDomain[])
         : null;
 
+      const bidStrategy =
+        typeof s['bidStrategy'] === 'string'
+          ? s['bidStrategy']
+          : setBid !== null && setBid > 0n
+            ? 'LOWEST_COST_WITH_BID_CAP'
+            : 'LOWEST_COST_WITHOUT_CAP';
+
       const adSetBody: Record<string, unknown> = {
         name: String(s['name'] ?? 'Ad Set'),
         campaign_id: campaignExternalId,
         status: 'PAUSED',
-        billing_event: 'IMPRESSIONS',
+        billing_event: String(s['billingEvent'] ?? 'IMPRESSIONS'),
         optimization_goal: String(s['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS'),
+        bid_strategy: bidStrategy,
         targeting,
       };
 
-      if (setLifetime !== null && setLifetime > 0n) {
-        adSetBody['lifetime_budget'] = microsToMetaMinorUnits(setLifetime);
-      } else if (setDaily !== null && setDaily > 0n) {
-        adSetBody['daily_budget'] = microsToMetaMinorUnits(setDaily);
+      // Meta CBO vs. ABO rule: never send Ad Set budgets when Campaign-level budget (CBO) is active
+      if (!hasCampaignBudget) {
+        if (setLifetime !== null && setLifetime > 0n) {
+          adSetBody['lifetime_budget'] = microsToMetaMinorUnits(setLifetime);
+        } else if (setDaily !== null && setDaily > 0n) {
+          adSetBody['daily_budget'] = microsToMetaMinorUnits(setDaily);
+        }
       }
 
       if (setBid !== null && setBid > 0n) {
         adSetBody['bid_amount'] = microsToMetaMinorUnits(setBid);
       }
 
+      const startRaw =
+        typeof s['startTime'] === 'string'
+          ? s['startTime']
+          : typeof s['startDate'] === 'string'
+            ? s['startDate']
+            : typeof payload['startDate'] === 'string'
+              ? payload['startDate']
+              : undefined;
+      const endRaw =
+        typeof s['endTime'] === 'string'
+          ? s['endTime']
+          : typeof s['endDate'] === 'string'
+            ? s['endDate']
+            : typeof payload['endDate'] === 'string'
+              ? payload['endDate']
+              : undefined;
+
+      if (startRaw) {
+        adSetBody['start_time'] = formatMetaTimestamp(startRaw, false);
+      }
+      if (endRaw) {
+        adSetBody['end_time'] = formatMetaTimestamp(endRaw, true);
+      }
+
       if (schedule && schedule.length > 0) {
+        const hasLifetime = lifetimeBudgetMicros > 0n || (setLifetime !== null && setLifetime > 0n);
+        if (!hasLifetime || !endRaw) {
+          throw new PlatformValidationError(
+            'Meta adset_schedule (dayparting) requires both a lifetime budget and an endDate/endTime.',
+          );
+        }
         adSetBody['adset_schedule'] = convertScheduleToMeta(schedule);
+      }
+
+      // EU Digital Services Act (DSA) transparency fields
+      const dsaBeneficiary = s['dsaBeneficiary'] ?? payload['dsaBeneficiary'];
+      const dsaPayor = s['dsaPayor'] ?? payload['dsaPayor'];
+      if (typeof dsaBeneficiary === 'string' && dsaBeneficiary.length > 0) {
+        adSetBody['dsa_beneficiary'] = dsaBeneficiary;
+      }
+      if (typeof dsaPayor === 'string' && dsaPayor.length > 0) {
+        adSetBody['dsa_payor'] = dsaPayor;
       }
 
       if (typeof s['pixelId'] === 'string' && s['pixelId'].length > 0) {
@@ -487,6 +634,17 @@ export class MetaAdapter implements PlatformAdapter {
           const callToAction = typeof crIn['callToAction'] === 'string' ? crIn['callToAction'] : null;
           const mediaRef = typeof crIn['mediaRef'] === 'string' ? crIn['mediaRef'] : null;
           const pageId = typeof crIn['pageId'] === 'string' ? crIn['pageId'] : null;
+          const productSetId =
+            typeof crIn['productSetId'] === 'string'
+              ? crIn['productSetId']
+              : typeof s['productSetId'] === 'string'
+                ? s['productSetId']
+                : null;
+          const cards = Array.isArray(crIn['cards'])
+            ? (crIn['cards'] as Record<string, unknown>[])
+            : Array.isArray(crIn['assets'])
+              ? (crIn['assets'] as Record<string, unknown>[])
+              : null;
 
           const publishedCr = await this.publishCreative({
             accountExternalId: actId,
@@ -499,6 +657,8 @@ export class MetaAdapter implements PlatformAdapter {
             mediaExternalId: mediaRef && !mediaRef.startsWith('http') ? mediaRef : null,
             mediaUrl: mediaRef && mediaRef.startsWith('http') ? mediaRef : null,
             pageId,
+            productSetId,
+            assets: cards,
           });
           creativeExternalId = publishedCr.externalId;
           creativeSummary = {
@@ -536,8 +696,8 @@ export class MetaAdapter implements PlatformAdapter {
       publishedGroups.push({
         externalId: adSetExtId,
         name: String(s['name'] ?? 'Ad Set'),
-        dailyBudgetMicros: setDaily,
-        lifetimeBudgetMicros: setLifetime,
+        dailyBudgetMicros: hasCampaignBudget ? null : setDaily,
+        lifetimeBudgetMicros: hasCampaignBudget ? null : setLifetime,
         bidAmountMicros: setBid,
         targeting,
         adSchedule: schedule,
@@ -559,6 +719,19 @@ export class MetaAdapter implements PlatformAdapter {
     const budgetMicros = payload['dailyBudgetMicros']
       ? parseMicros(String(payload['dailyBudgetMicros']))
       : 0n;
+    const lifetimeMicros = payload['lifetimeBudgetMicros']
+      ? parseMicros(String(payload['lifetimeBudgetMicros']))
+      : 0n;
+    const bidMicros = payload['bidAmountMicros']
+      ? parseMicros(String(payload['bidAmountMicros']))
+      : 0n;
+
+    const bidStrategy =
+      typeof payload['bidStrategy'] === 'string'
+        ? payload['bidStrategy']
+        : bidMicros > 0n
+          ? 'LOWEST_COST_WITH_BID_CAP'
+          : 'LOWEST_COST_WITHOUT_CAP';
 
     const created = await this.client.requestJson<{ id: string }>(
       'POST',
@@ -568,8 +741,20 @@ export class MetaAdapter implements PlatformAdapter {
         name: String(payload['name']),
         campaign_id: String(payload['campaignExternalId'] ?? ''),
         status: 'PAUSED',
-        ...(budgetMicros > 0n ? { daily_budget: microsToMetaMinorUnits(budgetMicros) } : {}),
-        targeting: payload['audience'] ?? {},
+        billing_event: String(payload['billingEvent'] ?? 'IMPRESSIONS'),
+        optimization_goal: String(payload['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS'),
+        bid_strategy: bidStrategy,
+        ...(lifetimeMicros > 0n
+          ? { lifetime_budget: microsToMetaMinorUnits(lifetimeMicros) }
+          : budgetMicros > 0n
+            ? { daily_budget: microsToMetaMinorUnits(budgetMicros) }
+            : {}),
+        ...(bidMicros > 0n ? { bid_amount: microsToMetaMinorUnits(bidMicros) } : {}),
+        ...(typeof payload['dsaBeneficiary'] === 'string'
+          ? { dsa_beneficiary: payload['dsaBeneficiary'] }
+          : {}),
+        ...(typeof payload['dsaPayor'] === 'string' ? { dsa_payor: payload['dsaPayor'] } : {}),
+        targeting: payload['audience'] ?? payload['targeting'] ?? {},
       },
     );
 
@@ -692,16 +877,37 @@ export class MetaAdapter implements PlatformAdapter {
       };
     }
 
-    const res = await this.client.requestJson<{ id: string; picture?: string }>(
-      'POST',
-      `/${actId}/advideos`,
-      undefined,
-      {
-        title: input.name,
-        ...(input.sourceUrl ? { file_url: input.sourceUrl } : {}),
-        ...(input.contentBase64 ? { source: input.contentBase64 } : {}),
-      },
-    );
+    let res: { id: string; picture?: string };
+    if (input.sourceUrl) {
+      // Public URL video ingestion via graph.facebook.com/{version}/{actId}/advideos
+      res = await this.client.requestJson<{ id: string; picture?: string }>(
+        'POST',
+        `/${actId}/advideos`,
+        undefined,
+        {
+          title: input.name,
+          file_url: input.sourceUrl,
+        },
+      );
+    } else if (input.contentBase64) {
+      // Raw binary .mp4 upload requires multipart/form-data on https://graph-video.facebook.com
+      const bytes = Buffer.from(input.contentBase64, 'base64');
+      res = await this.client.requestMultipart<{ id: string; picture?: string }>(
+        `/${actId}/advideos`,
+        { title: input.name },
+        {
+          fieldName: 'source',
+          filename: input.name.endsWith('.mp4') ? input.name : `${input.name}.mp4`,
+          mimeType: input.mimeType,
+          bytes,
+        },
+        true,
+      );
+    } else {
+      throw new PlatformValidationError(
+        'Meta video upload requires either sourceUrl (file_url) or contentBase64 (raw binary video).',
+      );
+    }
 
     return {
       accountExternalId: actId,
@@ -722,6 +928,10 @@ export class MetaAdapter implements PlatformAdapter {
     const objectStorySpec: Record<string, unknown> = {
       page_id: pageId,
     };
+    const creativeBody: Record<string, unknown> = {
+      name: input.name,
+      object_story_spec: objectStorySpec,
+    };
 
     if (input.type === 'VIDEO') {
       objectStorySpec['video_data'] = {
@@ -732,6 +942,48 @@ export class MetaAdapter implements PlatformAdapter {
           type: input.callToAction ?? 'LEARN_MORE',
           value: { link: input.landingUrl ?? 'https://example.com' },
         },
+      };
+    } else if (input.type === 'CAROUSEL') {
+      const rawCards = Array.isArray(input.assets) ? input.assets : [];
+      const childAttachments = rawCards.map((card) => {
+        const cardLink = String(card['link'] ?? card['landingUrl'] ?? input.landingUrl ?? 'https://example.com');
+        const cardName = String(card['name'] ?? card['headline'] ?? input.headline ?? input.name);
+        const imgHash = card['image_hash'] ?? card['imageHash'];
+        const videoId = card['video_id'] ?? card['videoId'];
+        const picture = card['picture'] ?? card['mediaUrl'];
+        const cta = card['call_to_action'] ?? card['callToAction'];
+        return {
+          link: cardLink,
+          name: cardName,
+          ...(typeof card['description'] === 'string' ? { description: card['description'] } : {}),
+          ...(typeof imgHash === 'string' ? { image_hash: imgHash } : {}),
+          ...(typeof videoId === 'string' ? { video_id: videoId } : {}),
+          ...(typeof picture === 'string' ? { picture } : {}),
+          ...(typeof cta === 'string' ? { call_to_action: { type: cta } } : {}),
+        };
+      });
+
+      objectStorySpec['link_data'] = {
+        link: input.landingUrl ?? 'https://example.com',
+        message: input.body ?? '',
+        child_attachments: childAttachments,
+      };
+    } else if (input.type === 'DYNAMIC_CATALOG') {
+      if (input.productSetId) {
+        creativeBody['product_set_id'] = input.productSetId;
+      }
+      objectStorySpec['template_data'] = {
+        link: input.landingUrl ?? 'https://example.com',
+        message: input.body ?? '{{product.name}}',
+        name: input.headline ?? '{{product.name}}',
+        ...(input.callToAction
+          ? {
+              call_to_action: {
+                type: input.callToAction,
+                value: { link: input.landingUrl ?? 'https://example.com' },
+              },
+            }
+          : {}),
       };
     } else {
       objectStorySpec['link_data'] = {
@@ -748,10 +1000,7 @@ export class MetaAdapter implements PlatformAdapter {
       'POST',
       `/${actId}/adcreatives`,
       undefined,
-      {
-        name: input.name,
-        object_story_spec: objectStorySpec,
-      },
+      creativeBody,
     );
 
     return {
@@ -976,6 +1225,9 @@ export class MetaAdapter implements PlatformAdapter {
         ...(ev.sha256Email ? { em: [ev.sha256Email] } : {}),
         ...(ev.sha256Phone ? { ph: [ev.sha256Phone] } : {}),
         ...(ev.fbclid ? { fbc: ev.fbclid } : {}),
+        ...(ev.fbp ? { fbp: ev.fbp } : {}),
+        ...(ev.clientIpAddress ? { client_ip_address: ev.clientIpAddress } : {}),
+        ...(ev.clientUserAgent ? { client_user_agent: ev.clientUserAgent } : {}),
       },
       custom_data: {
         currency: ev.currency,

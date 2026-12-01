@@ -23,8 +23,15 @@ function jsonResp(body: unknown, status = 200, headers: Record<string, string> =
   };
 }
 
+function parseJsonBody(body?: string | Uint8Array): Record<string, unknown> {
+  if (typeof body === 'string' && body.length > 0) {
+    return JSON.parse(body) as Record<string, unknown>;
+  }
+  return {};
+}
+
 describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
-  describe('GoogleAdapter (REST v18)', () => {
+  describe('GoogleAdapter (REST v26)', () => {
     const credentials = {
       clientId: 'g-client-id',
       clientSecret: 'g-client-secret',
@@ -44,8 +51,8 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           if (req.url.includes('oauth2.googleapis.com/token')) {
             return jsonResp(googleFixtures.oauthToken);
           }
-          const body = req.body ? (JSON.parse(req.body) as { query?: string }) : {};
-          const gaql = body.query ?? '';
+          const body = parseJsonBody(req.body);
+          const gaql = typeof body['query'] === 'string' ? body['query'] : '';
           if (gaql.includes('FROM customer')) return jsonResp(googleFixtures.customer);
           if (gaql.includes('FROM search_term_view')) return jsonResp(googleFixtures.searchTerms);
           if (gaql.includes('auction_insight_domain')) return jsonResp(googleFixtures.auctionInsights);
@@ -138,7 +145,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           if (req.url.includes('oauth2.googleapis.com/token')) {
             return jsonResp(googleFixtures.oauthToken);
           }
-          const body = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : {};
+          const body = parseJsonBody(req.body);
           mutatePayloads.push({ url: req.url, body });
           if (req.url.includes('campaignBudgets:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignBudgets/888' }] });
@@ -235,14 +242,14 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       await expect(authAdapter.listAccounts()).rejects.toThrow(AuthError);
     });
 
-    it('supports nested publishCampaignTree (PAUSED), media upload, Customer Match SHA-256 upload, click conversions, Keyword Planner, extensions, and experiments', async () => {
+    it('supports nested publishCampaignTree (PAUSED + v26 bidding/networkSettings/EU declaration), PMax AssetGroupAssets & Signals, YouTube video guard, Consent Mode v2, Auction Insights allowlist fallback, Keyword Planner, extensions, and experiments', async () => {
       const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
       const fakeHttp: PlatformHttpClient = {
         async request(req) {
           if (req.url.includes('oauth2.googleapis.com/token')) {
             return jsonResp(googleFixtures.oauthToken);
           }
-          const body = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : {};
+          const body = parseJsonBody(req.body);
           calls.push({ url: req.url, body });
 
           if (req.url.includes('campaignBudgets:mutate')) {
@@ -250,6 +257,15 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           }
           if (req.url.includes('campaigns:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaigns/902' }] });
+          }
+          if (req.url.includes('assetGroups:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/assetGroups/950' }] });
+          }
+          if (req.url.includes('assetGroupAssets:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/assetGroupAssets/951' }] });
+          }
+          if (req.url.includes('assetGroupSignals:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/assetGroupSignals/952' }] });
           }
           if (req.url.includes('adGroups:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/adGroups/903' }] });
@@ -264,7 +280,12 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignCriteria/906' }] });
           }
           if (req.url.includes('assets:mutate')) {
-            return jsonResp({ results: [{ resourceName: 'customers/1234567890/assets/907' }] });
+            const ops = Array.isArray(body['operations']) ? body['operations'] : [{}];
+            return jsonResp({
+              results: ops.map((_, idx) => ({
+                resourceName: `customers/1234567890/assets/${907 + idx}`,
+              })),
+            });
           }
           if (req.url.includes('userLists:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/userLists/908' }] });
@@ -290,6 +311,12 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           if (req.url.includes('experiments:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/experiments/910' }] });
           }
+          if (req.url.includes('googleAds:searchStream') && String(body['query']).includes('auction_insight')) {
+            return jsonResp(
+              { error: { status: 'PERMISSION_DENIED', message: 'NOT_ENOUGH_RIGHTS for segments.auction_insight_domain' } },
+              403,
+            );
+          }
           return jsonResp({ results: [] });
         },
       };
@@ -308,6 +335,9 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         payload: {
           name: 'Nested Search Tree',
           lifetimeBudgetMicros: '300000000',
+          startDate: '2026-12-05',
+          endDate: '2026-12-31',
+          bidding: { strategy: 'MAXIMIZE_CONVERSIONS', targetCpaMicros: '12000000' },
           adSchedule: [{ dayOfWeek: 'MON', startHour: 9, endHour: 21 }],
           adGroups: [
             {
@@ -333,6 +363,53 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(tree.adGroups[0]?.keywords).toHaveLength(1);
       expect(tree.negativeKeywords).toHaveLength(1);
 
+      // Verify Google Ads API v26 URL + required campaign fields (bidding, networkSettings, EU declaration, startDateTime)
+      const cmpCreateCall = calls.find((c) => c.url.includes('campaigns:mutate'));
+      expect(cmpCreateCall?.url).toContain('https://googleads.googleapis.com/v26/');
+      const cmpOps = cmpCreateCall?.body['operations'] as Array<{ create: Record<string, unknown> }>;
+      expect(cmpOps[0]?.create['containsEuPoliticalAdvertising']).toBe(
+        'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING',
+      );
+      expect(cmpOps[0]?.create['maximizeConversions']).toEqual({ targetCpaMicros: '12000000' });
+      expect(cmpOps[0]?.create['networkSettings']).toMatchObject({ targetGoogleSearch: true });
+      expect(cmpOps[0]?.create['startDateTime']).toBe('2026-12-05 00:00:00');
+      expect(cmpOps[0]?.create['endDateTime']).toBe('2026-12-31 23:59:59');
+
+      // Verify Performance Max creates AssetGroup + links AssetGroupAssets + submits AssetGroupSignals
+      const pmaxTree = await adapter.publishCampaignTree({
+        accountExternalId: '123-456-7890',
+        platform: 'GOOGLE',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'PMax Holiday',
+          channelType: 'PERFORMANCE_MAX',
+          dailyBudgetMicros: '45000000',
+          brandGuidelinesEnabled: false,
+          assetGroups: [
+            {
+              name: 'Best Sellers Group',
+              finalUrl: 'https://example.com/shop',
+              businessName: 'AdPilot Store',
+              headlines: ['Shop Best Sellers', 'Fast Delivery', 'Official Store'],
+              longHeadlines: ['Shop Official Brand Best Sellers Online Today'],
+              descriptions: ['Free shipping nationwide.', 'Easy 7-day returns.'],
+              marketingImageAssetIds: ['1111'],
+              squareMarketingImageAssetIds: ['2222'],
+              logoAssetIds: ['3333'],
+              audienceSignal: {
+                audienceId: '777',
+                searchThemes: ['running shoes bd'],
+              },
+            },
+          ],
+        },
+      });
+      expect(pmaxTree.adGroups[0]?.externalId).toBe('950');
+      const agAssetCall = calls.find((c) => c.url.includes('assetGroupAssets:mutate'));
+      expect(agAssetCall).toBeDefined();
+      const agSignalCall = calls.find((c) => c.url.includes('assetGroupSignals:mutate'));
+      expect(agSignalCall).toBeDefined();
+
       const agCreate = calls.find((c) => c.url.includes('adGroups:mutate'));
       const agOps = agCreate?.body['operations'] as Array<{ create: { status: string } }>;
       expect(agOps[0]?.create.status).toBe('PAUSED');
@@ -341,6 +418,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       const adOps = adCreate?.body['operations'] as Array<{ create: { status: string } }>;
       expect(adOps[0]?.create.status).toBe('PAUSED');
 
+      // Google media upload: IMAGE succeeds, raw .mp4 binary without YouTube URL throws NotSupportedError, YouTube URL succeeds
       const media = await adapter.uploadMediaAsset({
         accountExternalId: '123-456-7890',
         kind: 'IMAGE',
@@ -349,6 +427,25 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         contentBase64: 'iVBORw0KGgo=',
       });
       expect(media.externalId).toBe('907');
+
+      await expect(
+        adapter.uploadMediaAsset({
+          accountExternalId: '123-456-7890',
+          kind: 'VIDEO',
+          name: 'raw-local.mp4',
+          mimeType: 'video/mp4',
+          contentBase64: 'AAAAIGZ0eXBpc29t',
+        }),
+      ).rejects.toThrow(NotSupportedError);
+
+      const ytMedia = await adapter.uploadMediaAsset({
+        accountExternalId: '123-456-7890',
+        kind: 'VIDEO',
+        name: 'Promo YT',
+        mimeType: 'video/mp4',
+        sourceUrl: 'https://youtu.be/dQw4w9WgXcQ',
+      });
+      expect(ytMedia.kind).toBe('VIDEO');
 
       const aud = await adapter.createCustomAudience({
         accountExternalId: '123-456-7890',
@@ -365,6 +462,14 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         sha256Phones: [],
       });
       expect(uploaded.uploaded).toBe(1);
+      const jobCreateCall = calls.find((c) => c.url.includes('offlineUserDataJobs:create'));
+      const jobObj = jobCreateCall?.body['job'] as {
+        customerMatchUserListMetadata?: { consent?: Record<string, string> };
+      };
+      expect(jobObj?.customerMatchUserListMetadata?.consent).toEqual({
+        adUserData: 'GRANTED',
+        adPersonalization: 'GRANTED',
+      });
 
       await expect(
         adapter.createLookalikeAudience({
@@ -383,7 +488,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           {
             eventId: 'ev-1',
             eventName: 'Purchase',
-            eventTimeIso: '2026-11-30T12:00:00Z',
+            eventTimeIso: '2026-11-30T12:00:00.000Z',
             valueMicros: 49_990_000n,
             currency: 'USD',
             gclid: 'gclid_abc',
@@ -393,8 +498,26 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       });
       expect(convRes.received).toBe(1);
       const convCall = calls.find((c) => c.url.includes(':uploadClickConversions'));
-      const convList = convCall?.body['conversions'] as Array<{ conversionValue: number }>;
+      const convList = convCall?.body['conversions'] as Array<{
+        conversionValue: number;
+        conversionDateTime: string;
+        consent: Record<string, string>;
+      }>;
       expect(convList[0]?.conversionValue).toBe(49.99);
+      // Verify no .000 milliseconds in Google conversionDateTime and Consent Mode v2 present
+      expect(convList[0]?.conversionDateTime).toBe('2026-11-30 12:00:00+00:00');
+      expect(convList[0]?.consent).toEqual({
+        adUserData: 'GRANTED',
+        adPersonalization: 'GRANTED',
+      });
+
+      // Verify Auction Insights gracefully returns [] when developer token is not allowlisted (403)
+      const fallbackInsights = await adapter.fetchAuctionInsights({
+        accountExternalId: '123-456-7890',
+        from: '2026-11-28',
+        to: '2026-11-28',
+      });
+      expect(fallbackInsights).toEqual([]);
 
       const ideas = await adapter.generateKeywordIdeas({
         accountExternalId: '123-456-7890',
@@ -418,7 +541,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
     });
   });
 
-  describe('MetaAdapter (Graph Marketing API v21.0)', () => {
+  describe('MetaAdapter (Graph Marketing API v22.0)', () => {
     const credentials = {
       appId: 'meta-app-1',
       appSecret: 'meta-secret-1',
@@ -503,11 +626,11 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
             return jsonResp(metaFixtures.permissionsMissingAdsRead);
           }
           if (req.method === 'POST' && req.url.includes('/campaigns')) {
-            sentBodies.push(JSON.parse(req.body ?? '{}') as Record<string, unknown>);
+            sentBodies.push(parseJsonBody(req.body));
             return jsonResp({ id: 'meta_new_999' });
           }
           if (req.method === 'POST' && req.url.includes('/meta_new_999')) {
-            sentBodies.push(JSON.parse(req.body ?? '{}') as Record<string, unknown>);
+            sentBodies.push(parseJsonBody(req.body));
             return jsonResp({ success: true });
           }
           return jsonResp({ error: { code: 200, message: 'No access to act_9876543210' } }, 403);
@@ -545,12 +668,27 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(report.whatToFix.some((msg) => msg.includes('ads_read'))).toBe(true);
     });
 
-    it('supports Meta nested publishCampaignTree (PAUSED + Advantage+ Shopping), /adimages, /adcreatives, Custom & Lookalike Audiences, CAPI events, /search, Instant Lead Forms, Catalogs, and Split Tests', async () => {
-      const sentCalls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+    it('supports Meta v22.0 nested publishCampaignTree (PAUSED, CBO/ABO, bid_strategy, dayparting end_time, EU DSA), graph-video multipart upload, CAROUSEL & DPA creatives, Custom/Lookalike Audiences, CAPI web match params, /search, Instant Lead Forms, Catalogs, and Split Tests', async () => {
+      const sentCalls: Array<{
+        method: string;
+        url: string;
+        headers?: Record<string, string>;
+        body?: Record<string, unknown>;
+        rawBody?: string | Uint8Array;
+      }> = [];
       const fakeHttp: PlatformHttpClient = {
         async request(req) {
-          const parsedBody = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : undefined;
-          sentCalls.push({ method: req.method, url: req.url, body: parsedBody });
+          const parsedBody =
+            typeof req.body === 'string' && req.body.length > 0
+              ? (JSON.parse(req.body) as Record<string, unknown>)
+              : undefined;
+          sentCalls.push({
+            method: req.method,
+            url: req.url,
+            headers: req.headers,
+            body: parsedBody,
+            rawBody: req.body,
+          });
 
           if (req.method === 'POST' && req.url.includes('/campaigns')) return jsonResp({ id: 'm_cmp_1' });
           if (req.method === 'POST' && req.url.includes('/adsets')) return jsonResp({ id: 'm_set_1' });
@@ -558,6 +696,9 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           if (req.method === 'POST' && req.url.includes('/ads')) return jsonResp({ id: 'm_ad_1' });
           if (req.method === 'POST' && req.url.includes('/adimages')) {
             return jsonResp({ images: { 'hero.png': { hash: 'img_hash_99', url: 'https://fb.cdn/hero.png' } } });
+          }
+          if (req.method === 'POST' && req.url.includes('/advideos')) {
+            return jsonResp({ id: 'm_vid_777', picture: 'https://fb.cdn/thumb.jpg' });
           }
           if (req.method === 'POST' && req.url.includes('/customaudiences')) {
             return jsonResp({ id: 'm_aud_1' });
@@ -613,6 +754,26 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         httpClient: fakeHttp,
       });
 
+      // Validate that adSchedule without endDate fails Meta validation
+      const invalidSched = await adapter.validateDraft({
+        accountExternalId: 'act_9876543210',
+        platform: 'META',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Invalid Schedule Campaign',
+          objective: 'OUTCOME_SALES',
+          dailyBudgetMicros: '25000000',
+          adSets: [
+            {
+              name: 'Dayparted Set',
+              adSchedule: [{ dayOfWeek: 'MON', startHour: 9, endHour: 17 }],
+            },
+          ],
+        },
+      });
+      expect(invalidSched.valid).toBe(false);
+      expect(invalidSched.errors[0]?.code).toBe('META_SCHEDULE_REQUIRES_LIFETIME_AND_END_TIME');
+
       const tree = await adapter.publishCampaignTree({
         accountExternalId: 'act_9876543210',
         platform: 'META',
@@ -621,16 +782,19 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           name: 'Advantage+ Eid Drop',
           objective: 'OUTCOME_SALES',
           lifetimeBudgetMicros: '250000000',
+          endDate: '2026-12-31',
           advantagePlusShopping: true,
           existingCustomerBudgetPct: 25,
           adSets: [
             {
-              name: 'Broad BD',
-              lifetimeBudgetMicros: '250000000',
+              name: 'Broad EU & BD',
+              lifetimeBudgetMicros: '250000000', // Should be omitted on AdSet because Campaign CBO is set!
               adSchedule: [{ dayOfWeek: 'FRI', startHour: 10, endHour: 22 }],
+              dsaBeneficiary: 'Global Brand Ltd',
+              dsaPayor: 'Global Brand Ltd',
               ads: [
                 {
-                  name: 'Hero Video Ad',
+                  name: 'Hero Image Ad',
                   creative: {
                     type: 'IMAGE',
                     headline: 'Shop Eid Collection',
@@ -652,17 +816,73 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(tree.adGroups[0]?.ads[0]?.externalId).toBe('m_ad_1');
       expect(tree.adGroups[0]?.ads[0]?.creative?.externalId).toBe('m_cr_1');
 
-      const cmpBody = sentCalls.find((c) => c.url.includes('/campaigns'))?.body;
-      expect(cmpBody?.['status']).toBe('PAUSED');
-      expect(cmpBody?.['lifetime_budget']).toBe('25000'); // $250.00 = 25000 cents
-      expect(cmpBody?.['smart_promotion_type']).toBe('GUIDED_CREATION');
+      const cmpCall = sentCalls.find((c) => c.url.includes('/campaigns'));
+      expect(cmpCall?.url).toContain('https://graph.facebook.com/v22.0/');
+      expect(cmpCall?.body?.['status']).toBe('PAUSED');
+      expect(cmpCall?.body?.['lifetime_budget']).toBe('25000'); // $250.00 = 25000 cents
+      expect(cmpCall?.body?.['smart_promotion_type']).toBe('GUIDED_CREATION');
 
       const setBody = sentCalls.find((c) => c.url.includes('/adsets'))?.body;
       expect(setBody?.['status']).toBe('PAUSED');
+      expect(setBody?.['bid_strategy']).toBe('LOWEST_COST_WITHOUT_CAP');
+      expect(setBody?.['lifetime_budget']).toBeUndefined(); // CBO active -> omitted on Ad Set!
+      expect(setBody?.['end_time']).toBe('2026-12-31T23:59:59+0000');
+      expect(setBody?.['dsa_beneficiary']).toBe('Global Brand Ltd');
+      expect(setBody?.['dsa_payor']).toBe('Global Brand Ltd');
       expect(Array.isArray(setBody?.['adset_schedule'])).toBe(true);
 
       const adBody = sentCalls.find((c) => c.url.endsWith('/ads'))?.body;
       expect(adBody?.['status']).toBe('PAUSED');
+
+      // Raw binary .mp4 video upload uses graph-video.facebook.com + multipart/form-data
+      const binVid = await adapter.uploadMediaAsset({
+        accountExternalId: 'act_9876543210',
+        kind: 'VIDEO',
+        name: 'hook-v1.mp4',
+        mimeType: 'video/mp4',
+        contentBase64: Buffer.from('FAKE_MP4_BINARY').toString('base64'),
+      });
+      expect(binVid.externalId).toBe('m_vid_777');
+      const vidUploadCall = sentCalls.find((c) => c.url.includes('/advideos'));
+      expect(vidUploadCall?.url).toBe('https://graph-video.facebook.com/v22.0/act_9876543210/advideos');
+      expect(vidUploadCall?.headers?.['content-type']).toContain('multipart/form-data; boundary=');
+      expect(vidUploadCall?.rawBody).toBeInstanceOf(Uint8Array);
+
+      // Multi-card CAROUSEL and DYNAMIC_CATALOG (DPA) creatives
+      await adapter.publishCreative({
+        accountExternalId: 'act_9876543210',
+        type: 'CAROUSEL',
+        name: 'Carousel v1',
+        landingUrl: 'https://example.com',
+        pageId: '112233',
+        assets: [
+          { name: 'Card 1', link: 'https://example.com/1', imageHash: 'hash_1' },
+          { name: 'Card 2', link: 'https://example.com/2', videoId: 'm_vid_777' },
+        ],
+      });
+      const carouselCall = sentCalls
+        .filter((c) => c.url.includes('/adcreatives'))
+        .find((c) => c.body?.['name'] === 'Carousel v1');
+      const carouselLinkData = (
+        carouselCall?.body?.['object_story_spec'] as { link_data?: { child_attachments?: unknown[] } }
+      )?.link_data;
+      expect(carouselLinkData?.child_attachments).toHaveLength(2);
+
+      await adapter.publishCreative({
+        accountExternalId: 'act_9876543210',
+        type: 'DYNAMIC_CATALOG',
+        name: 'DPA Dynamic v1',
+        pageId: '112233',
+        productSetId: 'pset_555',
+        landingUrl: 'https://example.com/shop',
+      });
+      const dpaCall = sentCalls
+        .filter((c) => c.url.includes('/adcreatives'))
+        .find((c) => c.body?.['name'] === 'DPA Dynamic v1');
+      expect(dpaCall?.body?.['product_set_id']).toBe('pset_555');
+      expect(
+        (dpaCall?.body?.['object_story_spec'] as Record<string, unknown>)?.['template_data'],
+      ).toBeDefined();
 
       const img = await adapter.uploadMediaAsset({
         accountExternalId: 'act_9876543210',
@@ -705,6 +925,9 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
             valueMicros: 120_500_000n,
             currency: 'USD',
             sha256Email: 'e'.repeat(64),
+            fbp: 'fb.1.1700000000.123456',
+            clientIpAddress: '203.0.113.42',
+            clientUserAgent: 'Mozilla/5.0',
           },
         ],
       });
@@ -712,10 +935,14 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       const capiCall = sentCalls.find((c) => c.url.includes('/px_123/events'))?.body;
       const capiData = capiCall?.['data'] as Array<{
         event_id: string;
+        user_data: Record<string, unknown>;
         custom_data: { value: number };
       }>;
       expect(capiData[0]?.event_id).toBe('ord_77');
       expect(capiData[0]?.custom_data.value).toBe(120.5);
+      expect(capiData[0]?.user_data['client_ip_address']).toBe('203.0.113.42');
+      expect(capiData[0]?.user_data['client_user_agent']).toBe('Mozilla/5.0');
+      expect(capiData[0]?.user_data['fbp']).toBe('fb.1.1700000000.123456');
 
       const interests = await adapter.searchTargetingOptions({
         accountExternalId: 'act_9876543210',

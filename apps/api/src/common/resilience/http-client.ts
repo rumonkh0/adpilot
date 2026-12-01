@@ -5,7 +5,7 @@ export interface PlatformHttpRequest {
   readonly method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   readonly url: string;
   readonly headers?: Record<string, string>;
-  readonly body?: string;
+  readonly body?: string | Uint8Array;
   readonly timeoutMs?: number;
 }
 
@@ -53,10 +53,16 @@ export class FetchPlatformHttpClient implements PlatformHttpClient {
   async request(req: PlatformHttpRequest): Promise<PlatformHttpResponse> {
     const timeoutMs = req.timeoutMs ?? 20_000;
     try {
+      const bodyPayload =
+        req.body === undefined
+          ? undefined
+          : typeof req.body === 'string'
+            ? req.body
+            : new Uint8Array(req.body);
       const response = await fetch(req.url, {
         method: req.method,
         headers: req.headers,
-        body: req.body,
+        body: bodyPayload,
         signal: AbortSignal.timeout(timeoutMs),
       });
 

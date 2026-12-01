@@ -404,6 +404,11 @@ export interface MediaAssetDomain {
   readonly thumbnailUrl?: string | null;
 }
 
+export interface ConsentConfigDomain {
+  readonly adUserData: 'GRANTED' | 'DENIED';
+  readonly adPersonalization: 'GRANTED' | 'DENIED';
+}
+
 export interface PublishCreativeInput {
   readonly accountExternalId: string;
   readonly type: CreativeTypeDomain;
@@ -415,6 +420,7 @@ export interface PublishCreativeInput {
   readonly mediaExternalId?: string | null;
   readonly mediaUrl?: string | null;
   readonly pageId?: string | null;
+  readonly productSetId?: string | null;
   readonly assets?: Record<string, unknown>[] | null;
 }
 
@@ -442,6 +448,7 @@ export interface HashedAudienceMembersInput {
   /** Strictly SHA-256 hex strings (64 lowercase hex chars). Never raw PII. */
   readonly sha256Emails: readonly string[];
   readonly sha256Phones: readonly string[];
+  readonly consent?: ConsentConfigDomain;
 }
 
 export interface CreateLookalikeAudienceInput {
@@ -478,9 +485,13 @@ export interface HashedServerConversionEvent {
   readonly orderId?: string;
   readonly gclid?: string;
   readonly fbclid?: string;
+  readonly fbp?: string;
   readonly sha256Email?: string;
   readonly sha256Phone?: string;
+  readonly clientIpAddress?: string;
+  readonly clientUserAgent?: string;
   readonly eventSourceUrl?: string;
+  readonly consent?: ConsentConfigDomain;
 }
 
 export interface SendConversionEventsInput {

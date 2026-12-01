@@ -823,16 +823,18 @@ Computes revenue and order credit across `TouchPoint` journeys using selectable 
 }
 ```
 
-### 7.2 `GET /analytics/funnel` and `GET /analytics/seo/keywords` (Phase 2 Tables)
+### 7.2 Website GA4 Funnel & Google Search Console SEO Overlap (Implemented)
 
 - **`GET /analytics/funnel?from=&to=&source=&device=&landingPage=`** (reads `funnel_steps_daily`):
-  Returns conversion step counts and step-to-step drop-off rates (`VISIT → VIEW_PRODUCT → ADD_TO_CART → CHECKOUT → PURCHASE`).
-- **`GET /analytics/seo/keywords?from=&to=&q=&page=`** (reads `organic_keywords_daily`):
-  Returns Google Search Console organic query performance (`query`, `page`, `clicks`, `impressions`, `ctr`, `position`) and flags whether the query is also targeted by paid Google Ads keywords.
+  Returns ordered conversion step counts (`VISIT → VIEW_PRODUCT → ADD_TO_CART → CHECKOUT → PURCHASE`), step-to-step conversion & drop-off rates, overall conversion rate, and per-source summary.
+- **`POST /analytics/funnel/ingest` & `POST /analytics/funnel/sync`**: Idempotently ingest first-party funnel rows or pull live GA4 e-commerce funnel events from the official **Google Analytics 4 Data API v1beta** (`properties/{id}:runReport`; uses deterministic demo generator in `MODE=demo`).
+- **`GET /analytics/seo/keywords?from=&to=&q=&page=&paidOverlapOnly=`** (reads `organic_keywords_daily`):
+  Returns Google Search Console organic query performance (`query`, `page`, `clicks`, `impressions`, `ctr`, `avgPosition`), SQL-joined against active Google Ads `keywords` (`isPaidKeyword`, `paidCampaignNames`, `paidCostMicros`) with `opportunityTag` (`CANNIBALIZATION_RISK | ORGANIC_GAP | BALANCED | LOW_VOLUME`).
+- **`POST /analytics/seo/ingest` & `POST /analytics/seo/sync`**: Idempotently ingest SEO rows or pull live data from the official **Google Search Console API v3** (`searchAnalytics/query`; uses deterministic demo generator in `MODE=demo`).
 
-### 7.3 `GET /ai/recommendations` and `POST /ai/recommendations/:id/create-draft` (Phase 3 Ready)
+### 7.3 `GET /ai/recommendations` and `POST /ai/recommendations/:id/create-draft` (Implemented)
 
-Allows rule-based detectors (in Phase 1/2) or the AI Marketing Agent (in Phase 3) to surface structured optimization proposals and convert any proposal into a standard guarded `Draft` with one click.
+Deterministic optimization engine (`DETERMINISTIC_RULES_V1`) that synthesizes budget-limited high-ROAS campaigns (`BUDGET_REALLOCATION`), wasted Google search terms (`NEGATIVE_KEYWORD_WASTE`), fatigued Meta creatives (`CREATIVE_FATIGUE_PAUSE`), paid/organic SEO overlap (`SEO_CANNIBALIZATION`), and GA4 mobile checkout leakage (`FUNNEL_DROP_OFF`) into ranked proposals. Calling `POST /ai/recommendations/:id/create-draft` creates a standard guarded `Draft` in `DRAFT` state (never bypassing guardrails or auto-publishing).
 
 ```json
 {
@@ -856,27 +858,29 @@ Allows rule-based detectors (in Phase 1/2) or the AI Marketing Agent (in Phase 3
 
 ## 7B. Full Platform Capabilities Expansion (M7.5: Media, Nested Publish, Audiences, CAPI, Discovery, Extensions, Catalogs & Experiments)
 
-All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (REST v18), and `MetaAdapter` (Graph v21.0), enforcing PII SHA-256 hashing, `PAUSED`-first creation, guardrails, and `audit_log` persistence.
+All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Google Ads REST `v26`, configurable via `GOOGLE_ADS_API_VERSION`), and `MetaAdapter` (Meta Marketing API `v22.0`, configurable via `META_GRAPH_API_VERSION`), enforcing PII SHA-256 hashing, Consent Mode v2, `PAUSED`-first creation, guardrails, and `audit_log` persistence.
 
 ### 7B.1 Single-Click Nested Campaign Tree, Lifetime Budgets & Dayparting Schedules
-- **`POST /drafts/:id/publish`** (`kind: "CAMPAIGN"`): Calls `adapter.publishCampaignTree(...)` to create the entire Campaign + AdGroups/AdSets/AssetGroups + Creatives + Ads + Keywords + Negative Keywords + AdSchedules in one guarded operation, **all strictly `PAUSED`**, returning `createdChildren: { adGroups, creatives, ads, keywords, negativeKeywords }`. Supports Google `PERFORMANCE_MAX`, `SHOPPING` (`merchantId`), `VIDEO` (`youtubeVideoUrl`), and Meta Advantage+ Shopping (`advantagePlusShopping`, `existingCustomerBudgetPct`) and Dynamic Product Catalogs (`catalogId`).
+- **`POST /drafts/:id/publish`** (`kind: "CAMPAIGN"`): Calls `adapter.publishCampaignTree(...)` to create the entire Campaign + AdGroups/AdSets/AssetGroups + Creatives + Ads + Keywords + Negative Keywords + AdSchedules in one guarded operation, **all strictly `PAUSED`**, returning `createdChildren: { adGroups, creatives, ads, keywords, negativeKeywords }`.
+  - **Google Ads `v26` compliance:** Sends explicit bidding objects (`maximizeConversions`, `maximizeConversionValue`, `manualCpc`, `targetSpend`), Search `networkSettings`, `containsEuPoliticalAdvertising`, `startDateTime`/`endDateTime`, and full Performance Max `assetGroupAssets` + `assetGroupSignals` + `brandGuidelinesEnabled`.
+  - **Meta Marketing API `v22.0` compliance:** Enforces `bid_strategy` (`LOWEST_COST_WITHOUT_CAP` / `LOWEST_COST_WITH_BID_CAP`), isolates CBO vs. ABO budgets, validates `lifetime_budget` + `end_time` on dayparted Ad Sets, and supports EU DSA (`dsaBeneficiary` / `dsaPayor`), Advantage+ Shopping, and Dynamic Product Catalogs (`catalogId`).
 - **`PATCH /campaigns/:id/budget` & `PATCH /ad-groups/:id/budget`**: Accept `dailyBudgetMicros` or `lifetimeBudgetMicros`, guarded by `maxDailyBudgetMicros` / `maxLifetimeBudgetMicros` and `maxChangePct`.
 - **`PATCH /campaigns/:id/schedule` & `PATCH /ad-groups/:id/schedule`**: Update dayparting windows (`[{ dayOfWeek: "MON", startHour: 8, endHour: 20, bidModifier: 1.15 }]`).
 
 ### 7B.2 Media File Uploads & Live Creative Publishing
 - **`GET /media?accountId=&kind=`**: Lists uploaded image/video assets (`sha256`, `sizeBytes`, `url`, `externalId`).
-- **`POST /media/upload` → `201`**: Uploads raw `.jpg`/`.png`/`.webp`/`.mp4` (`contentBase64` or `sourceUrl`) to Meta (`/adimages`, `/advideos`) or Google (`assets:mutate`).
-- **`POST /creatives/:id/publish` → `200`**: Publishes a Creative library entry live to Meta (`/{act_id}/adcreatives` `object_story_spec`) or Google (`assets:mutate`) and links `externalId`.
+- **`POST /media/upload` → `201`**: Uploads images to Meta (`/adimages`) or Google (`assets:mutate`); uploads videos to Meta via `file_url` (`graph.facebook.com`) or RFC 7578 `multipart/form-data` binary upload (`graph-video.facebook.com`), and links YouTube video IDs on Google (`youtubeVideoAsset` — raw `.mp4` binaries are explicitly rejected on Google with a YouTube Data API v3 guidance error).
+- **`POST /creatives/:id/publish` → `200`**: Publishes a Creative library entry live to Meta (`/{act_id}/adcreatives` supporting `IMAGE`, `VIDEO`, multi-card `CAROUSEL` `child_attachments`, and `DYNAMIC_CATALOG` `template_data` + `product_set_id`) or Google (`assets:mutate`) and links `externalId`.
 
 ### 7B.3 Audiences, Customer Match & Meta Lookalike Audiences
 - **`GET /audiences?accountId=&sync=true`**: Lists (and optionally syncs) Custom, Website Remarketing, and Lookalike audiences.
 - **`POST /audiences` → `201`**: Creates a Custom Audience or Google Customer Match / Remarketing user list.
-- **`POST /audiences/:id/members` → `200`**: Normalizes and SHA-256 hashes raw emails/phones in memory (`normalizeAndHashEmail`, `normalizeAndHashPhone`) before uploading to Meta `/{audience_id}/users` or Google `offlineUserDataJobs`; **zero raw PII is ever stored or written to `audit_log`**.
+- **`POST /audiences/:id/members` → `200`**: Normalizes and SHA-256 hashes raw emails/phones in memory (`normalizeAndHashEmail`, `normalizeAndHashPhone`) and attaches Google Consent Mode v2 (`consent: { adUserData, adPersonalization }`) before uploading to Meta `/{audience_id}/users` or Google `offlineUserDataJobs`; **zero raw PII is ever stored or written to `audit_log`**.
 - **`POST /audiences/lookalike` → `201`**: Creates a Meta Lookalike Audience (`country`, `ratio` 1%–20%) from a seed audience.
 
 ### 7B.4 Pixels, Conversion Trackers & Deduplicated Server-Side CAPI / Offline Conversions
 - **`GET /conversions/trackers?accountId=&sync=true`** & **`POST /conversions/trackers` → `201`**: Manage Meta Pixels (`/adspixels`), Custom Conversions (`/customconversions`), and Google Conversion Actions (`conversionActions:mutate`).
-- **`POST /conversions/events` → `200`**: Sends server-side conversions to Meta CAPI (`/{pixel_id}/events`) or Google Enhanced Click Conversions (`:uploadClickConversions`), deduplicating on `(trackerId, eventId)` via `conversion_event_logs` and hashing customer PII with SHA-256.
+- **`POST /conversions/events` → `200`**: Sends server-side conversions to Meta CAPI (`/{pixel_id}/events` with `client_ip_address`, `client_user_agent`, `fbp`, `fbc`, and SHA-256 `em`/`ph`) or Google Enhanced Click Conversions (`:uploadClickConversions` with `consent` and exact millisecond-free `yyyy-mm-dd hh:mm:ss+00:00` timestamps), deduplicating on `(trackerId, eventId)` via `conversion_event_logs`.
 
 ### 7B.5 Discovery: Live Targeting Autocomplete & Google Keyword Planner
 - **`GET /discovery/targeting?accountId=&q=&type=INTEREST|BEHAVIOR|GEO`**: Queries Meta `/search` (`adinterest`, `adbehavior`, `adgeolocation`) or Google `user_interest` / `geo_target_constant`.

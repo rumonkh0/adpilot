@@ -75,8 +75,16 @@ export type MediaAssetsListResponse = z.infer<typeof MediaAssetsListResponseSche
 export const PublishCreativeRequestSchema = z.object({
   pageId: z.string().optional(), // Meta Facebook Page ID when publishing live AdCreative
   mediaAssetId: z.string().uuid().optional(),
+  productSetId: z.string().optional(), // Meta DPA product set ID for DYNAMIC_CATALOG creatives
 });
 export type PublishCreativeRequest = z.infer<typeof PublishCreativeRequestSchema>;
+
+export const ConsentStatusEnumSchema = z.enum(['GRANTED', 'DENIED']);
+export const ConsentConfigSchema = z.object({
+  adUserData: ConsentStatusEnumSchema.default('GRANTED'),
+  adPersonalization: ConsentStatusEnumSchema.default('GRANTED'),
+});
+export type ConsentConfig = z.infer<typeof ConsentConfigSchema>;
 
 export const PublishCreativeResponseSchema = z.object({
   creativeId: z.string().uuid(),
@@ -102,6 +110,7 @@ export type CreateCustomAudienceRequest = z.infer<typeof CreateCustomAudienceReq
 export const UploadAudienceMembersRequestSchema = z.object({
   emails: z.array(z.string().min(3)).max(10000).default([]),
   phones: z.array(z.string().min(5)).max(10000).default([]),
+  consent: ConsentConfigSchema.optional(), // Google Consent Mode v2 / DMA compliance
 });
 export type UploadAudienceMembersRequest = z.infer<typeof UploadAudienceMembersRequestSchema>;
 
@@ -181,9 +190,13 @@ export const ServerConversionEventItemSchema = z.object({
   orderId: z.string().optional(),
   gclid: z.string().optional(),
   fbclid: z.string().optional(),
+  fbp: z.string().optional(), // Meta browser _fbp cookie value
   email: z.string().optional(),
   phone: z.string().optional(),
+  clientIpAddress: z.string().max(64).optional(), // Meta CAPI website event match parameter
+  clientUserAgent: z.string().max(512).optional(), // Meta CAPI website event match parameter
   eventSourceUrl: z.string().url().optional(),
+  consent: ConsentConfigSchema.optional(), // Google Consent Mode v2 / DMA compliance
 });
 export type ServerConversionEventItem = z.infer<typeof ServerConversionEventItemSchema>;
 

@@ -24,13 +24,13 @@ import {
   GoogleSearchStreamChunk,
 } from './google.types';
 
-const GOOGLE_ADS_API_VERSION = 'v18';
-const GOOGLE_ADS_BASE_URL = `https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}`;
+const DEFAULT_GOOGLE_ADS_API_VERSION = 'v26';
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
 export interface GoogleAdsClientOptions {
   readonly credentials: GoogleAdsCredentials;
   readonly mode: DbMode;
+  readonly apiVersion?: string;
   readonly httpClient?: PlatformHttpClient;
   readonly rateLimiter?: TokenBucketRateLimiter;
   readonly circuitBreaker?: CircuitBreaker;
@@ -45,6 +45,7 @@ export function stripGoogleCustomerId(customerId: string): string {
 export class GoogleAdsClient {
   private readonly credentials: GoogleAdsCredentials;
   private readonly mode: DbMode;
+  private readonly baseUrl: string;
   private readonly httpClient: PlatformHttpClient;
   private readonly rateLimiter: TokenBucketRateLimiter;
   private readonly circuitBreaker: CircuitBreaker;
@@ -58,6 +59,9 @@ export class GoogleAdsClient {
   constructor(options: GoogleAdsClientOptions) {
     this.credentials = options.credentials;
     this.mode = options.mode;
+    const version =
+      options.apiVersion ?? process.env['GOOGLE_ADS_API_VERSION'] ?? DEFAULT_GOOGLE_ADS_API_VERSION;
+    this.baseUrl = `https://googleads.googleapis.com/${version}`;
     this.httpClient = options.httpClient ?? new FetchPlatformHttpClient();
     this.rateLimiter =
       options.rateLimiter ??
@@ -170,7 +174,7 @@ export class GoogleAdsClient {
     path: string,
     payload?: unknown,
   ): Promise<T> {
-    const url = `${GOOGLE_ADS_BASE_URL}${path}`;
+    const url = `${this.baseUrl}${path}`;
     const startMs = Date.now();
     let lastStatus: number | null = null;
     let retries = 0;

@@ -311,6 +311,7 @@ describe('Advanced Platform Capabilities: Media, Nested Tree Publish, Audiences,
       .send({
         emails: [rawSecretEmail, 'second.buyer@secret-domain.example'],
         phones: [rawSecretPhone],
+        consent: { adUserData: 'GRANTED', adPersonalization: 'GRANTED' },
       })
       .expect(200);
     expect(membersRes.body.uploaded).toBe(2);
@@ -371,6 +372,10 @@ describe('Advanced Platform Capabilities: Media, Nested Tree Publish, Audiences,
         currency: 'USD',
         orderId: 'ORD-9001',
         email: 'capi.buyer@example.com',
+        fbp: 'fb.1.1700000000.999999',
+        clientIpAddress: '198.51.100.10',
+        clientUserAgent: 'Mozilla/5.0 (AdPilot Test)',
+        consent: { adUserData: 'GRANTED', adPersonalization: 'GRANTED' },
       },
       {
         eventId: 'order-evt-9002',

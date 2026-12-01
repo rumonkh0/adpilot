@@ -86,13 +86,74 @@ function extractResourceId(resourceName?: string): string {
 
 function extractYoutubeVideoId(urlOrId?: string): string {
   if (!urlOrId) return '';
+  const trimmed = urlOrId.trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed;
   try {
-    const u = new URL(urlOrId);
-    return u.searchParams.get('v') ?? u.pathname.replace(/^\//, '');
+    const u = new URL(trimmed);
+    const vParam = u.searchParams.get('v');
+    if (vParam) return vParam;
+    const segments = u.pathname.split('/').filter(Boolean);
+    if (segments[0] === 'shorts' || segments[0] === 'embed') {
+      return segments[1] ?? '';
+    }
+    return segments[0] ?? '';
   } catch {
-    return urlOrId;
+    return trimmed;
   }
 }
+
+function buildGoogleBiddingFields(payload: Record<string, unknown>): Record<string, unknown> {
+  const bidding =
+    typeof payload['bidding'] === 'object' && payload['bidding'] !== null
+      ? (payload['bidding'] as Record<string, unknown>)
+      : {};
+  const strategy = String(bidding['strategy'] ?? 'MAXIMIZE_CONVERSIONS').toUpperCase();
+
+  if (strategy === 'MAXIMIZE_CONVERSION_VALUE' || strategy === 'TARGET_ROAS') {
+    const targetRoas = typeof bidding['targetRoas'] === 'number' ? bidding['targetRoas'] : undefined;
+    return {
+      maximizeConversionValue: targetRoas !== undefined ? { targetRoas } : {},
+    };
+  }
+  if (strategy === 'MANUAL_CPC') {
+    return { manualCpc: { enhancedCpcEnabled: false } };
+  }
+  if (strategy === 'MAXIMIZE_CLICKS' || strategy === 'TARGET_SPEND') {
+    return { targetSpend: {} };
+  }
+
+  const targetCpaRaw = bidding['targetCpaMicros'];
+  const targetCpaMicros =
+    typeof targetCpaRaw === 'string' || typeof targetCpaRaw === 'bigint'
+      ? parseMicros(targetCpaRaw).toString()
+      : undefined;
+  return {
+    maximizeConversions: targetCpaMicros ? { targetCpaMicros } : {},
+  };
+}
+
+/**
+ * Formats ISO-8601 timestamps into Google Ads API's exact UploadClickConversions
+ * pattern `yyyy-mm-dd hh:mm:ss+|-hh:mm` (strictly without fractional milliseconds).
+ */
+function formatGoogleConversionDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    return iso.replace('T', ' ').replace(/\.\d+/, '').replace('Z', '+00:00');
+  }
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const min = String(d.getUTCMinutes()).padStart(2, '0');
+  const ss = String(d.getUTCSeconds()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}+00:00`;
+}
+
+const DEFAULT_GOOGLE_CONSENT = {
+  adUserData: 'GRANTED' as const,
+  adPersonalization: 'GRANTED' as const,
+};
 
 const GOOGLE_DAY_ENUM: Record<AdScheduleWindowDomain['dayOfWeek'], string> = {
   MON: 'MONDAY',
@@ -136,7 +197,7 @@ export class GoogleAdapter implements PlatformAdapter {
       ),
       this.client.searchStream(
         accountExternalId,
-        `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.start_date, campaign.end_date, campaign_budget.amount_micros FROM campaign WHERE campaign.status != 'REMOVED'`,
+        `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.start_date_time, campaign.end_date_time, campaign_budget.amount_micros FROM campaign WHERE campaign.status != 'REMOVED'`,
       ),
       this.client.searchStream(
         accountExternalId,
@@ -272,11 +333,29 @@ export class GoogleAdapter implements PlatformAdapter {
 
   async fetchAuctionInsights(q: AuctionInsightQuery): Promise<AuctionInsightRow[]> {
     const gaql = `SELECT campaign.id, segments.date, segments.auction_insight_domain, metrics.auction_insight_search_impression_share, metrics.auction_insight_search_overlap_rate, metrics.auction_insight_search_outranking_share FROM campaign WHERE segments.date BETWEEN '${q.from}' AND '${q.to}'`;
-    const rows = await this.client.searchStream(q.accountExternalId, gaql);
-
-    return rows
-      .map((r) => normalizeGoogleAuctionInsightRow(r))
-      .filter((r): r is AuctionInsightRow => r !== null);
+    try {
+      const rows = await this.client.searchStream(q.accountExternalId, gaql);
+      return rows
+        .map((r) => normalizeGoogleAuctionInsightRow(r))
+        .filter((r): r is AuctionInsightRow => r !== null);
+    } catch (err) {
+      // segments.auction_insight_domain is restricted to Google-allowlisted developer tokens.
+      // Return empty gracefully for non-allowlisted tokens so SEARCH_TERMS sync never fails.
+      if (err instanceof PermissionError || err instanceof PlatformValidationError) {
+        const msg = err.message.toLowerCase();
+        if (
+          msg.includes('auction_insight') ||
+          msg.includes('not_enough_rights') ||
+          msg.includes('prohibited') ||
+          msg.includes('allowlist') ||
+          msg.includes('unrecognized_field') ||
+          err instanceof PermissionError
+        ) {
+          return [];
+        }
+      }
+      throw err;
+    }
   }
 
   async fetchQuality(q: QualityQuery): Promise<QualityRow[]> {
@@ -320,20 +399,71 @@ export class GoogleAdapter implements PlatformAdapter {
       });
     }
 
+    if (channelType === 'PERFORMANCE_MAX') {
+      const rawPmaxGroups = Array.isArray(payload['assetGroups']) ? payload['assetGroups'] : [];
+      rawPmaxGroups.forEach((rawAg: unknown, idx: number) => {
+        if (typeof rawAg !== 'object' || rawAg === null) return;
+        const ag = rawAg as Record<string, unknown>;
+        const headlines = Array.isArray(ag['headlines']) ? ag['headlines'] : [];
+        const descriptions = Array.isArray(ag['descriptions']) ? ag['descriptions'] : [];
+        const marketingImages = Array.isArray(ag['marketingImageAssetIds'])
+          ? ag['marketingImageAssetIds']
+          : [];
+        const squareImages = Array.isArray(ag['squareMarketingImageAssetIds'])
+          ? ag['squareMarketingImageAssetIds']
+          : [];
+
+        if (headlines.length < 3 || descriptions.length < 2) {
+          warnings.push({
+            path: `assetGroups[${idx}]`,
+            code: 'PMAX_MIN_TEXT_ASSETS',
+            message:
+              'Performance Max asset groups require at least 3 headlines, 1 long headline, and 2 descriptions.',
+          });
+        }
+        if (marketingImages.length === 0 || squareImages.length === 0) {
+          warnings.push({
+            path: `assetGroups[${idx}]`,
+            code: 'PMAX_MIN_IMAGE_ASSETS',
+            message:
+              'Performance Max asset groups require at least 1 landscape marketing image and 1 square marketing image.',
+          });
+        }
+      });
+    }
+
     if (draft.kind === 'CAMPAIGN' && errors.length === 0) {
+      const euPoliticalDeclaration =
+        typeof payload['containsEuPoliticalAdvertising'] === 'string'
+          ? payload['containsEuPoliticalAdvertising']
+          : 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING';
+
+      const validateCreate: Record<string, unknown> = {
+        name: String(payload['name']),
+        advertisingChannelType: channelType,
+        status: 'PAUSED',
+        containsEuPoliticalAdvertising: euPoliticalDeclaration,
+        ...buildGoogleBiddingFields(payload),
+        ...(channelType === 'SEARCH'
+          ? {
+              networkSettings: {
+                targetGoogleSearch: true,
+                targetSearchNetwork: payload['targetSearchNetwork'] !== false,
+                targetContentNetwork: payload['targetContentNetwork'] === true,
+                targetPartnerSearchNetwork: false,
+              },
+            }
+          : {}),
+        ...(channelType === 'PERFORMANCE_MAX'
+          ? { brandGuidelinesEnabled: payload['brandGuidelinesEnabled'] === true }
+          : {}),
+      };
+
       try {
         await this.client.mutate(
           draft.accountExternalId,
           'campaigns',
-          [
-            {
-              create: {
-                name: String(payload['name']),
-                advertisingChannelType: channelType,
-                status: 'PAUSED',
-              },
-            },
-          ],
+          [{ create: validateCreate }],
           true, // validateOnly = true: changes nothing on Google Ads
         );
       } catch (err) {
@@ -363,9 +493,9 @@ export class GoogleAdapter implements PlatformAdapter {
   }
 
   /**
-   * Single-click nested publish on Google Ads v18:
-   * Budget (daily or total/lifetime) -> Campaign (PAUSED, supports SEARCH, PERFORMANCE_MAX, SHOPPING, VIDEO, DISPLAY)
-   * -> AdSchedule criteria -> PMax AssetGroups OR AdGroups -> Ads (RSA / Shopping / YouTube Video) -> Keywords -> Negatives.
+   * Single-click nested publish on Google Ads v26:
+   * Budget (daily or total/lifetime) -> Campaign (PAUSED, explicit bidding, networkSettings, EU political declaration, startDateTime/endDateTime)
+   * -> AdSchedule criteria -> PMax AssetGroups (+ AssetGroupAssets & AssetGroupSignals) OR AdGroups -> Ads (RSA / Shopping / YouTube Video) -> Keywords -> Negatives.
    */
   async publishCampaignTree(draft: DraftPayload): Promise<PublishedCampaignTree> {
     const cleanCustomer = stripGoogleCustomerId(draft.accountExternalId);
@@ -390,17 +520,37 @@ export class GoogleAdapter implements PlatformAdapter {
     ]);
     const budgetResourceName = budgetRes.results?.[0]?.resourceName;
 
+    const euPoliticalDeclaration =
+      typeof payload['containsEuPoliticalAdvertising'] === 'string'
+        ? payload['containsEuPoliticalAdvertising']
+        : 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING';
+
     // Non-negotiable rule: ALWAYS create campaigns in PAUSED state
     const campaignCreate: Record<string, unknown> = {
       name: String(payload['name']),
       advertisingChannelType: channelType,
       status: 'PAUSED',
       campaignBudget: budgetResourceName,
+      containsEuPoliticalAdvertising: euPoliticalDeclaration,
+      ...buildGoogleBiddingFields(payload),
+      ...(channelType === 'SEARCH'
+        ? {
+            networkSettings: {
+              targetGoogleSearch: true,
+              targetSearchNetwork: payload['targetSearchNetwork'] !== false,
+              targetContentNetwork: payload['targetContentNetwork'] === true,
+              targetPartnerSearchNetwork: false,
+            },
+          }
+        : {}),
+      ...(channelType === 'PERFORMANCE_MAX'
+        ? { brandGuidelinesEnabled: payload['brandGuidelinesEnabled'] === true }
+        : {}),
       ...(typeof payload['startDate'] === 'string'
-        ? { startDate: payload['startDate'].replace(/-/g, '') }
+        ? { startDateTime: `${payload['startDate']} 00:00:00` }
         : {}),
       ...(typeof payload['endDate'] === 'string'
-        ? { endDate: payload['endDate'].replace(/-/g, '') }
+        ? { endDateTime: `${payload['endDate']} 23:59:59` }
         : {}),
     };
 
@@ -439,8 +589,42 @@ export class GoogleAdapter implements PlatformAdapter {
     const publishedGroups: Array<PublishedCampaignTree['adGroups'][number]> = [];
     const publishedNegatives: Array<PublishedCampaignTree['negativeKeywords'][number]> = [];
 
-    // Performance Max Asset Groups path
+    // Performance Max Asset Groups path (with full AssetGroupAsset links & AssetGroupSignals)
     if (channelType === 'PERFORMANCE_MAX') {
+      const brandGuidelinesEnabled = payload['brandGuidelinesEnabled'] === true;
+
+      // When brandGuidelinesEnabled=true, attach BUSINESS_NAME & LOGO at Campaign level
+      if (brandGuidelinesEnabled) {
+        const campaignBrandOps: Array<Record<string, unknown>> = [];
+        if (typeof payload['businessName'] === 'string' && payload['businessName'].length > 0) {
+          const bnRes = await this.client.mutate(draft.accountExternalId, 'assets', [
+            { create: { type: 'TEXT', textAsset: { text: payload['businessName'] } } },
+          ]);
+          const bnRn = bnRes.results?.[0]?.resourceName;
+          if (bnRn) {
+            campaignBrandOps.push({
+              create: {
+                campaign: campaignResourceName,
+                asset: bnRn,
+                fieldType: 'BUSINESS_NAME',
+              },
+            });
+          }
+        }
+        if (typeof payload['logoAssetId'] === 'string' && payload['logoAssetId'].length > 0) {
+          campaignBrandOps.push({
+            create: {
+              campaign: campaignResourceName,
+              asset: `customers/${cleanCustomer}/assets/${payload['logoAssetId']}`,
+              fieldType: 'LOGO',
+            },
+          });
+        }
+        if (campaignBrandOps.length > 0) {
+          await this.client.mutate(draft.accountExternalId, 'campaignAssets', campaignBrandOps);
+        }
+      }
+
       const rawAssetGroups = Array.isArray(payload['assetGroups'])
         ? payload['assetGroups']
         : Array.isArray(payload['adGroups'])
@@ -460,11 +644,132 @@ export class GoogleAdapter implements PlatformAdapter {
             },
           },
         ]);
-        const agExtId = extractResourceId(agRes.results?.[0]?.resourceName);
+        const agResourceName =
+          agRes.results?.[0]?.resourceName ?? `customers/${cleanCustomer}/assetGroups/0`;
+        const agExtId = extractResourceId(agResourceName);
+
+        // Create & link AssetGroupAssets (HEADLINE, LONG_HEADLINE, DESCRIPTION, MARKETING_IMAGE, SQUARE_MARKETING_IMAGE, LOGO, BUSINESS_NAME, YOUTUBE_VIDEO)
+        const textAssetCreates: Array<{ fieldType: string; op: Record<string, unknown> }> = [];
+        const addTextItems = (list: unknown, fieldType: string) => {
+          if (!Array.isArray(list)) return;
+          for (const item of list) {
+            if (typeof item === 'string' && item.trim().length > 0) {
+              textAssetCreates.push({
+                fieldType,
+                op: { create: { type: 'TEXT', textAsset: { text: item } } },
+              });
+            }
+          }
+        };
+        addTextItems(ag['headlines'], 'HEADLINE');
+        addTextItems(ag['longHeadlines'], 'LONG_HEADLINE');
+        addTextItems(ag['descriptions'], 'DESCRIPTION');
+        if (!brandGuidelinesEnabled && typeof ag['businessName'] === 'string' && ag['businessName']) {
+          textAssetCreates.push({
+            fieldType: 'BUSINESS_NAME',
+            op: { create: { type: 'TEXT', textAsset: { text: ag['businessName'] } } },
+          });
+        }
+        if (Array.isArray(ag['youtubeVideoUrls'])) {
+          for (const urlItem of ag['youtubeVideoUrls']) {
+            const vidId = extractYoutubeVideoId(String(urlItem ?? ''));
+            if (vidId) {
+              textAssetCreates.push({
+                fieldType: 'YOUTUBE_VIDEO',
+                op: { create: { type: 'YOUTUBE_VIDEO', youtubeVideoAsset: { youtubeVideoId: vidId } } },
+              });
+            }
+          }
+        }
+
+        const linkOps: Array<Record<string, unknown>> = [];
+        if (textAssetCreates.length > 0) {
+          const createdAssets = await this.client.mutate(
+            draft.accountExternalId,
+            'assets',
+            textAssetCreates.map((t) => t.op),
+          );
+          textAssetCreates.forEach((item, idx) => {
+            const assetRn = createdAssets.results?.[idx]?.resourceName;
+            if (assetRn) {
+              linkOps.push({
+                create: {
+                  assetGroup: agResourceName,
+                  asset: assetRn,
+                  fieldType: item.fieldType,
+                },
+              });
+            }
+          });
+        }
+
+        const linkExistingIds = (ids: unknown, fieldType: string) => {
+          if (!Array.isArray(ids)) return;
+          for (const id of ids) {
+            if (typeof id === 'string' && id.trim().length > 0) {
+              const rn = id.startsWith('customers/')
+                ? id
+                : `customers/${cleanCustomer}/assets/${id.trim()}`;
+              linkOps.push({
+                create: { assetGroup: agResourceName, asset: rn, fieldType },
+              });
+            }
+          }
+        };
+        linkExistingIds(ag['marketingImageAssetIds'], 'MARKETING_IMAGE');
+        linkExistingIds(ag['squareMarketingImageAssetIds'], 'SQUARE_MARKETING_IMAGE');
+        if (!brandGuidelinesEnabled) {
+          linkExistingIds(ag['logoAssetIds'], 'LOGO');
+        }
+        linkExistingIds(ag['youtubeVideoAssetIds'], 'YOUTUBE_VIDEO');
+
+        if (linkOps.length > 0) {
+          await this.client.mutate(draft.accountExternalId, 'assetGroupAssets', linkOps);
+        }
+
+        // Submit optional Audience Signals / Search Themes via assetGroupSignals:mutate
+        const signal =
+          typeof ag['audienceSignal'] === 'object' && ag['audienceSignal'] !== null
+            ? (ag['audienceSignal'] as Record<string, unknown>)
+            : null;
+        if (signal) {
+          const signalOps: Array<Record<string, unknown>> = [];
+          if (typeof signal['audienceId'] === 'string' && signal['audienceId'].length > 0) {
+            signalOps.push({
+              create: {
+                assetGroup: agResourceName,
+                audience: {
+                  audience: `customers/${cleanCustomer}/audiences/${signal['audienceId']}`,
+                },
+              },
+            });
+          }
+          if (Array.isArray(signal['searchThemes'])) {
+            for (const theme of signal['searchThemes']) {
+              if (typeof theme === 'string' && theme.trim().length > 0) {
+                signalOps.push({
+                  create: {
+                    assetGroup: agResourceName,
+                    searchTheme: { text: theme.trim() },
+                  },
+                });
+              }
+            }
+          }
+          if (signalOps.length > 0) {
+            await this.client.mutate(draft.accountExternalId, 'assetGroupSignals', signalOps);
+          }
+        }
+
         publishedGroups.push({
           externalId: agExtId,
           name: String(ag['name'] ?? 'PMax Asset Group'),
-          platformConfig: { assetGroup: true, audienceSignal: ag['audienceSignal'] ?? null },
+          platformConfig: {
+            assetGroup: true,
+            brandGuidelinesEnabled,
+            linkedAssetsCount: linkOps.length,
+            audienceSignal: signal,
+          },
           ads: [],
           keywords: [],
         });
@@ -906,12 +1211,30 @@ export class GoogleAdapter implements PlatformAdapter {
       name: input.name,
     };
     if (input.kind === 'IMAGE') {
+      if (!input.contentBase64) {
+        throw new PlatformValidationError(
+          'Google Ads IMAGE asset upload requires base64-encoded image bytes in contentBase64.',
+        );
+      }
       assetPayload['type'] = 'IMAGE';
-      assetPayload['imageAsset'] = { data: input.contentBase64 ?? '' };
+      assetPayload['imageAsset'] = { data: input.contentBase64 };
     } else {
+      // Official Google Ads API rule: raw .mp4 binary uploads are NOT accepted by assets:mutate.
+      // Videos must be uploaded via YouTube Data API v3 / YouTube Studio and linked by 11-char YouTube Video ID.
+      if (!input.sourceUrl) {
+        throw new NotSupportedError(
+          'Google Ads API does not accept raw .mp4 binary uploads directly. Upload the video to YouTube (YouTube Data API v3 or YouTube Studio) first and pass the YouTube URL or 11-character video ID in sourceUrl.',
+        );
+      }
+      const ytId = extractYoutubeVideoId(input.sourceUrl);
+      if (!/^[A-Za-z0-9_-]{11}$/.test(ytId)) {
+        throw new PlatformValidationError(
+          `Invalid YouTube video URL/ID "${input.sourceUrl}". Google Ads requires a valid 11-character YouTube video ID.`,
+        );
+      }
       assetPayload['type'] = 'YOUTUBE_VIDEO';
       assetPayload['youtubeVideoAsset'] = {
-        youtubeVideoId: extractYoutubeVideoId(input.sourceUrl ?? input.contentBase64),
+        youtubeVideoId: ytId,
       };
     }
 
@@ -1006,6 +1329,8 @@ export class GoogleAdapter implements PlatformAdapter {
     input: HashedAudienceMembersInput,
   ): Promise<{ uploaded: number }> {
     const cleanCustomer = stripGoogleCustomerId(input.accountExternalId);
+    const consent = input.consent ?? DEFAULT_GOOGLE_CONSENT;
+
     const jobRes = await this.client.postCustomerAction<{ resourceName?: string }>(
       input.accountExternalId,
       'offlineUserDataJobs:create',
@@ -1014,6 +1339,7 @@ export class GoogleAdapter implements PlatformAdapter {
           type: 'CUSTOMER_MATCH_USER_LIST',
           customerMatchUserListMetadata: {
             userList: `customers/${cleanCustomer}/userLists/${input.audienceExternalId}`,
+            consent,
           },
         },
       },
@@ -1027,7 +1353,7 @@ export class GoogleAdapter implements PlatformAdapter {
 
     if (identifiers.length > 0) {
       await this.client.postCustomerAction(input.accountExternalId, `/${jobRn}:addOperations`, {
-        operations: [{ create: { userIdentifiers: identifiers } }],
+        operations: [{ create: { userIdentifiers: identifiers, consent } }],
       });
       await this.client.postCustomerAction(input.accountExternalId, `/${jobRn}:run`, {});
     }
@@ -1092,10 +1418,11 @@ export class GoogleAdapter implements PlatformAdapter {
 
       return {
         conversionAction: `customers/${cleanCustomer}/conversionActions/${input.trackerExternalId}`,
-        conversionDateTime: ev.eventTimeIso.replace('T', ' ').replace('Z', '+00:00'),
+        conversionDateTime: formatGoogleConversionDateTime(ev.eventTimeIso),
         conversionValue: Number(microsToDecimalString(ev.valueMicros, 2)),
         currencyCode: ev.currency,
         orderId: ev.orderId ?? ev.eventId,
+        consent: ev.consent ?? DEFAULT_GOOGLE_CONSENT,
         ...(ev.gclid ? { gclid: ev.gclid } : {}),
         ...(userIdentifiers.length > 0 ? { userIdentifiers } : {}),
       };

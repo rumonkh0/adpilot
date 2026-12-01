@@ -8,6 +8,16 @@ export function addDaysUtc(dateStr: string, deltaDays: number): string {
   return formatIsoDateUtc(dt);
 }
 
+export function enumerateDatesUtc(from: string, to: string): string[] {
+  const dates: string[] = [];
+  let cursor = from;
+  while (cursor <= to) {
+    dates.push(cursor);
+    cursor = addDaysUtc(cursor, 1);
+  }
+  return dates;
+}
+
 export interface DateChunk {
   readonly from: string;
   readonly to: string;

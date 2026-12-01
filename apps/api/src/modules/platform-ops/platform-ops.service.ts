@@ -287,6 +287,7 @@ export class PlatformOpsService {
       mediaExternalId,
       mediaUrl,
       pageId: body.pageId ?? null,
+      productSetId: body.productSetId ?? null,
       assets: Array.isArray(creative.assets)
         ? (creative.assets as Array<Record<string, unknown>>)
         : null,
@@ -406,6 +407,7 @@ export class PlatformOpsService {
       audienceExternalId: audience.externalId,
       sha256Emails,
       sha256Phones,
+      consent: body.consent,
     });
 
     const updated = await this.repo.incrementAudienceMemberCount(audience.id, uploaded);
@@ -596,9 +598,13 @@ export class PlatformOpsService {
       orderId: ev.orderId,
       gclid: ev.gclid,
       fbclid: ev.fbclid,
+      fbp: ev.fbp,
       sha256Email: ev.email ? normalizeAndHashEmail(ev.email) : undefined,
       sha256Phone: ev.phone ? normalizeAndHashPhone(ev.phone) : undefined,
+      clientIpAddress: ev.clientIpAddress,
+      clientUserAgent: ev.clientUserAgent,
       eventSourceUrl: ev.eventSourceUrl,
+      consent: ev.consent,
     }));
 
     const adapter = this.adapterFor(tracker.account.connection);

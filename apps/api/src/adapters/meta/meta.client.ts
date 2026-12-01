@@ -23,12 +23,12 @@ import {
   MetaPagingResponse,
 } from './meta.types';
 
-const META_GRAPH_VERSION = 'v21.0';
-const META_GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
+const DEFAULT_META_GRAPH_VERSION = 'v22.0';
 
 export interface MetaAdsClientOptions {
   readonly credentials: MetaAdsCredentials;
   readonly mode: DbMode;
+  readonly apiVersion?: string;
   readonly httpClient?: PlatformHttpClient;
   readonly rateLimiter?: TokenBucketRateLimiter;
   readonly circuitBreaker?: CircuitBreaker;
@@ -48,6 +48,8 @@ export function ensureMetaActPrefix(accountId: string): string {
 export class MetaAdsClient {
   private readonly credentials: MetaAdsCredentials;
   private readonly mode: DbMode;
+  private readonly graphBaseUrl: string;
+  private readonly graphVideoBaseUrl: string;
   private readonly httpClient: PlatformHttpClient;
   private readonly rateLimiter: TokenBucketRateLimiter;
   private readonly circuitBreaker: CircuitBreaker;
@@ -58,6 +60,10 @@ export class MetaAdsClient {
   constructor(options: MetaAdsClientOptions) {
     this.credentials = options.credentials;
     this.mode = options.mode;
+    const version =
+      options.apiVersion ?? process.env['META_GRAPH_API_VERSION'] ?? DEFAULT_META_GRAPH_VERSION;
+    this.graphBaseUrl = `https://graph.facebook.com/${version}`;
+    this.graphVideoBaseUrl = `https://graph-video.facebook.com/${version}`;
     this.httpClient = options.httpClient ?? new FetchPlatformHttpClient();
     this.rateLimiter =
       options.rateLimiter ??
@@ -133,7 +139,7 @@ export class MetaAdsClient {
   ): Promise<T> {
     const baseUrl = pathOrUrl.startsWith('https://')
       ? pathOrUrl
-      : `${META_GRAPH_BASE}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
+      : `${this.graphBaseUrl}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
 
     const urlObj = new URL(baseUrl);
     if (params) {
@@ -158,6 +164,79 @@ export class MetaAdsClient {
               ...(bodyObj ? { 'content-type': 'application/json' } : {}),
             },
             body: bodyObj ? JSON.stringify(bodyObj) : undefined,
+          });
+          lastStatus = response.status;
+
+          if (response.status >= 400) {
+            this.mapError(response);
+          }
+
+          return response.bodyText.length > 0 ? (JSON.parse(response.bodyText) as T) : ({} as T);
+        });
+      }, this.retryOptions);
+
+      retries = retryCount;
+      await this.logCall(url, lastStatus, Date.now() - startMs, retries, null);
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await this.logCall(url, lastStatus, Date.now() - startMs, retries, msg);
+      throw err;
+    }
+  }
+
+  /**
+   * Sends a genuine RFC 7578 multipart/form-data payload (e.g. raw .mp4 binary uploads
+   * to https://graph-video.facebook.com/{version}/{act_id}/advideos).
+   */
+  async requestMultipart<T>(
+    path: string,
+    fields: Record<string, string>,
+    file: { fieldName: string; filename: string; mimeType: string; bytes: Buffer },
+    useVideoHost = false,
+  ): Promise<T> {
+    const host = useVideoHost ? this.graphVideoBaseUrl : this.graphBaseUrl;
+    const url = `${host}${path.startsWith('/') ? path : `/${path}`}`;
+    const boundary = `----AdPilotBoundary${Date.now().toString(16)}`;
+    const chunks: Buffer[] = [];
+
+    for (const [k, v] of Object.entries(fields)) {
+      chunks.push(
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`,
+          'utf8',
+        ),
+      );
+    }
+
+    const safeFilename = file.filename.replace(/"/g, '');
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${file.fieldName}"; filename="${safeFilename}"\r\nContent-Type: ${file.mimeType}\r\n\r\n`,
+        'utf8',
+      ),
+    );
+    chunks.push(file.bytes);
+    chunks.push(Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'));
+
+    const bodyBuf = Buffer.concat(chunks);
+    const startMs = Date.now();
+    let lastStatus: number | null = null;
+    let retries = 0;
+
+    try {
+      const { result, retryCount } = await withRetry(async () => {
+        await this.rateLimiter.acquire();
+        return this.circuitBreaker.execute(async () => {
+          const response = await this.httpClient.request({
+            method: 'POST',
+            url,
+            headers: {
+              authorization: `Bearer ${this.credentials.systemUserToken}`,
+              'content-type': `multipart/form-data; boundary=${boundary}`,
+            },
+            body: bodyBuf,
+            timeoutMs: 60_000,
           });
           lastStatus = response.status;
 

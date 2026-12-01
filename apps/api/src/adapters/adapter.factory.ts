@@ -149,6 +149,7 @@ export class AdapterFactory {
       return new GoogleAdapter({
         credentials: this.resolveGoogleCredentials(credentialsOverride),
         mode: dbMode,
+        apiVersion: this.envConfig.GOOGLE_ADS_API_VERSION,
         rateLimiter: this.rateLimiters.GOOGLE,
         circuitBreaker: this.circuitBreakers.GOOGLE,
         apiCallLogger,
@@ -158,6 +159,7 @@ export class AdapterFactory {
     return new MetaAdapter({
       credentials: this.resolveMetaCredentials(credentialsOverride),
       mode: dbMode,
+      apiVersion: this.envConfig.META_GRAPH_API_VERSION,
       rateLimiter: this.rateLimiters.META,
       circuitBreaker: this.circuitBreakers.META,
       apiCallLogger,

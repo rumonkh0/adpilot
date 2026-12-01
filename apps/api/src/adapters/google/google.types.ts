@@ -32,6 +32,8 @@ export interface GoogleGaqlRow {
     readonly biddingStrategyType?: string;
     readonly startDate?: string;
     readonly endDate?: string;
+    readonly startDateTime?: string;
+    readonly endDateTime?: string;
   };
   readonly campaignBudget?: {
     readonly resourceName?: string;

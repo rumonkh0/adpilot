@@ -114,8 +114,8 @@ export function normalizeGoogleCampaign(
       ? parseMicros(row.campaignBudget.amountMicros)
       : null,
     biddingStrategy: cmp.biddingStrategyType ?? null,
-    startDate: cmp.startDate ?? null,
-    endDate: cmp.endDate ?? null,
+    startDate: (cmp.startDateTime ?? cmp.startDate)?.slice(0, 10) ?? null,
+    endDate: (cmp.endDateTime ?? cmp.endDate)?.slice(0, 10) ?? null,
     raw: cmp as unknown as Record<string, unknown>,
   };
 }
