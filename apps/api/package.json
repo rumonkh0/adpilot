@@ -14,7 +14,8 @@
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:migrate:deploy": "prisma migrate deploy",
     "prisma:status": "prisma migrate status",
-    "seed:demo": "ts-node src/prisma/seed-demo.ts"
+    "seed:demo": "ts-node src/prisma/seed-demo.ts",
+    "openapi:export": "ts-node src/export-openapi.ts"
   },
   "dependencies": {
     "@adpilot/shared": "workspace:*",

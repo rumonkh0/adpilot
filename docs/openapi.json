@@ -1,0 +1,1459 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/v1/audit-log": {
+      "get": {
+        "operationId": "AuditController_list",
+        "summary": "Browse immutable append-only audit log (read-only)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Paginated audit log entries, newest first."
+          }
+        },
+        "tags": [
+          "Audit"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/connections": {
+      "get": {
+        "operationId": "ConnectionsController_list",
+        "summary": "List all platform connections and nested ad accounts (secrets omitted)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Connections list."
+          }
+        },
+        "tags": [
+          "Connections"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "ConnectionsController_create",
+        "summary": "Create a platform connection (encrypts credentials with AES-256-GCM)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Connection created without returning raw credentials."
+          }
+        },
+        "tags": [
+          "Connections"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/connections/{id}": {
+      "patch": {
+        "operationId": "ConnectionsController_update",
+        "summary": "Update connection metadata or rotate encrypted credentials",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated connection."
+          }
+        },
+        "tags": [
+          "Connections"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/connections/{platform}/test": {
+      "post": {
+        "operationId": "ConnectionsController_test",
+        "summary": "Test platform connection health, scopes, and account visibility",
+        "parameters": [
+          {
+            "name": "platform",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection diagnostic report."
+          }
+        },
+        "tags": [
+          "Connections"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/accounts": {
+      "get": {
+        "operationId": "AccountsController_list",
+        "summary": "List all synced ad accounts across platforms",
+        "parameters": [
+          {
+            "name": "platform",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ad accounts list."
+          }
+        },
+        "tags": [
+          "Connections"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/guardrails": {
+      "get": {
+        "operationId": "GuardrailsController_list",
+        "summary": "List all guardrail policies (GLOBAL, PLATFORM, ACCOUNT)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Guardrail policies list."
+          }
+        },
+        "tags": [
+          "Guardrails"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "GuardrailsController_create",
+        "summary": "Create a guardrail policy override (audited)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Guardrail policy created."
+          }
+        },
+        "tags": [
+          "Guardrails"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/guardrails/{id}": {
+      "put": {
+        "operationId": "GuardrailsController_update",
+        "summary": "Update a guardrail policy (audited; disabling forbidden in LIVE)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Guardrail policy updated."
+          }
+        },
+        "tags": [
+          "Guardrails"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "HealthController_getHealth",
+        "summary": "Liveness probe (public)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Service liveness status, mode, version, and UTC timestamp."
+          }
+        },
+        "tags": [
+          "Health"
+        ]
+      }
+    },
+    "/api/v1/health/connections": {
+      "get": {
+        "operationId": "HealthController_getConnectionsHealth",
+        "summary": "Platform connection diagnostics, scopes, last sync, and whatToFix",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Aggregated connection diagnostics report."
+          }
+        },
+        "tags": [
+          "Health"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/health/auth-check": {
+      "get": {
+        "operationId": "HealthController_checkAuth",
+        "summary": "Verify Bearer API token authentication",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Token is valid."
+          }
+        },
+        "tags": [
+          "Health"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sync/run": {
+      "post": {
+        "operationId": "SyncController_runSync",
+        "summary": "Trigger manual sync jobs for a connection",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "Sync jobs executed and run IDs returned."
+          }
+        },
+        "tags": [
+          "Sync"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sync/runs": {
+      "get": {
+        "operationId": "SyncController_listRuns",
+        "summary": "List historical sync runs with cursor pagination",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Paginated sync run history."
+          }
+        },
+        "tags": [
+          "Sync"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sync/cursors": {
+      "get": {
+        "operationId": "SyncController_listCursors",
+        "summary": "List sync watermarks (lastSuccessfulDate) per connection and job",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Sync cursors list."
+          }
+        },
+        "tags": [
+          "Sync"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/overview": {
+      "get": {
+        "operationId": "AnalyticsController_getOverview",
+        "summary": "Overview KPIs, deltas, platform split, sparklines, pacing, alerts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Overview analytics summary."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/timeseries": {
+      "get": {
+        "operationId": "AnalyticsController_getTimeseries",
+        "summary": "Daily metric trends with optional comparison period and annotations",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Daily time series."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/campaigns": {
+      "get": {
+        "operationId": "AnalyticsController_getCampaigns",
+        "summary": "Multi-level drill-down table (campaign, ad_group, ad, keyword)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Paginated entity performance table."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/breakdown": {
+      "get": {
+        "operationId": "AnalyticsController_getBreakdown",
+        "summary": "Dimensional performance breakdown (device, placement, age_gender, geo, hour_x_day, etc.)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dimensional breakdown rows."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/search-terms": {
+      "get": {
+        "operationId": "AnalyticsController_getSearchTerms",
+        "summary": "Google Ads search term report with waste flags and negative suggestions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Search terms table and waste summary."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/quality-score": {
+      "get": {
+        "operationId": "AnalyticsController_getQualityScore",
+        "summary": "Google Ads spend-weighted Quality Score distribution and bottlenecks",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Quality Score summary."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/auction-insights": {
+      "get": {
+        "operationId": "AnalyticsController_getAuctionInsights",
+        "summary": "Google Ads competitor auction overlap and impression share",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Auction insights summary."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/creatives": {
+      "get": {
+        "operationId": "AnalyticsController_getCreatives",
+        "summary": "Creative performance, Meta video retention funnel, and Google RSA assets",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Creative performance list."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/creative-fatigue": {
+      "get": {
+        "operationId": "AnalyticsController_getCreativeFatigue",
+        "summary": "Detect fatiguing Meta creatives (rising frequency + falling CTR)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Detected creative fatigue list."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/cross-channel": {
+      "get": {
+        "operationId": "AnalyticsController_getCrossChannel",
+        "summary": "Blended ROAS (MER), nCAC, Marginal ROAS curves, and conversion deduplication",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Cross-channel intelligence report."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/budget-simulator": {
+      "post": {
+        "operationId": "AnalyticsController_simulateBudget",
+        "summary": "Simulate cross-channel or campaign budget reallocation (read-only)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Simulated revenue impact."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/attribution": {
+      "get": {
+        "operationId": "AnalyticsController_getAttribution",
+        "summary": "Multi-touch revenue attribution across first-party TouchPoint journeys",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Attribution breakdown and top conversion paths."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts": {
+      "get": {
+        "operationId": "AlertsController_list",
+        "summary": "List deduplicated performance and anomaly alerts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Paginated alerts list."
+          }
+        },
+        "tags": [
+          "Alerts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts/detect": {
+      "post": {
+        "operationId": "AlertsController_detect",
+        "summary": "Run anomaly, fatigue, and budget-limited alert detectors",
+        "parameters": [
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Number of alerts detected/refreshed."
+          }
+        },
+        "tags": [
+          "Alerts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alerts/{id}": {
+      "patch": {
+        "operationId": "AlertsController_update",
+        "summary": "Acknowledge or resolve an alert",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated alert."
+          }
+        },
+        "tags": [
+          "Alerts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/annotations": {
+      "get": {
+        "operationId": "AnnotationsController_list",
+        "summary": "List timeline chart annotations",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Annotations list."
+          }
+        },
+        "tags": [
+          "Annotations"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AnnotationsController_create",
+        "summary": "Create a chart annotation",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Annotation created."
+          }
+        },
+        "tags": [
+          "Annotations"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/annotations/{id}": {
+      "delete": {
+        "operationId": "AnnotationsController_remove",
+        "summary": "Delete a chart annotation",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Annotation deleted."
+          }
+        },
+        "tags": [
+          "Annotations"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/drafts": {
+      "post": {
+        "operationId": "DraftsController_create",
+        "summary": "Create a new campaign, ad group/ad set, or ad draft",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Draft created in DRAFT state."
+          }
+        },
+        "tags": [
+          "Drafts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "DraftsController_list",
+        "summary": "List drafts with optional status/kind/account filters",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Paginated drafts list."
+          }
+        },
+        "tags": [
+          "Drafts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/drafts/{id}": {
+      "get": {
+        "operationId": "DraftsController_get",
+        "summary": "Get full draft detail including validation & guardrail results",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full draft detail."
+          }
+        },
+        "tags": [
+          "Drafts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "DraftsController_update",
+        "summary": "Edit a DRAFT or VALIDATED draft (optimistic version lock)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated draft (reset to DRAFT)."
+          }
+        },
+        "tags": [
+          "Drafts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/drafts/{id}/validate": {
+      "post": {
+        "operationId": "DraftsController_validate",
+        "summary": "Run platform validate-only and guardrail checks on a draft",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Validation & guardrail report."
+          }
+        },
+        "tags": [
+          "Drafts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/drafts/{id}/approve": {
+      "post": {
+        "operationId": "DraftsController_approve",
+        "summary": "Approve a validated draft before publishing",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Draft moved to APPROVED."
+          }
+        },
+        "tags": [
+          "Drafts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/drafts/{id}/reject": {
+      "post": {
+        "operationId": "DraftsController_reject",
+        "summary": "Reject a draft with a reason",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Draft moved to REJECTED."
+          }
+        },
+        "tags": [
+          "Drafts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/drafts/{id}/publish": {
+      "post": {
+        "operationId": "DraftsController_publish",
+        "summary": "Publish an approved draft to the platform in PAUSED status (idempotent)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entity created PAUSED on platform."
+          }
+        },
+        "tags": [
+          "Drafts"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/campaigns/{id}": {
+      "get": {
+        "operationId": "CampaignsController_get",
+        "summary": "Get campaign detail, ad groups/ad sets, and negative keywords",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/campaigns/{id}/activate": {
+      "post": {
+        "operationId": "CampaignsController_activate",
+        "summary": "Explicitly activate a PAUSED campaign (requires confirm: true)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/campaigns/{id}/status": {
+      "patch": {
+        "operationId": "CampaignsController_updateStatus",
+        "summary": "Pause or activate a campaign (guarded + audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/campaigns/{id}/budget": {
+      "patch": {
+        "operationId": "CampaignsController_updateBudget",
+        "summary": "Update campaign daily budget (guarded by max cap & maxChangePct + audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/campaigns/{id}/negative-keywords": {
+      "get": {
+        "operationId": "CampaignsController_listNegativeKeywords",
+        "summary": "List negative keywords on a Google Ads campaign",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "CampaignsController_addNegativeKeywords",
+        "summary": "Add negative keywords to a Google Ads campaign (audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/campaigns/{id}/negative-keywords/{negId}": {
+      "delete": {
+        "operationId": "CampaignsController_removeNegativeKeyword",
+        "summary": "Remove a negative keyword from a Google Ads campaign (audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "negId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ad-groups/{id}": {
+      "get": {
+        "operationId": "AdGroupsController_get",
+        "summary": "Get Google Ad Group or Meta Ad Set detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ad Groups / Ad Sets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ad-groups/{id}/status": {
+      "patch": {
+        "operationId": "AdGroupsController_updateStatus",
+        "summary": "Pause or activate an Ad Group / Meta Ad Set (guarded + audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ad Groups / Ad Sets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ad-groups/{id}/budget": {
+      "patch": {
+        "operationId": "AdGroupsController_updateBudget",
+        "summary": "Update Ad Group / Meta Ad Set daily budget or bid (guarded + audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ad Groups / Ad Sets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ad-groups/{id}/targeting": {
+      "patch": {
+        "operationId": "AdGroupsController_updateTargeting",
+        "summary": "Update Ad Group / Meta Ad Set audience & placements (audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ad Groups / Ad Sets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ad-groups/{id}/keywords": {
+      "get": {
+        "operationId": "AdGroupsController_listKeywords",
+        "summary": "List keywords in a Google Ad Group",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ad Groups / Ad Sets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AdGroupsController_addKeywords",
+        "summary": "Add keywords to a Google Ad Group (audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ad Groups / Ad Sets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ads/{id}": {
+      "get": {
+        "operationId": "AdsController_get",
+        "summary": "Get Ad detail, linked Creative, and Meta quality rankings",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ads & Creatives"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ads/{id}/status": {
+      "patch": {
+        "operationId": "AdsController_updateStatus",
+        "summary": "Pause or activate an individual Ad (guarded + audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ads & Creatives"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/creatives": {
+      "get": {
+        "operationId": "CreativesController_list",
+        "summary": "List creatives in the creative library",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ads & Creatives"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "CreativesController_create",
+        "summary": "Register a new creative asset in the library (audited)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ads & Creatives"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/keywords/{id}/status": {
+      "patch": {
+        "operationId": "KeywordsController_updateStatus",
+        "summary": "Pause, activate, or remove a Google Ads keyword (audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Keywords"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "AdPilot API",
+    "description": "Centralized Marketing Operations, Analytics & Guarded Campaign Execution API for Google Ads and Meta Ads",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      }
+    },
+    "schemas": {}
+  }
+}
