@@ -1,0 +1,118 @@
+{
+  "account": {
+    "id": "act_9876543210",
+    "name": "Global Brand Meta Ads",
+    "currency": "USD",
+    "timezone_name": "Asia/Dhaka",
+    "account_status": 1
+  },
+  "campaigns": {
+    "data": [
+      {
+        "id": "23850001",
+        "name": "Prospecting - Reels",
+        "objective": "OUTCOME_SALES",
+        "status": "ACTIVE",
+        "effective_status": "ACTIVE",
+        "daily_budget": "9500",
+        "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
+        "start_time": "2026-01-01T00:00:00+0600"
+      }
+    ]
+  },
+  "adSets": {
+    "data": [
+      {
+        "id": "23850101",
+        "campaign_id": "23850001",
+        "name": "BD 25-44 Reels",
+        "status": "ACTIVE",
+        "effective_status": "ACTIVE",
+        "daily_budget": "4500",
+        "bid_amount": "150",
+        "targeting": { "age_min": 25, "age_max": 44, "geo_locations": { "countries": ["BD"] } },
+        "learning_stage_info": { "status": "ACTIVE" }
+      }
+    ]
+  },
+  "ads": {
+    "data": [
+      {
+        "id": "23850201",
+        "adset_id": "23850101",
+        "name": "Reel - Summer Hook v2",
+        "status": "ACTIVE",
+        "effective_status": "ACTIVE",
+        "quality_ranking": "BELOW_AVERAGE_20",
+        "engagement_rate_ranking": "BELOW_AVERAGE_20",
+        "conversion_rate_ranking": "AVERAGE",
+        "creative": {
+          "id": "23850301",
+          "name": "Reel - Summer Hook v2",
+          "title": "Summer Hook",
+          "body": "Upgrade your style.",
+          "call_to_action_type": "SHOP_NOW",
+          "link_url": "https://globalbrand.example.com/summer",
+          "thumbnail_url": "https://cdn.example.com/thumb.jpg",
+          "video_id": "vid_12345",
+          "object_type": "VIDEO"
+        }
+      }
+    ]
+  },
+  "insightsReportRows": {
+    "data": [
+      {
+        "date_start": "2026-11-28",
+        "date_stop": "2026-11-28",
+        "campaign_id": "23850001",
+        "adset_id": "23850101",
+        "ad_id": "23850201",
+        "impressions": "18400",
+        "clicks": "210",
+        "spend": "42.75",
+        "reach": "4100",
+        "frequency": "4.4878",
+        "actions": [
+          { "action_type": "link_click", "value": "195" },
+          { "action_type": "offsite_conversion.fb_pixel_purchase", "value": "6" }
+        ],
+        "action_values": [
+          { "action_type": "offsite_conversion.fb_pixel_purchase", "value": "234.50" }
+        ],
+        "video_play_actions": [{ "action_type": "video_view", "value": "7400" }],
+        "video_thruplay_watched_actions": [{ "action_type": "video_view", "value": "2800" }],
+        "video_p25_watched_actions": [{ "action_type": "video_view", "value": "5100" }],
+        "video_p50_watched_actions": [{ "action_type": "video_view", "value": "3400" }],
+        "video_p75_watched_actions": [{ "action_type": "video_view", "value": "2100" }],
+        "video_p100_watched_actions": [{ "action_type": "video_view", "value": "1200" }]
+      }
+    ]
+  },
+  "placementBreakdownRows": {
+    "data": [
+      {
+        "date_start": "2026-11-28",
+        "campaign_id": "23850001",
+        "publisher_platform": "instagram",
+        "platform_position": "reels",
+        "impressions": "11200",
+        "clicks": "140",
+        "spend": "26.40",
+        "actions": [{ "action_type": "purchase", "value": "4" }],
+        "action_values": [{ "action_type": "purchase", "value": "160.00" }]
+      }
+    ]
+  },
+  "permissionsHealthy": {
+    "data": [
+      { "permission": "ads_read", "status": "granted" },
+      { "permission": "ads_management", "status": "granted" }
+    ]
+  },
+  "permissionsMissingAdsRead": {
+    "data": [
+      { "permission": "ads_management", "status": "granted" }
+    ]
+  }
+}

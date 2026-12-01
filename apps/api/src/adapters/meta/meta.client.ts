@@ -1,0 +1,261 @@
+import { DbMode } from '@adpilot/shared';
+import {
+  AuthError,
+  PermissionError,
+  PlatformValidationError,
+  RateLimitError,
+  TransientError,
+} from '../../common/errors/adpilot.error';
+import { CircuitBreaker } from '../../common/resilience/circuit-breaker';
+import {
+  ApiCallLogWriter,
+  FetchPlatformHttpClient,
+  PlatformHttpClient,
+  PlatformHttpResponse,
+  sanitizeEndpointForLog,
+} from '../../common/resilience/http-client';
+import { TokenBucketRateLimiter } from '../../common/resilience/rate-limiter';
+import { RetryOptions, withRetry } from '../../common/resilience/retry';
+import {
+  MetaAdsCredentials,
+  MetaAsyncReportStatus,
+  MetaInsightRowRaw,
+  MetaPagingResponse,
+} from './meta.types';
+
+const META_GRAPH_VERSION = 'v21.0';
+const META_GRAPH_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
+
+export interface MetaAdsClientOptions {
+  readonly credentials: MetaAdsCredentials;
+  readonly mode: DbMode;
+  readonly httpClient?: PlatformHttpClient;
+  readonly rateLimiter?: TokenBucketRateLimiter;
+  readonly circuitBreaker?: CircuitBreaker;
+  readonly apiCallLogger?: ApiCallLogWriter;
+  readonly retryOptions?: RetryOptions;
+  readonly pollSleep?: (ms: number) => Promise<void>;
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+export function ensureMetaActPrefix(accountId: string): string {
+  const trimmed = accountId.trim();
+  return trimmed.startsWith('act_') ? trimmed : `act_${trimmed}`;
+}
+
+export class MetaAdsClient {
+  private readonly credentials: MetaAdsCredentials;
+  private readonly mode: DbMode;
+  private readonly httpClient: PlatformHttpClient;
+  private readonly rateLimiter: TokenBucketRateLimiter;
+  private readonly circuitBreaker: CircuitBreaker;
+  private readonly apiCallLogger?: ApiCallLogWriter;
+  private readonly retryOptions?: RetryOptions;
+  private readonly pollSleep: (ms: number) => Promise<void>;
+
+  constructor(options: MetaAdsClientOptions) {
+    this.credentials = options.credentials;
+    this.mode = options.mode;
+    this.httpClient = options.httpClient ?? new FetchPlatformHttpClient();
+    this.rateLimiter =
+      options.rateLimiter ??
+      new TokenBucketRateLimiter({ capacity: 10, refillTokensPerSecond: 5 });
+    this.circuitBreaker =
+      options.circuitBreaker ?? new CircuitBreaker({ platform: 'META', failureThreshold: 5 });
+    this.apiCallLogger = options.apiCallLogger;
+    this.retryOptions = options.retryOptions;
+    this.pollSleep = options.pollSleep ?? defaultSleep;
+  }
+
+  private mapError(response: PlatformHttpResponse): never {
+    let message = `Meta Marketing API error (HTTP ${response.status})`;
+    let code = 0;
+    let subcode = 0;
+
+    try {
+      const parsed = JSON.parse(response.bodyText) as {
+        error?: { message?: string; code?: number; error_subcode?: number };
+      };
+      if (parsed.error?.message) message = parsed.error.message;
+      if (typeof parsed.error?.code === 'number') code = parsed.error.code;
+      if (typeof parsed.error?.error_subcode === 'number') subcode = parsed.error.error_subcode;
+    } catch {
+      // Keep default message
+    }
+
+    if (response.status === 401 || code === 190) {
+      throw new AuthError(`Meta authentication failed (code ${code}): ${message}`);
+    }
+
+    if (response.status === 403 || code === 10 || code === 200 || code === 294) {
+      throw new PermissionError(`Meta permission denied (code ${code}): ${message}`, {
+        platform: 'META',
+        metaErrorCode: code,
+        metaSubcode: subcode,
+      });
+    }
+
+    if (
+      response.status === 429 ||
+      code === 4 ||
+      code === 17 ||
+      code === 32 ||
+      code === 613 ||
+      code === 80004
+    ) {
+      const retryAfterSec = Number(response.headers['retry-after'] ?? '3');
+      const retryAfterMs = Number.isFinite(retryAfterSec) ? retryAfterSec * 1000 : 3000;
+      throw new RateLimitError(`Meta rate limit reached (code ${code}): ${message}`, {
+        platform: 'META',
+        metaErrorCode: code,
+        retryAfterMs,
+      });
+    }
+
+    if (response.status >= 500 || code === 1 || code === 2) {
+      throw new TransientError(`Meta upstream transient error (code ${code}): ${message}`);
+    }
+
+    throw new PlatformValidationError(`Meta rejected request (code ${code}): ${message}`, {
+      platform: 'META',
+      metaErrorCode: code,
+      metaSubcode: subcode,
+    });
+  }
+
+  async requestJson<T>(
+    method: 'GET' | 'POST' | 'DELETE',
+    pathOrUrl: string,
+    params?: Record<string, string>,
+    bodyObj?: Record<string, unknown>,
+  ): Promise<T> {
+    const baseUrl = pathOrUrl.startsWith('https://')
+      ? pathOrUrl
+      : `${META_GRAPH_BASE}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
+
+    const urlObj = new URL(baseUrl);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        urlObj.searchParams.set(k, v);
+      }
+    }
+    const url = urlObj.toString();
+    const startMs = Date.now();
+    let lastStatus: number | null = null;
+    let retries = 0;
+
+    try {
+      const { result, retryCount } = await withRetry(async () => {
+        await this.rateLimiter.acquire();
+        return this.circuitBreaker.execute(async () => {
+          const response = await this.httpClient.request({
+            method,
+            url,
+            headers: {
+              authorization: `Bearer ${this.credentials.systemUserToken}`,
+              ...(bodyObj ? { 'content-type': 'application/json' } : {}),
+            },
+            body: bodyObj ? JSON.stringify(bodyObj) : undefined,
+          });
+          lastStatus = response.status;
+
+          if (response.status >= 400) {
+            this.mapError(response);
+          }
+
+          return response.bodyText.length > 0 ? (JSON.parse(response.bodyText) as T) : ({} as T);
+        });
+      }, this.retryOptions);
+
+      retries = retryCount;
+      await this.logCall(url, lastStatus, Date.now() - startMs, retries, null);
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await this.logCall(url, lastStatus, Date.now() - startMs, retries, msg);
+      throw err;
+    }
+  }
+
+  private async logCall(
+    url: string,
+    statusCode: number | null,
+    latencyMs: number,
+    retryCount: number,
+    error: string | null,
+  ): Promise<void> {
+    if (!this.apiCallLogger) return;
+    await this.apiCallLogger({
+      platform: 'META',
+      mode: this.mode,
+      endpoint: sanitizeEndpointForLog(url),
+      statusCode,
+      latencyMs,
+      retryCount,
+      error,
+    });
+  }
+
+  async paginateAll<T>(path: string, params?: Record<string, string>, maxPages = 20): Promise<T[]> {
+    const items: T[] = [];
+    let nextUrl: string | undefined = path;
+    let currentParams: Record<string, string> | undefined = params;
+    let page = 0;
+
+    while (nextUrl && page < maxPages) {
+      const res: MetaPagingResponse<T> = await this.requestJson<MetaPagingResponse<T>>(
+        'GET',
+        nextUrl,
+        currentParams,
+      );
+      if (Array.isArray(res.data)) {
+        items.push(...res.data);
+      }
+      nextUrl = res.paging?.next;
+      currentParams = undefined;
+      page += 1;
+    }
+
+    return items;
+  }
+
+  /**
+   * Meta async Insights report flow (docs/ARCHITECTURE.md §10):
+   * POST /{actId}/insights -> poll /{reportRunId} with backoff -> paginate /{reportRunId}/insights.
+   */
+  async fetchInsightsAsync(
+    accountExternalId: string,
+    bodyParams: Record<string, unknown>,
+    maxPolls = 15,
+  ): Promise<MetaInsightRowRaw[]> {
+    const actId = ensureMetaActPrefix(accountExternalId);
+    const created = await this.requestJson<{ report_run_id?: string }>(
+      'POST',
+      `/${actId}/insights`,
+      undefined,
+      bodyParams,
+    );
+
+    const reportRunId = created.report_run_id;
+    if (!reportRunId) {
+      throw new TransientError('Meta async insights request did not return a report_run_id.');
+    }
+
+    for (let poll = 0; poll < maxPolls; poll += 1) {
+      const status = await this.requestJson<MetaAsyncReportStatus>('GET', `/${reportRunId}`);
+      if (status.async_status === 'Job Completed') {
+        return this.paginateAll<MetaInsightRowRaw>(`/${reportRunId}/insights`, { limit: '500' });
+      }
+      if (status.async_status === 'Job Failed' || status.async_status === 'Job Skipped') {
+        throw new TransientError(
+          `Meta async insights job ${reportRunId} ended with status ${status.async_status}.`,
+        );
+      }
+      await this.pollSleep(Math.min(5000, 300 * Math.pow(2, poll)));
+    }
+
+    throw new TransientError(`Meta async insights job ${reportRunId} timed out after polling.`);
+  }
+}

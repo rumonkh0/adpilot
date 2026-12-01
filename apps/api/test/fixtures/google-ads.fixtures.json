@@ -1,0 +1,195 @@
+{
+  "oauthToken": {
+    "access_token": "ya29.fake-test-access-token",
+    "expires_in": 3600,
+    "token_type": "Bearer",
+    "scope": "https://www.googleapis.com/auth/adwords"
+  },
+  "customer": [
+    {
+      "results": [
+        {
+          "customer": {
+            "id": "1234567890",
+            "descriptiveName": "Global Brand Search Account",
+            "currencyCode": "USD",
+            "timeZone": "Asia/Dhaka",
+            "status": "ENABLED",
+            "manager": false
+          }
+        }
+      ]
+    }
+  ],
+  "campaigns": [
+    {
+      "results": [
+        {
+          "campaign": {
+            "id": "9001",
+            "name": "Brand - Search",
+            "status": "ENABLED",
+            "advertisingChannelType": "SEARCH",
+            "biddingStrategyType": "MAXIMIZE_CONVERSIONS",
+            "startDate": "2026-01-01"
+          },
+          "campaignBudget": {
+            "resourceName": "customers/1234567890/campaignBudgets/5501",
+            "amountMicros": "75000000"
+          }
+        }
+      ]
+    }
+  ],
+  "adGroups": [
+    {
+      "results": [
+        {
+          "campaign": { "id": "9001" },
+          "adGroup": {
+            "id": "9101",
+            "name": "Exact Brand Terms",
+            "status": "ENABLED",
+            "cpcBidMicros": "450000"
+          }
+        }
+      ]
+    }
+  ],
+  "ads": [
+    {
+      "results": [
+        {
+          "adGroup": { "id": "9101" },
+          "adGroupAd": {
+            "status": "ENABLED",
+            "policySummary": { "approvalStatus": "APPROVED" },
+            "ad": {
+              "id": "9201",
+              "name": "Brand RSA 1",
+              "type": "RESPONSIVE_SEARCH_AD",
+              "finalUrls": ["https://globalbrand.example.com"],
+              "responsiveSearchAd": {
+                "headlines": [
+                  { "text": "Official Global Brand", "pinnedField": "HEADLINE_1", "assetPerformanceLabel": "BEST" },
+                  { "text": "Free Express Shipping", "assetPerformanceLabel": "GOOD" },
+                  { "text": "Winter Sale 40% Off", "assetPerformanceLabel": "LOW" }
+                ],
+                "descriptions": [
+                  { "text": "Shop authentic winter apparel online." }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "keywords": [
+    {
+      "results": [
+        {
+          "adGroup": { "id": "9101" },
+          "adGroupCriterion": {
+            "criterionId": "9301",
+            "status": "ENABLED",
+            "keyword": { "text": "global brand official", "matchType": "EXACT" },
+            "qualityInfo": {
+              "qualityScore": 9,
+              "searchPredictedCtr": "ABOVE_AVERAGE",
+              "creativeQualityScore": "ABOVE_AVERAGE",
+              "postClickQualityScore": "AVERAGE"
+            }
+          },
+          "metrics": { "averageCpc": "390000" }
+        }
+      ]
+    }
+  ],
+  "negativeKeywords": [
+    {
+      "results": [
+        {
+          "campaign": { "id": "9001" },
+          "campaignCriterion": {
+            "criterionId": "9401",
+            "negative": true,
+            "keyword": { "text": "free", "matchType": "PHRASE" }
+          }
+        }
+      ]
+    }
+  ],
+  "campaignMetrics": [
+    {
+      "results": [
+        {
+          "customer": { "currencyCode": "USD" },
+          "campaign": { "id": "9001" },
+          "segments": { "date": "2026-11-28" },
+          "metrics": {
+            "impressions": "10000",
+            "clicks": "650",
+            "costMicros": "72500000",
+            "conversions": 14.5,
+            "conversionsValue": "442.25",
+            "searchImpressionShare": 0.61,
+            "searchBudgetLostImpressionShare": 0.32,
+            "searchRankLostImpressionShare": 0.07
+          }
+        }
+      ]
+    }
+  ],
+  "deviceBreakdown": [
+    {
+      "results": [
+        {
+          "campaign": { "id": "9001" },
+          "segments": { "date": "2026-11-28", "device": "MOBILE" },
+          "metrics": {
+            "impressions": "6500",
+            "clicks": "420",
+            "costMicros": "46000000",
+            "conversions": 9.0,
+            "conversionsValue": "280.00"
+          }
+        }
+      ]
+    }
+  ],
+  "searchTerms": [
+    {
+      "results": [
+        {
+          "campaign": { "id": "9001" },
+          "adGroup": { "id": "9101" },
+          "segments": { "date": "2026-11-28", "searchTermMatchType": "BROAD" },
+          "searchTermView": { "searchTerm": "free ad templates" },
+          "metrics": {
+            "impressions": "180",
+            "clicks": "12",
+            "costMicros": "9600000",
+            "conversions": 0,
+            "conversionsValue": "0"
+          }
+        }
+      ]
+    }
+  ],
+  "auctionInsights": [
+    {
+      "results": [
+        {
+          "campaign": { "id": "9001" },
+          "segments": { "date": "2026-11-28", "auctionInsightDomain": "competitor-alpha.com" },
+          "metrics": {
+            "auctionInsightSearchImpressionShare": 0.54,
+            "auctionInsightSearchOverlapRate": 0.47,
+            "auctionInsightSearchOutrankingShare": 0.41
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+export interface GoogleAdsCredentials {
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly refreshToken: string;
+  readonly developerToken: string;
+  readonly customerId: string;
+  readonly loginCustomerId?: string;
+}
+
+export interface GoogleOAuthTokenResponse {
+  readonly access_token: string;
+  readonly expires_in: number;
+  readonly token_type: string;
+  readonly scope?: string;
+}
+
+export interface GoogleGaqlRow {
+  readonly customer?: {
+    readonly id?: string;
+    readonly descriptiveName?: string;
+    readonly currencyCode?: string;
+    readonly timeZone?: string;
+    readonly status?: string;
+    readonly manager?: boolean;
+  };
+  readonly campaign?: {
+    readonly id?: string;
+    readonly resourceName?: string;
+    readonly name?: string;
+    readonly status?: string;
+    readonly advertisingChannelType?: string;
+    readonly biddingStrategyType?: string;
+    readonly startDate?: string;
+    readonly endDate?: string;
+  };
+  readonly campaignBudget?: {
+    readonly resourceName?: string;
+    readonly amountMicros?: string;
+  };
+  readonly adGroup?: {
+    readonly id?: string;
+    readonly resourceName?: string;
+    readonly name?: string;
+    readonly status?: string;
+    readonly cpcBidMicros?: string;
+  };
+  readonly adGroupAd?: {
+    readonly status?: string;
+    readonly policySummary?: {
+      readonly approvalStatus?: string;
+    };
+    readonly ad?: {
+      readonly id?: string;
+      readonly name?: string;
+      readonly type?: string;
+      readonly finalUrls?: string[];
+      readonly responsiveSearchAd?: {
+        readonly headlines?: Array<{
+          readonly text?: string;
+          readonly pinnedField?: string;
+          readonly assetPerformanceLabel?: string;
+        }>;
+        readonly descriptions?: Array<{
+          readonly text?: string;
+          readonly assetPerformanceLabel?: string;
+        }>;
+      };
+    };
+  };
+  readonly adGroupCriterion?: {
+    readonly criterionId?: string;
+    readonly status?: string;
+    readonly keyword?: {
+      readonly text?: string;
+      readonly matchType?: string;
+    };
+    readonly qualityInfo?: {
+      readonly qualityScore?: number;
+      readonly searchPredictedCtr?: string;
+      readonly creativeQualityScore?: string;
+      readonly postClickQualityScore?: string;
+    };
+  };
+  readonly campaignCriterion?: {
+    readonly criterionId?: string;
+    readonly negative?: boolean;
+    readonly keyword?: {
+      readonly text?: string;
+      readonly matchType?: string;
+    };
+  };
+  readonly searchTermView?: {
+    readonly searchTerm?: string;
+  };
+  readonly segments?: {
+    readonly date?: string;
+    readonly device?: string;
+    readonly adNetworkType?: string;
+    readonly dayOfWeek?: string;
+    readonly hour?: number;
+    readonly searchTermMatchType?: string;
+    readonly auctionInsightDomain?: string;
+  };
+  readonly metrics?: {
+    readonly impressions?: string;
+    readonly clicks?: string;
+    readonly costMicros?: string;
+    readonly conversions?: number | string;
+    readonly conversionsValue?: number | string;
+    readonly averageCpc?: string;
+    readonly searchImpressionShare?: number;
+    readonly searchBudgetLostImpressionShare?: number;
+    readonly searchRankLostImpressionShare?: number;
+    readonly auctionInsightSearchImpressionShare?: number;
+    readonly auctionInsightSearchOverlapRate?: number;
+    readonly auctionInsightSearchOutrankingShare?: number;
+  };
+}
+
+export interface GoogleSearchStreamChunk {
+  readonly results?: GoogleGaqlRow[];
+}
+
+export interface GoogleMutateResponse {
+  readonly results?: Array<{ readonly resourceName?: string }>;
+}
