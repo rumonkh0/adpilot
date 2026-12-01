@@ -1,0 +1,1450 @@
+import {
+  AttributionQuery,
+  AttributionResponse,
+  AuctionInsightsResponse,
+  BaseAnalyticsFilter,
+  BreakdownAnalyticsQuery,
+  BreakdownResponse,
+  BreakdownType,
+  BudgetSimulatorRequest,
+  BudgetSimulatorResponse,
+  CampaignsAnalyticsQuery,
+  CampaignsAnalyticsResponse,
+  CampaignTableRow,
+  CreativeFatigueItem,
+  CreativeFatigueQuery,
+  CreativeFatigueResponse,
+  CreativesAnalyticsQuery,
+  CreativesAnalyticsResponse,
+  CrossChannelResponse,
+  EntityType,
+  OverviewResponse,
+  parseMicros,
+  Platform,
+  QualityScoreResponse,
+  SearchTermsAnalyticsQuery,
+  SearchTermsResponse,
+  TimeseriesQuery,
+  TimeseriesResponse,
+} from '@adpilot/shared';
+import { Injectable } from '@nestjs/common';
+import { CreativeType, MetricDaily } from '@prisma/client';
+import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
+import { CurrencyMismatchError, NotSupportedError } from '../../common/errors/adpilot.error';
+import {
+  computeBigIntDeltaPct,
+  computeCpaMicros,
+  computeCpcMicros,
+  computeCtr,
+  computeDeltaPct,
+  computeLinearSlope,
+  computeRoas,
+  fitDiminishingReturnsCurve,
+  roundTo,
+  suggestNegativeKeyword,
+} from './analytics.math';
+import { AnalyticsRepository, MetricScopeFilter } from './analytics.repository';
+
+interface AggregatedMetric {
+  costMicros: bigint;
+  impressions: number;
+  clicks: number;
+  conversions: number;
+  conversionValueMicros: bigint;
+  reach: number;
+  freqWeightedSum: number;
+  freqWeight: number;
+  isWeightedSum: number;
+  lostBudgetWeightedSum: number;
+  lostRankWeightedSum: number;
+  isWeight: number;
+  videoViews3s: number;
+  thruPlays: number;
+  videoP25: number;
+  videoP50: number;
+  videoP75: number;
+  videoP100: number;
+  hasMeta: boolean;
+  hasGoogle: boolean;
+}
+
+function createEmptyAgg(): AggregatedMetric {
+  return {
+    costMicros: 0n,
+    impressions: 0,
+    clicks: 0,
+    conversions: 0,
+    conversionValueMicros: 0n,
+    reach: 0,
+    freqWeightedSum: 0,
+    freqWeight: 0,
+    isWeightedSum: 0,
+    lostBudgetWeightedSum: 0,
+    lostRankWeightedSum: 0,
+    isWeight: 0,
+    videoViews3s: 0,
+    thruPlays: 0,
+    videoP25: 0,
+    videoP50: 0,
+    videoP75: 0,
+    videoP100: 0,
+    hasMeta: false,
+    hasGoogle: false,
+  };
+}
+
+function accumulateMetric(agg: AggregatedMetric, row: MetricDaily): void {
+  agg.costMicros += row.costMicros;
+  agg.impressions += row.impressions;
+  agg.clicks += row.clicks;
+  agg.conversions += Number(row.conversions);
+  agg.conversionValueMicros += row.conversionValueMicros;
+
+  if (row.platform === 'META') {
+    agg.hasMeta = true;
+    agg.reach += row.reach ?? 0;
+    if (row.frequency !== null && row.impressions > 0) {
+      agg.freqWeightedSum += Number(row.frequency) * row.impressions;
+      agg.freqWeight += row.impressions;
+    }
+    agg.videoViews3s += row.videoViews3s ?? 0;
+    agg.thruPlays += row.thruPlays ?? 0;
+    agg.videoP25 += row.videoP25 ?? 0;
+    agg.videoP50 += row.videoP50 ?? 0;
+    agg.videoP75 += row.videoP75 ?? 0;
+    agg.videoP100 += row.videoP100 ?? 0;
+  } else if (row.platform === 'GOOGLE') {
+    agg.hasGoogle = true;
+    if (row.impressionShare !== null && row.impressions > 0) {
+      agg.isWeightedSum += Number(row.impressionShare) * row.impressions;
+      agg.lostBudgetWeightedSum += Number(row.lostIsBudget ?? 0) * row.impressions;
+      agg.lostRankWeightedSum += Number(row.lostIsRank ?? 0) * row.impressions;
+      agg.isWeight += row.impressions;
+    }
+  }
+}
+
+function daysInclusive(from: string, to: string): number {
+  const startMs = new Date(`${from}T00:00:00.000Z`).getTime();
+  const endMs = new Date(`${to}T00:00:00.000Z`).getTime();
+  return Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1);
+}
+
+@Injectable()
+export class AnalyticsService {
+  constructor(private readonly repo: AnalyticsRepository) {}
+
+  private async resolvePeriod(
+    filter: BaseAnalyticsFilter,
+  ): Promise<{
+    from: string;
+    to: string;
+    prevFrom: string;
+    prevTo: string;
+  }> {
+    let to = filter.to;
+    if (!to) {
+      const latest = await this.repo.findLatestMetricDate(filter);
+      to = latest ? formatIsoDateUtc(latest) : addDaysUtc(formatIsoDateUtc(new Date()), -1);
+    }
+    const from = filter.from ?? addDaysUtc(to, -29);
+    const len = daysInclusive(from, to);
+    const prevTo = addDaysUtc(from, -1);
+    const prevFrom = addDaysUtc(prevTo, -(len - 1));
+    return { from, to, prevFrom, prevTo };
+  }
+
+  private async assertSingleCurrency(
+    filter: MetricScopeFilter,
+    extraCurrencies: readonly string[] = [],
+  ): Promise<string> {
+    const accounts = await this.repo.findAccounts(filter);
+    const currencies = new Set<string>([...accounts.map((a) => a.currency), ...extraCurrencies]);
+    if (currencies.size > 1) {
+      throw new CurrencyMismatchError(
+        `Cannot aggregate across multiple currencies in MVP: ${Array.from(currencies).join(', ')}.`,
+        { currencies: Array.from(currencies) },
+      );
+    }
+    return currencies.values().next().value ?? 'USD';
+  }
+
+  async getOverview(query: BaseAnalyticsFilter): Promise<OverviewResponse> {
+    const currency = await this.assertSingleCurrency(query);
+    const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
+
+    const [currentRows, prevRows, campaigns, alerts] = await Promise.all([
+      this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
+      query.compareTo === 'previous'
+        ? this.repo.findMetricDailyRows({
+            filter: query,
+            entityType: 'CAMPAIGN',
+            from: prevFrom,
+            to: prevTo,
+          })
+        : Promise.resolve([]),
+      this.repo.findCampaigns(query),
+      this.repo.countOpenAlerts(),
+    ]);
+
+    const totals = createEmptyAgg();
+    const byPlatformMap = new Map<Platform, AggregatedMetric>();
+    const byDateCost = new Map<string, bigint>();
+    const byDateConv = new Map<string, number>();
+    const byCampaign = new Map<string, AggregatedMetric>();
+
+    for (const row of currentRows) {
+      accumulateMetric(totals, row);
+
+      const platAgg = byPlatformMap.get(row.platform) ?? createEmptyAgg();
+      accumulateMetric(platAgg, row);
+      byPlatformMap.set(row.platform, platAgg);
+
+      const dateStr = formatIsoDateUtc(row.date);
+      byDateCost.set(dateStr, (byDateCost.get(dateStr) ?? 0n) + row.costMicros);
+      byDateConv.set(dateStr, (byDateConv.get(dateStr) ?? 0) + Number(row.conversions));
+
+      const cmpAgg = byCampaign.get(row.entityId) ?? createEmptyAgg();
+      accumulateMetric(cmpAgg, row);
+      byCampaign.set(row.entityId, cmpAgg);
+    }
+
+    const prevTotals = createEmptyAgg();
+    for (const row of prevRows) {
+      accumulateMetric(prevTotals, row);
+    }
+
+    const curRoas = computeRoas(totals.conversionValueMicros, totals.costMicros);
+    const prevRoas = computeRoas(prevTotals.conversionValueMicros, prevTotals.costMicros);
+
+    const sortedDates = Array.from(byDateCost.keys()).sort();
+    const periodDays = daysInclusive(from, to);
+
+    // Monthly budget pacing based on active campaign daily budgets * 30 days
+    const totalDailyBudgetMicros = campaigns
+      .filter((c) => c.status === 'ACTIVE')
+      .reduce((sum, c) => sum + (c.dailyBudgetMicros ?? 0n), 0n);
+    const monthBudgetMicros = totalDailyBudgetMicros * 30n;
+    const expectedMicros = (monthBudgetMicros * BigInt(Math.min(30, periodDays))) / 30n;
+    const pacingRatio =
+      expectedMicros > 0n ? Number(totals.costMicros) / Number(expectedMicros) : 1;
+    const pacingStatus: 'UNDER' | 'ON_TRACK' | 'OVER' =
+      pacingRatio < 0.9 ? 'UNDER' : pacingRatio > 1.1 ? 'OVER' : 'ON_TRACK';
+
+    const campaignList = campaigns
+      .filter((c) => byCampaign.has(c.id))
+      .map((c) => {
+        const agg = byCampaign.get(c.id)!;
+        return {
+          campaignId: c.id,
+          name: c.name,
+          platform: c.platform,
+          roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
+        };
+      })
+      .sort((a, b) => b.roas - a.roas);
+
+    const byPlatform = (['GOOGLE', 'META'] as const)
+      .filter((p) => byPlatformMap.has(p))
+      .map((platform) => {
+        const agg = byPlatformMap.get(platform)!;
+        return {
+          platform,
+          costMicros: agg.costMicros.toString(),
+          impressions: agg.impressions,
+          clicks: agg.clicks,
+          conversions: agg.conversions.toFixed(4),
+          conversionValueMicros: agg.conversionValueMicros.toString(),
+          roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
+          cpaMicros: computeCpaMicros(agg.costMicros, agg.conversions).toString(),
+        };
+      });
+
+    return {
+      period: { from, to },
+      ...(query.compareTo === 'previous'
+        ? {
+            compareTo: { from: prevFrom, to: prevTo },
+            deltaPct: {
+              costMicros: computeBigIntDeltaPct(totals.costMicros, prevTotals.costMicros),
+              clicks: computeDeltaPct(totals.clicks, prevTotals.clicks),
+              conversions: computeDeltaPct(totals.conversions, prevTotals.conversions),
+              roas: computeDeltaPct(curRoas, prevRoas),
+            },
+          }
+        : {}),
+      currency,
+      totals: {
+        costMicros: totals.costMicros.toString(),
+        impressions: totals.impressions,
+        clicks: totals.clicks,
+        ctr: computeCtr(totals.clicks, totals.impressions),
+        cpcMicros: computeCpcMicros(totals.costMicros, totals.clicks).toString(),
+        conversions: totals.conversions.toFixed(4),
+        conversionValueMicros: totals.conversionValueMicros.toString(),
+        roas: curRoas,
+        cpaMicros: computeCpaMicros(totals.costMicros, totals.conversions).toString(),
+      },
+      byPlatform,
+      sparklines: {
+        costMicros: sortedDates.map((date) => ({
+          date,
+          value: (byDateCost.get(date) ?? 0n).toString(),
+        })),
+        conversions: sortedDates.map((date) => ({
+          date,
+          value: (byDateConv.get(date) ?? 0).toFixed(4),
+        })),
+      },
+      pacing: {
+        monthBudgetMicros: monthBudgetMicros.toString(),
+        spentMicros: totals.costMicros.toString(),
+        expectedMicros: expectedMicros.toString(),
+        status: pacingStatus,
+      },
+      topCampaigns: campaignList.slice(0, 5),
+      bottomCampaigns: [...campaignList].reverse().slice(0, 5),
+      alerts,
+    };
+  }
+
+  async getTimeseries(query: TimeseriesQuery): Promise<TimeseriesResponse> {
+    const currency = await this.assertSingleCurrency(query);
+    const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
+
+    const [currentRows, prevRows, annotations] = await Promise.all([
+      this.repo.findMetricDailyRows({
+        filter: query,
+        entityType: query.entityType,
+        from,
+        to,
+        entityId: query.entityId,
+      }),
+      query.compareTo === 'previous'
+        ? this.repo.findMetricDailyRows({
+            filter: query,
+            entityType: query.entityType,
+            from: prevFrom,
+            to: prevTo,
+            entityId: query.entityId,
+          })
+        : Promise.resolve([]),
+      this.repo.findAnnotations(from, to, query.platform),
+    ]);
+
+    const buildSeries = (rows: MetricDaily[]) => {
+      const grouped = new Map<string, { date: string; platform: Platform | null; agg: AggregatedMetric }>();
+      for (const r of rows) {
+        const date = formatIsoDateUtc(r.date);
+        const plat: Platform | null = query.groupBy === 'platform' ? r.platform : null;
+        const key = `${date}|${plat ?? 'ALL'}`;
+        let bucket = grouped.get(key);
+        if (!bucket) {
+          bucket = { date, platform: plat, agg: createEmptyAgg() };
+          grouped.set(key, bucket);
+        }
+        accumulateMetric(bucket.agg, r);
+      }
+
+      return Array.from(grouped.values())
+        .sort((a, b) => a.date.localeCompare(b.date) || (a.platform ?? '').localeCompare(b.platform ?? ''))
+        .map(({ date, platform, agg }) => ({
+          date,
+          platform,
+          costMicros: agg.costMicros.toString(),
+          impressions: agg.impressions,
+          clicks: agg.clicks,
+          ctr: computeCtr(agg.clicks, agg.impressions),
+          cpcMicros: computeCpcMicros(agg.costMicros, agg.clicks).toString(),
+          conversions: agg.conversions.toFixed(4),
+          conversionValueMicros: agg.conversionValueMicros.toString(),
+          roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
+          cpaMicros: computeCpaMicros(agg.costMicros, agg.conversions).toString(),
+          reach: agg.hasMeta ? agg.reach : null,
+          frequency:
+            agg.hasMeta && agg.freqWeight > 0 ? roundTo(agg.freqWeightedSum / agg.freqWeight, 2) : null,
+          impressionShare:
+            agg.hasGoogle && agg.isWeight > 0 ? roundTo(agg.isWeightedSum / agg.isWeight, 4) : null,
+          lostIsBudget:
+            agg.hasGoogle && agg.isWeight > 0
+              ? roundTo(agg.lostBudgetWeightedSum / agg.isWeight, 4)
+              : null,
+          lostIsRank:
+            agg.hasGoogle && agg.isWeight > 0
+              ? roundTo(agg.lostRankWeightedSum / agg.isWeight, 4)
+              : null,
+        }));
+    };
+
+    return {
+      period: { from, to },
+      currency,
+      series: buildSeries(currentRows),
+      previousSeries: buildSeries(prevRows),
+      annotations: annotations.map((a) => ({
+        id: a.id,
+        date: formatIsoDateUtc(a.date),
+        text: a.text,
+        platform: a.platform,
+      })),
+    };
+  }
+
+  async getCampaignsTable(query: CampaignsAnalyticsQuery): Promise<CampaignsAnalyticsResponse> {
+    if (query.level === 'keyword' && query.platform === 'META') {
+      throw new NotSupportedError('Keyword-level analytics are not supported on platform META.');
+    }
+
+    const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
+    const levelToEntityType: Record<CampaignsAnalyticsQuery['level'], EntityType> = {
+      campaign: 'CAMPAIGN',
+      ad_group: 'AD_GROUP',
+      ad: 'AD',
+      keyword: 'KEYWORD',
+    };
+    const entityType = levelToEntityType[query.level];
+
+    const [curMetrics, prevMetrics] = await Promise.all([
+      this.repo.findMetricDailyRows({ filter: query, entityType, from, to }),
+      query.compareTo === 'previous'
+        ? this.repo.findMetricDailyRows({ filter: query, entityType, from: prevFrom, to: prevTo })
+        : Promise.resolve([]),
+    ]);
+
+    const curMap = new Map<string, AggregatedMetric>();
+    for (const r of curMetrics) {
+      const agg = curMap.get(r.entityId) ?? createEmptyAgg();
+      accumulateMetric(agg, r);
+      curMap.set(r.entityId, agg);
+    }
+
+    const prevMap = new Map<string, AggregatedMetric>();
+    for (const r of prevMetrics) {
+      const agg = prevMap.get(r.entityId) ?? createEmptyAgg();
+      accumulateMetric(agg, r);
+      prevMap.set(r.entityId, agg);
+    }
+
+    const toMetricsObj = (agg: AggregatedMetric, platform: Platform) => ({
+      costMicros: agg.costMicros.toString(),
+      impressions: agg.impressions,
+      clicks: agg.clicks,
+      ctr: computeCtr(agg.clicks, agg.impressions),
+      cpcMicros: computeCpcMicros(agg.costMicros, agg.clicks).toString(),
+      conversions: agg.conversions.toFixed(4),
+      conversionValueMicros: agg.conversionValueMicros.toString(),
+      roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
+      cpaMicros: computeCpaMicros(agg.costMicros, agg.conversions).toString(),
+      ...(platform === 'GOOGLE' && agg.isWeight > 0
+        ? {
+            impressionShare: roundTo(agg.isWeightedSum / agg.isWeight, 4),
+            lostIsBudget: roundTo(agg.lostBudgetWeightedSum / agg.isWeight, 4),
+            lostIsRank: roundTo(agg.lostRankWeightedSum / agg.isWeight, 4),
+          }
+        : {}),
+      ...(platform === 'META'
+        ? {
+            reach: agg.reach,
+            frequency: agg.freqWeight > 0 ? roundTo(agg.freqWeightedSum / agg.freqWeight, 2) : null,
+            ...(agg.videoViews3s > 0
+              ? {
+                  videoViews3s: agg.videoViews3s,
+                  thruPlays: agg.thruPlays,
+                  videoP25: agg.videoP25,
+                  videoP50: agg.videoP50,
+                  videoP75: agg.videoP75,
+                  videoP100: agg.videoP100,
+                }
+              : {}),
+          }
+        : {}),
+    });
+
+    let rows: CampaignTableRow[] = [];
+
+    if (query.level === 'campaign') {
+      const campaigns = await this.repo.findCampaigns(query, query.status, query.q);
+      rows = campaigns.map((c) => {
+        const agg = curMap.get(c.id) ?? createEmptyAgg();
+        const prev = prevMap.get(c.id) ?? createEmptyAgg();
+        const metrics = toMetricsObj(agg, c.platform);
+        return {
+          id: c.id,
+          externalId: c.externalId,
+          platform: c.platform,
+          accountId: c.accountId,
+          parentId: null,
+          name: c.name,
+          status: c.status,
+          level: 'campaign',
+          currency: c.account.currency,
+          dailyBudgetMicros: c.dailyBudgetMicros !== null ? c.dailyBudgetMicros.toString() : null,
+          objective: c.objective,
+          channelType: c.channelType,
+          biddingStrategy: c.biddingStrategy,
+          metrics,
+          ...(query.compareTo === 'previous'
+            ? {
+                deltaPct: {
+                  costMicros: computeBigIntDeltaPct(agg.costMicros, prev.costMicros),
+                  roas: computeDeltaPct(
+                    metrics.roas,
+                    computeRoas(prev.conversionValueMicros, prev.costMicros),
+                  ),
+                },
+              }
+            : {}),
+        };
+      });
+    } else if (query.level === 'ad_group') {
+      const adGroups = await this.repo.findAdGroups(query, query.parentId, query.status, query.q);
+      rows = adGroups.map((g) => {
+        const agg = curMap.get(g.id) ?? createEmptyAgg();
+        const metrics = toMetricsObj(agg, g.platform);
+        return {
+          id: g.id,
+          externalId: g.externalId,
+          platform: g.platform,
+          accountId: g.campaign.accountId,
+          parentId: g.campaignId,
+          name: g.name,
+          status: g.status,
+          level: 'ad_group',
+          currency: g.campaign.account.currency,
+          dailyBudgetMicros: g.dailyBudgetMicros !== null ? g.dailyBudgetMicros.toString() : null,
+          bidAmountMicros: g.bidAmountMicros !== null ? g.bidAmountMicros.toString() : null,
+          learningStatus: g.learningStatus,
+          metrics,
+        };
+      });
+    } else if (query.level === 'ad') {
+      const ads = await this.repo.findAds(query, query.parentId, query.status, query.q);
+      rows = ads.map((a) => {
+        const agg = curMap.get(a.id) ?? createEmptyAgg();
+        const metrics = toMetricsObj(agg, a.platform);
+        return {
+          id: a.id,
+          externalId: a.externalId,
+          platform: a.platform,
+          accountId: a.adGroup.campaign.accountId,
+          parentId: a.adGroupId,
+          name: a.name,
+          status: a.status,
+          level: 'ad',
+          currency: a.adGroup.campaign.account.currency,
+          dailyBudgetMicros: null,
+          creativeId: a.creativeId,
+          disapprovalReason: a.disapprovalReason,
+          quality:
+            a.platform === 'META'
+              ? {
+                  qualityRanking: a.qualityRanking,
+                  engagementRanking: a.engagementRanking,
+                  conversionRanking: a.conversionRanking,
+                }
+              : null,
+          metrics,
+        };
+      });
+    } else {
+      const keywords = await this.repo.findKeywords(query, query.parentId, query.status, query.q);
+      rows = keywords.map((k) => {
+        const agg = curMap.get(k.id) ?? createEmptyAgg();
+        const metrics = toMetricsObj(agg, 'GOOGLE');
+        return {
+          id: k.id,
+          externalId: k.externalId,
+          platform: 'GOOGLE',
+          accountId: k.adGroup.campaign.accountId,
+          parentId: k.adGroupId,
+          name: k.text,
+          status: k.status,
+          level: 'keyword',
+          currency: k.adGroup.campaign.account.currency,
+          dailyBudgetMicros: null,
+          matchType: k.matchType,
+          avgCpcMicros: k.avgCpcMicros !== null ? k.avgCpcMicros.toString() : null,
+          quality: {
+            qualityScore: k.qualityScore,
+            expectedCtr: k.expectedCtr,
+            adRelevance: k.adRelevance,
+            landingPageExperience: k.landingPageExperience,
+          },
+          metrics,
+        };
+      });
+    }
+
+    // Sort
+    const getSortValue = (r: CampaignTableRow): number => {
+      switch (query.sort) {
+        case 'costMicros':
+          return Number(r.metrics.costMicros);
+        case 'clicks':
+          return r.metrics.clicks;
+        case 'impressions':
+          return r.metrics.impressions;
+        case 'conversions':
+          return Number(r.metrics.conversions);
+        case 'roas':
+          return r.metrics.roas;
+        case 'ctr':
+          return r.metrics.ctr;
+        case 'cpcMicros':
+          return Number(r.metrics.cpcMicros);
+        case 'cpaMicros':
+          return Number(r.metrics.cpaMicros);
+        case 'impressionShare':
+          return r.metrics.impressionShare ?? -1;
+        case 'frequency':
+          return r.metrics.frequency ?? -1;
+        case 'qualityScore':
+          return typeof r.quality?.['qualityScore'] === 'number'
+            ? (r.quality['qualityScore'] as number)
+            : -1;
+      }
+    };
+
+    const dir = query.order === 'asc' ? 1 : -1;
+    rows.sort((a, b) => (getSortValue(a) - getSortValue(b)) * dir);
+
+    // Offset cursor pagination (base64 offset string)
+    const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
+    const page = rows.slice(offset, offset + query.limit);
+    const nextCursor = offset + query.limit < rows.length ? String(offset + query.limit) : null;
+
+    return { data: page, nextCursor };
+  }
+
+  async getBreakdown(query: BreakdownAnalyticsQuery): Promise<BreakdownResponse> {
+    const currency = await this.assertSingleCurrency(query);
+    const { from, to } = await this.resolvePeriod(query);
+    const breakdownType = query.type.toUpperCase() as BreakdownType;
+
+    if (breakdownType === 'NETWORK' && query.platform === 'META') {
+      throw new NotSupportedError('Network breakdown is not supported on platform META.');
+    }
+
+    const rawRows = await this.repo.findBreakdownRows({
+      filter: query,
+      breakdownType,
+      from,
+      to,
+    });
+
+    const grouped = new Map<
+      string,
+      {
+        impressions: number;
+        clicks: number;
+        costMicros: bigint;
+        conversions: number;
+        conversionValueMicros: bigint;
+      }
+    >();
+
+    for (const r of rawRows) {
+      const cur = grouped.get(r.breakdownValue) ?? {
+        impressions: 0,
+        clicks: 0,
+        costMicros: 0n,
+        conversions: 0,
+        conversionValueMicros: 0n,
+      };
+      cur.impressions += r.impressions;
+      cur.clicks += r.clicks;
+      cur.costMicros += r.costMicros;
+      cur.conversions += Number(r.conversions);
+      cur.conversionValueMicros += r.conversionValueMicros;
+      grouped.set(r.breakdownValue, cur);
+    }
+
+    const rows = Array.from(grouped.entries())
+      .map(([value, agg]) => ({
+        value,
+        costMicros: agg.costMicros.toString(),
+        impressions: agg.impressions,
+        clicks: agg.clicks,
+        ctr: computeCtr(agg.clicks, agg.impressions),
+        conversions: agg.conversions.toFixed(4),
+        conversionValueMicros: agg.conversionValueMicros.toString(),
+        roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
+      }))
+      .sort((a, b) => Number(b.costMicros) - Number(a.costMicros));
+
+    return {
+      type: query.type,
+      metric: query.metric,
+      currency,
+      rows,
+    };
+  }
+
+  async getSearchTerms(query: SearchTermsAnalyticsQuery): Promise<SearchTermsResponse> {
+    if (query.platform === 'META') {
+      throw new NotSupportedError('Search terms are not supported on platform META.');
+    }
+
+    const { from, to } = await this.resolvePeriod(query);
+    const minCostMicros = parseMicros(query.minCostMicros);
+
+    const rawRows = await this.repo.findSearchTermRows({
+      filter: query,
+      from,
+      to,
+      q: query.q,
+    });
+
+    const grouped = new Map<
+      string,
+      {
+        term: string;
+        campaignId: string;
+        adGroupId: string;
+        matchType: string;
+        impressions: number;
+        clicks: number;
+        costMicros: bigint;
+        conversions: number;
+      }
+    >();
+
+    let totalCostMicros = 0n;
+    for (const r of rawRows) {
+      totalCostMicros += r.costMicros;
+      const key = `${r.campaignId}|${r.adGroupId}|${r.term}|${r.matchType}`;
+      const cur = grouped.get(key) ?? {
+        term: r.term,
+        campaignId: r.campaignId,
+        adGroupId: r.adGroupId,
+        matchType: r.matchType,
+        impressions: 0,
+        clicks: 0,
+        costMicros: 0n,
+        conversions: 0,
+      };
+      cur.impressions += r.impressions;
+      cur.clicks += r.clicks;
+      cur.costMicros += r.costMicros;
+      cur.conversions += Number(r.conversions);
+      grouped.set(key, cur);
+    }
+
+    let wastedCostMicros = 0n;
+    const allItems = Array.from(grouped.values()).map((item) => {
+      const isWaste = item.conversions === 0 && item.costMicros >= minCostMicros;
+      if (isWaste) wastedCostMicros += item.costMicros;
+      return {
+        term: item.term,
+        campaignId: item.campaignId,
+        adGroupId: item.adGroupId,
+        matchType: item.matchType,
+        costMicros: item.costMicros.toString(),
+        impressions: item.impressions,
+        clicks: item.clicks,
+        conversions: item.conversions.toFixed(4),
+        isWaste,
+        suggestedNegative: isWaste ? suggestNegativeKeyword(item.term) : null,
+      };
+    });
+
+    const filtered = (query.wasteOnly ? allItems.filter((i) => i.isWaste) : allItems).sort(
+      (a, b) => Number(b.costMicros) - Number(a.costMicros),
+    );
+
+    const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
+    const page = filtered.slice(offset, offset + query.limit);
+    const nextCursor = offset + query.limit < filtered.length ? String(offset + query.limit) : null;
+
+    const wasteSharePct =
+      totalCostMicros > 0n ? roundTo((Number(wastedCostMicros) / Number(totalCostMicros)) * 100, 1) : 0;
+
+    return {
+      data: page,
+      summary: {
+        wastedCostMicros: wastedCostMicros.toString(),
+        wasteSharePct,
+      },
+      nextCursor,
+    };
+  }
+
+  async getQualityScore(query: BaseAnalyticsFilter): Promise<QualityScoreResponse> {
+    if (query.platform === 'META') {
+      throw new NotSupportedError('Quality Score analytics are not supported on platform META.');
+    }
+
+    const { from, to } = await this.resolvePeriod(query);
+    const [keywords, kwMetrics] = await Promise.all([
+      this.repo.findKeywords(query),
+      this.repo.findMetricDailyRows({
+        filter: { ...query, platform: 'GOOGLE' },
+        entityType: 'KEYWORD',
+        from,
+        to,
+      }),
+    ]);
+
+    const metricsByKw = new Map<string, { costMicros: bigint; conversions: number }>();
+    for (const m of kwMetrics) {
+      const cur = metricsByKw.get(m.entityId) ?? { costMicros: 0n, conversions: 0 };
+      cur.costMicros += m.costMicros;
+      cur.conversions += Number(m.conversions);
+      metricsByKw.set(m.entityId, cur);
+    }
+
+    const distMap = new Map<number, { keywordCount: number; costMicros: bigint }>();
+    const expectedCtr: Record<string, number> = {
+      BELOW_AVERAGE: 0,
+      AVERAGE: 0,
+      ABOVE_AVERAGE: 0,
+    };
+    const adRelevance: Record<string, number> = {
+      BELOW_AVERAGE: 0,
+      AVERAGE: 0,
+      ABOVE_AVERAGE: 0,
+    };
+    const landingPageExperience: Record<string, number> = {
+      BELOW_AVERAGE: 0,
+      AVERAGE: 0,
+      ABOVE_AVERAGE: 0,
+    };
+
+    let weightedSum = 0;
+    let totalWeight = 0;
+    const lowScoreKeywords: QualityScoreResponse['lowScoreKeywords'] = [];
+
+    for (const kw of keywords) {
+      const m = metricsByKw.get(kw.id) ?? { costMicros: 0n, conversions: 0 };
+      if (kw.qualityScore !== null) {
+        const entry = distMap.get(kw.qualityScore) ?? { keywordCount: 0, costMicros: 0n };
+        entry.keywordCount += 1;
+        entry.costMicros += m.costMicros;
+        distMap.set(kw.qualityScore, entry);
+
+        const weight = Number(m.costMicros) > 0 ? Number(m.costMicros) : 1;
+        weightedSum += kw.qualityScore * weight;
+        totalWeight += weight;
+
+        if (kw.qualityScore <= 5) {
+          lowScoreKeywords.push({
+            keywordId: kw.id,
+            adGroupId: kw.adGroupId,
+            campaignId: kw.adGroup.campaignId,
+            text: kw.text,
+            matchType: kw.matchType,
+            qualityScore: kw.qualityScore,
+            expectedCtr: kw.expectedCtr,
+            adRelevance: kw.adRelevance,
+            landingPageExperience: kw.landingPageExperience,
+            costMicros: m.costMicros.toString(),
+            conversions: m.conversions.toFixed(4),
+          });
+        }
+      }
+
+      if (kw.expectedCtr && expectedCtr[kw.expectedCtr] !== undefined) {
+        expectedCtr[kw.expectedCtr] = (expectedCtr[kw.expectedCtr] ?? 0) + 1;
+      }
+      if (kw.adRelevance && adRelevance[kw.adRelevance] !== undefined) {
+        adRelevance[kw.adRelevance] = (adRelevance[kw.adRelevance] ?? 0) + 1;
+      }
+      if (kw.landingPageExperience && landingPageExperience[kw.landingPageExperience] !== undefined) {
+        landingPageExperience[kw.landingPageExperience] =
+          (landingPageExperience[kw.landingPageExperience] ?? 0) + 1;
+      }
+    }
+
+    lowScoreKeywords.sort((a, b) => Number(b.costMicros) - Number(a.costMicros));
+
+    return {
+      spendWeightedQualityScore: totalWeight > 0 ? roundTo(weightedSum / totalWeight, 2) : 0,
+      distribution: Array.from(distMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([score, d]) => ({
+          score,
+          keywordCount: d.keywordCount,
+          costMicros: d.costMicros.toString(),
+        })),
+      componentBreakdown: { expectedCtr, adRelevance, landingPageExperience },
+      lowScoreKeywords,
+    };
+  }
+
+  async getAuctionInsights(query: BaseAnalyticsFilter): Promise<AuctionInsightsResponse> {
+    if (query.platform === 'META') {
+      throw new NotSupportedError('Auction insights are not supported on platform META.');
+    }
+
+    const { from, to } = await this.resolvePeriod(query);
+    const rows = await this.repo.findAuctionInsightRows({ filter: query, from, to });
+
+    const byDomain = new Map<
+      string,
+      { count: number; isSum: number; overlapSum: number; outrankSum: number }
+    >();
+    for (const r of rows) {
+      const cur = byDomain.get(r.competitorDomain) ?? {
+        count: 0,
+        isSum: 0,
+        overlapSum: 0,
+        outrankSum: 0,
+      };
+      cur.count += 1;
+      cur.isSum += Number(r.impressionShare);
+      cur.overlapSum += Number(r.overlapRate);
+      cur.outrankSum += Number(r.outrankingShare);
+      byDomain.set(r.competitorDomain, cur);
+    }
+
+    return {
+      data: Array.from(byDomain.entries())
+        .map(([competitorDomain, d]) => ({
+          competitorDomain,
+          impressionShare: roundTo(d.isSum / d.count, 4),
+          overlapRate: roundTo(d.overlapSum / d.count, 4),
+          outrankingShare: roundTo(d.outrankSum / d.count, 4),
+        }))
+        .sort((a, b) => b.impressionShare - a.impressionShare),
+    };
+  }
+
+  async getCreatives(query: CreativesAnalyticsQuery): Promise<CreativesAnalyticsResponse> {
+    const { from, to } = await this.resolvePeriod(query);
+    const [creatives, adMetrics] = await Promise.all([
+      this.repo.findCreatives(query, query.type as CreativeType | undefined),
+      this.repo.findMetricDailyRows({ filter: query, entityType: 'AD', from, to }),
+    ]);
+
+    const metricsByAd = new Map<string, AggregatedMetric>();
+    for (const r of adMetrics) {
+      const agg = metricsByAd.get(r.entityId) ?? createEmptyAgg();
+      accumulateMetric(agg, r);
+      metricsByAd.set(r.entityId, agg);
+    }
+
+    const items = creatives.map((cr) => {
+      const agg = createEmptyAgg();
+      for (const ad of cr.ads) {
+        const adAgg = metricsByAd.get(ad.id);
+        if (!adAgg) continue;
+        agg.costMicros += adAgg.costMicros;
+        agg.impressions += adAgg.impressions;
+        agg.clicks += adAgg.clicks;
+        agg.conversions += adAgg.conversions;
+        agg.conversionValueMicros += adAgg.conversionValueMicros;
+        agg.freqWeightedSum += adAgg.freqWeightedSum;
+        agg.freqWeight += adAgg.freqWeight;
+        agg.videoViews3s += adAgg.videoViews3s;
+        agg.thruPlays += adAgg.thruPlays;
+        agg.videoP25 += adAgg.videoP25;
+        agg.videoP50 += adAgg.videoP50;
+        agg.videoP75 += adAgg.videoP75;
+        agg.videoP100 += adAgg.videoP100;
+      }
+
+      const hasVideo = cr.type === 'VIDEO' && agg.videoViews3s > 0;
+      return {
+        creativeId: cr.id,
+        platform: cr.platform,
+        type: cr.type,
+        name: cr.name,
+        headline: cr.headline,
+        callToAction: cr.callToAction,
+        thumbnailUrl: cr.thumbnailUrl,
+        adCount: cr.ads.length,
+        currency: cr.account.currency,
+        metrics: {
+          costMicros: agg.costMicros.toString(),
+          impressions: agg.impressions,
+          clicks: agg.clicks,
+          ctr: computeCtr(agg.clicks, agg.impressions),
+          conversions: agg.conversions.toFixed(4),
+          conversionValueMicros: agg.conversionValueMicros.toString(),
+          roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
+          frequency:
+            cr.platform === 'META' && agg.freqWeight > 0
+              ? roundTo(agg.freqWeightedSum / agg.freqWeight, 2)
+              : null,
+        },
+        videoFunnel: hasVideo
+          ? {
+              views3s: agg.videoViews3s,
+              hookRate: agg.impressions > 0 ? roundTo(agg.videoViews3s / agg.impressions, 4) : 0,
+              thruPlays: agg.thruPlays,
+              holdRate: agg.impressions > 0 ? roundTo(agg.thruPlays / agg.impressions, 4) : 0,
+              p25: agg.videoP25,
+              p50: agg.videoP50,
+              p75: agg.videoP75,
+              p100: agg.videoP100,
+            }
+          : null,
+        assets: Array.isArray(cr.assets) ? (cr.assets as Array<Record<string, unknown>>) : null,
+      };
+    });
+
+    items.sort((a, b) => Number(b.metrics.costMicros) - Number(a.metrics.costMicros));
+    const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
+    const page = items.slice(offset, offset + query.limit);
+    const nextCursor = offset + query.limit < items.length ? String(offset + query.limit) : null;
+
+    return { data: page, nextCursor };
+  }
+
+  async getCreativeFatigue(query: CreativeFatigueQuery): Promise<CreativeFatigueResponse> {
+    const { to } = await this.resolvePeriod(query);
+    const windowDays = 14;
+    const from = addDaysUtc(to, -(windowDays - 1));
+
+    const [ads, adRows] = await Promise.all([
+      this.repo.findAds({ ...query, platform: 'META' }),
+      this.repo.findMetricDailyRows({
+        filter: { ...query, platform: 'META' },
+        entityType: 'AD',
+        from,
+        to,
+      }),
+    ]);
+
+    const rowsByAd = new Map<string, MetricDaily[]>();
+    for (const r of adRows) {
+      const list = rowsByAd.get(r.entityId) ?? [];
+      list.push(r);
+      rowsByAd.set(r.entityId, list);
+    }
+
+    const severityRank = { INFO: 1, WARNING: 2, CRITICAL: 3 } as const;
+    const minRank = query.minSeverity ? severityRank[query.minSeverity] : 1;
+
+    const fatigued: CreativeFatigueItem[] = [];
+
+    for (const ad of ads) {
+      if (!ad.creativeId) continue;
+      const series = (rowsByAd.get(ad.id) ?? []).sort((a, b) => a.date.getTime() - b.date.getTime());
+      if (series.length < 7) continue;
+
+      const freqs = series.map((r) => Number(r.frequency ?? 0));
+      const ctrs = series.map((r) => (r.impressions > 0 ? r.clicks / r.impressions : 0));
+
+      const freqSlope = computeLinearSlope(freqs);
+      const ctrSlope = computeLinearSlope(ctrs);
+
+      const startFreq = freqs[0] ?? 0;
+      const endFreq = freqs[freqs.length - 1] ?? 0;
+      const startCtr = ctrs[0] ?? 0;
+      const endCtr = ctrs[ctrs.length - 1] ?? 0;
+      const ctrDropRatio = startCtr > 0 ? (startCtr - endCtr) / startCtr : 0;
+
+      if (freqSlope > 0.08 && ctrSlope < -0.0004 && endFreq >= 3.0 && ctrDropRatio >= 0.25) {
+        const severity: 'INFO' | 'WARNING' | 'CRITICAL' =
+          endFreq >= 4.2 && ctrDropRatio >= 0.4 ? 'CRITICAL' : 'WARNING';
+        if (severityRank[severity] < minRank) continue;
+
+        const trailingHalf = series.slice(Math.floor(series.length / 2));
+        const trailingSpend = trailingHalf.reduce((sum, r) => sum + r.costMicros, 0n);
+        const estimatedWasteMicros = (trailingSpend * BigInt(Math.round(ctrDropRatio * 100))) / 100n;
+
+        fatigued.push({
+          creativeId: ad.creativeId,
+          adId: ad.id,
+          name: ad.creative?.name ?? ad.name,
+          platform: 'META',
+          severity,
+          windowDays: series.length,
+          frequency: { start: roundTo(startFreq, 2), end: roundTo(endFreq, 2) },
+          ctr: { start: roundTo(startCtr, 4), end: roundTo(endCtr, 4) },
+          estimatedWasteMicros: estimatedWasteMicros.toString(),
+          recommendation: 'Rotate in a fresh creative variation or expand audience targeting.',
+        });
+      }
+    }
+
+    fatigued.sort((a, b) => Number(b.estimatedWasteMicros) - Number(a.estimatedWasteMicros));
+    return { data: fatigued };
+  }
+
+  async getCrossChannel(query: BaseAnalyticsFilter): Promise<CrossChannelResponse> {
+    const { from, to } = await this.resolvePeriod(query);
+    const [campaignRows, campaigns, orders] = await Promise.all([
+      this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
+      this.repo.findCampaigns(query),
+      this.repo.findOrdersWithTouchpoints(from, to),
+    ]);
+
+    const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
+    const currency = await this.assertSingleCurrency(query, orderCurrencies);
+
+    let totalSpendMicros = 0n;
+    let totalClaimedConversions = 0;
+    const spendByPlatform = new Map<Platform, bigint>();
+    const revByPlatform = new Map<Platform, bigint>();
+    const dailyByCampaign = new Map<
+      string,
+      Array<{ spendUsd: number; revenueUsd: number; spendMicros: bigint; revMicros: bigint }>
+    >();
+    const dailyClicks = new Map<string, number>();
+    const dailyConv = new Map<string, number>();
+
+    for (const r of campaignRows) {
+      totalSpendMicros += r.costMicros;
+      totalClaimedConversions += Number(r.conversions);
+      spendByPlatform.set(r.platform, (spendByPlatform.get(r.platform) ?? 0n) + r.costMicros);
+      revByPlatform.set(
+        r.platform,
+        (revByPlatform.get(r.platform) ?? 0n) + r.conversionValueMicros,
+      );
+
+      const list = dailyByCampaign.get(r.entityId) ?? [];
+      list.push({
+        spendUsd: Number(r.costMicros) / 1_000_000,
+        revenueUsd: Number(r.conversionValueMicros) / 1_000_000,
+        spendMicros: r.costMicros,
+        revMicros: r.conversionValueMicros,
+      });
+      dailyByCampaign.set(r.entityId, list);
+
+      const dateStr = formatIsoDateUtc(r.date);
+      dailyClicks.set(dateStr, (dailyClicks.get(dateStr) ?? 0) + r.clicks);
+      dailyConv.set(dateStr, (dailyConv.get(dateStr) ?? 0) + Number(r.conversions));
+    }
+
+    let totalRevenueMicros = 0n;
+    let newCustomers = 0;
+    const doubleClaimsByDate = new Map<string, number>();
+    const ordersByDate = new Map<string, number>();
+
+    for (const order of orders) {
+      totalRevenueMicros += order.revenueMicros;
+      if (order.isNewCustomer) newCustomers += 1;
+
+      const dateStr = formatIsoDateUtc(order.orderedAt);
+      ordersByDate.set(dateStr, (ordersByDate.get(dateStr) ?? 0) + 1);
+
+      const platforms = new Set(order.touchpoints.map((tp) => tp.platform).filter(Boolean));
+      if (platforms.has('GOOGLE') && platforms.has('META')) {
+        doubleClaimsByDate.set(dateStr, (doubleClaimsByDate.get(dateStr) ?? 0) + 1);
+      }
+    }
+
+    const actualOrders = orders.length;
+    const overClaimPct =
+      actualOrders > 0 ? roundTo(((totalClaimedConversions - actualOrders) / actualOrders) * 100, 1) : 0;
+
+    const totalPlatformRevMicros =
+      (revByPlatform.get('GOOGLE') ?? 0n) + (revByPlatform.get('META') ?? 0n);
+
+    const channelMix = (['GOOGLE', 'META'] as const)
+      .filter((p) => spendByPlatform.has(p))
+      .map((platform) => {
+        const sp = spendByPlatform.get(platform) ?? 0n;
+        const rv = revByPlatform.get(platform) ?? 0n;
+        return {
+          platform,
+          spendSharePct:
+            totalSpendMicros > 0n ? roundTo((Number(sp) / Number(totalSpendMicros)) * 100, 1) : 0,
+          revenueSharePct:
+            totalPlatformRevMicros > 0n
+              ? roundTo((Number(rv) / Number(totalPlatformRevMicros)) * 100, 1)
+              : 0,
+        };
+      });
+
+    const marginal = campaigns
+      .filter((c) => dailyByCampaign.has(c.id))
+      .map((c) => {
+        const pts = dailyByCampaign.get(c.id)!;
+        const fit = fitDiminishingReturnsCurve(pts);
+        const sumSpendMicros = pts.reduce((s, p) => s + p.spendMicros, 0n);
+        const sumRevMicros = pts.reduce((s, p) => s + p.revMicros, 0n);
+        const avgDailySpendUsd =
+          pts.length > 0 ? pts.reduce((s, p) => s + p.spendUsd, 0) / pts.length : 0;
+
+        return {
+          campaignId: c.id,
+          name: c.name,
+          platform: c.platform,
+          averageRoas: computeRoas(sumRevMicros, sumSpendMicros),
+          marginalRoas: roundTo(fit.marginalRoasAt(avgDailySpendUsd), 2),
+          curveFit: { r2: fit.r2 },
+        };
+      })
+      .sort((a, b) => b.marginalRoas - a.marginalRoas);
+
+    const discrepancies: CrossChannelResponse['discrepancies'] = [];
+
+    for (const [date, count] of doubleClaimsByDate.entries()) {
+      if (count >= 15) {
+        discrepancies.push({
+          date,
+          type: 'DOUBLE_CLAIM',
+          orders: count,
+          note: `Both Google and Meta claimed ${count} overlapping orders on ${date}.`,
+        });
+      }
+    }
+
+    for (const [date, clicks] of dailyClicks.entries()) {
+      const conv = dailyConv.get(date) ?? 0;
+      const actualOnDate = ordersByDate.get(date) ?? 0;
+      if (clicks >= 200 && conv === 0) {
+        discrepancies.push({
+          date,
+          type: 'TRACKING_BROKEN',
+          orders: actualOnDate,
+          note: `Platform conversions dropped to 0 despite ${clicks} clicks and ${actualOnDate} actual orders.`,
+        });
+      }
+    }
+
+    discrepancies.sort((a, b) => b.orders - a.orders);
+
+    return {
+      period: { from, to },
+      currency,
+      blended: {
+        revenueMicros: totalRevenueMicros.toString(),
+        spendMicros: totalSpendMicros.toString(),
+        mer: computeRoas(totalRevenueMicros, totalSpendMicros),
+        newCustomers,
+        ncacMicros:
+          newCustomers > 0 ? (totalSpendMicros / BigInt(newCustomers)).toString() : '0',
+      },
+      platformClaimed: {
+        conversions: totalClaimedConversions.toFixed(4),
+        actualOrders,
+        overClaimPct,
+      },
+      channelMix,
+      marginal,
+      discrepancies,
+    };
+  }
+
+  async simulateBudget(body: BudgetSimulatorRequest): Promise<BudgetSimulatorResponse> {
+    const { from, to } = body.period;
+    const currency = await this.assertSingleCurrency({});
+
+    const [campaignRows, campaigns] = await Promise.all([
+      this.repo.findMetricDailyRows({ filter: {}, entityType: 'CAMPAIGN', from, to }),
+      this.repo.findCampaigns({}),
+    ]);
+
+    const periodDays = daysInclusive(from, to);
+    const campaignById = new Map(campaigns.map((c) => [c.id, c]));
+
+    const dailyByCampaign = new Map<
+      string,
+      Array<{ spendUsd: number; revenueUsd: number; spendMicros: bigint; revMicros: bigint }>
+    >();
+
+    for (const r of campaignRows) {
+      const list = dailyByCampaign.get(r.entityId) ?? [];
+      list.push({
+        spendUsd: Number(r.costMicros) / 1_000_000,
+        revenueUsd: Number(r.conversionValueMicros) / 1_000_000,
+        spendMicros: r.costMicros,
+        revMicros: r.conversionValueMicros,
+      });
+      dailyByCampaign.set(r.entityId, list);
+    }
+
+    const fits = new Map<string, ReturnType<typeof fitDiminishingReturnsCurve>>();
+    const baselineDailySpendUsd = new Map<string, number>();
+    const scenarioDailySpendUsd = new Map<string, number>();
+
+    let baselineTotalSpendMicros = 0n;
+    let baselineTotalRevUsd = 0;
+    let r2Sum = 0;
+    let r2Count = 0;
+
+    for (const [cmpId, pts] of dailyByCampaign.entries()) {
+      const fit = fitDiminishingReturnsCurve(pts);
+      fits.set(cmpId, fit);
+      r2Sum += fit.r2;
+      r2Count += 1;
+
+      const totalSpendMicros = pts.reduce((s, p) => s + p.spendMicros, 0n);
+      const avgDailySpend = Number(totalSpendMicros) / 1_000_000 / periodDays;
+      baselineDailySpendUsd.set(cmpId, avgDailySpend);
+      scenarioDailySpendUsd.set(cmpId, avgDailySpend);
+
+      baselineTotalSpendMicros += totalSpendMicros;
+      baselineTotalRevUsd += fit.predictRevenue(avgDailySpend) * periodDays;
+    }
+
+    // Apply each shift proportionally across matching source and target campaigns
+    for (const shift of body.shifts) {
+      const sourceIds = Array.from(scenarioDailySpendUsd.keys()).filter((id) => {
+        const c = campaignById.get(id);
+        if (!c) return false;
+        if (shift.from.campaignId && c.id !== shift.from.campaignId) return false;
+        if (shift.from.platform && c.platform !== shift.from.platform) return false;
+        return true;
+      });
+
+      const targetIds = Array.from(scenarioDailySpendUsd.keys()).filter((id) => {
+        const c = campaignById.get(id);
+        if (!c) return false;
+        if (shift.to.campaignId && c.id !== shift.to.campaignId) return false;
+        if (shift.to.platform && c.platform !== shift.to.platform) return false;
+        return true;
+      });
+
+      if (sourceIds.length === 0 || targetIds.length === 0) continue;
+
+      let shiftedDailyUsd = 0;
+      for (const sid of sourceIds) {
+        const cur = scenarioDailySpendUsd.get(sid) ?? 0;
+        const delta = cur * (shift.percent / 100);
+        scenarioDailySpendUsd.set(sid, Math.max(0, cur - delta));
+        shiftedDailyUsd += delta;
+      }
+
+      const targetTotalSpend = targetIds.reduce(
+        (sum, tid) => sum + (scenarioDailySpendUsd.get(tid) ?? 0),
+        0,
+      );
+
+      for (const tid of targetIds) {
+        const cur = scenarioDailySpendUsd.get(tid) ?? 0;
+        const share = targetTotalSpend > 0 ? cur / targetTotalSpend : 1 / targetIds.length;
+        scenarioDailySpendUsd.set(tid, cur + shiftedDailyUsd * share);
+      }
+    }
+
+    let scenarioTotalRevUsd = 0;
+    for (const [cmpId, dailySpend] of scenarioDailySpendUsd.entries()) {
+      const fit = fits.get(cmpId);
+      if (!fit) continue;
+      scenarioTotalRevUsd += fit.predictRevenue(dailySpend) * periodDays;
+    }
+
+    const baselineRevMicros = BigInt(Math.round(baselineTotalRevUsd * 1_000_000));
+    const scenarioRevMicros = BigInt(Math.round(scenarioTotalRevUsd * 1_000_000));
+    const deltaRevMicros = scenarioRevMicros - baselineRevMicros;
+    const deltaPct =
+      baselineRevMicros > 0n
+        ? roundTo((Number(deltaRevMicros) / Number(baselineRevMicros)) * 100, 1)
+        : 0;
+
+    const avgR2 = r2Count > 0 ? r2Sum / r2Count : 0;
+    const confidence: 'LOW' | 'MEDIUM' | 'HIGH' =
+      avgR2 >= 0.75 ? 'HIGH' : avgR2 >= 0.45 ? 'MEDIUM' : 'LOW';
+
+    return {
+      currency,
+      baseline: {
+        spendMicros: baselineTotalSpendMicros.toString(),
+        revenueMicros: baselineRevMicros.toString(),
+      },
+      scenario: {
+        spendMicros: baselineTotalSpendMicros.toString(),
+        revenueMicros: scenarioRevMicros.toString(),
+      },
+      delta: {
+        revenueMicros: deltaRevMicros.toString(),
+        revenuePct: deltaPct,
+      },
+      assumptions: [
+        `Diminishing-returns curves (revenue = alpha * spend^beta) fitted per campaign over ${periodDays} days.`,
+        'Simulation is read-only and does not modify live campaign budgets.',
+      ],
+      confidence,
+    };
+  }
+
+  async getAttribution(query: AttributionQuery): Promise<AttributionResponse> {
+    const { from, to } = await this.resolvePeriod(query);
+    const [orders, campaignRows] = await Promise.all([
+      this.repo.findOrdersWithTouchpoints(from, to),
+      this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
+    ]);
+
+    const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
+    const currency = await this.assertSingleCurrency(query, orderCurrencies);
+
+    const spendByPlatform = new Map<Platform, bigint>();
+    for (const r of campaignRows) {
+      spendByPlatform.set(r.platform, (spendByPlatform.get(r.platform) ?? 0n) + r.costMicros);
+    }
+
+    const channelAgg = new Map<
+      string,
+      { platform: Platform | null; orders: number; revenueMicros: bigint }
+    >();
+    const pathAgg = new Map<string, { path: string[]; orders: number; revenueMicros: bigint }>();
+
+    for (const order of orders) {
+      const tps = order.touchpoints;
+      if (tps.length === 0) continue;
+
+      const pathArr = tps.map((tp) => `${tp.channel} (${tp.touchType})`);
+      const pathKey = pathArr.join(' -> ');
+      const existingPath = pathAgg.get(pathKey) ?? {
+        path: pathArr,
+        orders: 0,
+        revenueMicros: 0n,
+      };
+      existingPath.orders += 1;
+      existingPath.revenueMicros += order.revenueMicros;
+      pathAgg.set(pathKey, existingPath);
+
+      let weights: number[];
+      if (query.model === 'FIRST_TOUCH') {
+        weights = tps.map((_, idx) => (idx === 0 ? 1 : 0));
+      } else if (query.model === 'LAST_TOUCH') {
+        weights = tps.map((_, idx) => (idx === tps.length - 1 ? 1 : 0));
+      } else if (query.model === 'TIME_DECAY') {
+        const raw = tps.map((_, idx) => Math.pow(2, idx));
+        const sum = raw.reduce((a, b) => a + b, 0);
+        weights = raw.map((w) => w / sum);
+      } else {
+        weights = tps.map(() => 1 / tps.length);
+      }
+
+      for (let i = 0; i < tps.length; i += 1) {
+        const tp = tps[i]!;
+        const w = weights[i] ?? 0;
+        if (w <= 0) continue;
+
+        const cur = channelAgg.get(tp.channel) ?? {
+          platform: tp.platform,
+          orders: 0,
+          revenueMicros: 0n,
+        };
+        cur.orders += w;
+        cur.revenueMicros += (order.revenueMicros * BigInt(Math.round(w * 10_000))) / 10_000n;
+        channelAgg.set(tp.channel, cur);
+      }
+    }
+
+    const channels = Array.from(channelAgg.entries())
+      .map(([channel, agg]) => {
+        const spend = agg.platform ? (spendByPlatform.get(agg.platform) ?? 0n) : 0n;
+        return {
+          channel,
+          platform: agg.platform,
+          attributedOrders: roundTo(agg.orders, 2),
+          attributedRevenueMicros: agg.revenueMicros.toString(),
+          roas: agg.platform && spend > 0n ? computeRoas(agg.revenueMicros, spend) : null,
+        };
+      })
+      .sort((a, b) => Number(b.attributedRevenueMicros) - Number(a.attributedRevenueMicros));
+
+    const topPaths = Array.from(pathAgg.values())
+      .sort((a, b) => b.orders - a.orders)
+      .slice(0, 10)
+      .map((p) => ({
+        path: p.path,
+        orders: p.orders,
+        revenueMicros: p.revenueMicros.toString(),
+      }));
+
+    return {
+      model: query.model,
+      currency,
+      channels,
+      topPaths,
+    };
+  }
+}

@@ -4,13 +4,25 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { AdaptersModule } from './adapters/adapters.module';
 import { ApiTokenGuard } from './common/auth/api-token.guard';
 import { APP_ENV_CONFIG, validateEnvConfig } from './common/config/env.config';
+import { AlertsModule } from './modules/alerts/alerts.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { AnnotationsModule } from './modules/annotations/annotations.module';
 import { HealthModule } from './modules/health/health.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Global()
 @Module({
-  imports: [ScheduleModule.forRoot(), PrismaModule, AdaptersModule, HealthModule, SyncModule],
+  imports: [
+    ScheduleModule.forRoot(),
+    PrismaModule,
+    AdaptersModule,
+    HealthModule,
+    SyncModule,
+    AnalyticsModule,
+    AlertsModule,
+    AnnotationsModule,
+  ],
   providers: [
     {
       provide: APP_ENV_CONFIG,

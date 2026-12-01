@@ -1,0 +1,331 @@
+import {
+  AlertsResponseSchema,
+  AnnotationItemSchema,
+  AnnotationsResponseSchema,
+  ApiErrorResponseSchema,
+  AttributionResponseSchema,
+  AuctionInsightsResponseSchema,
+  BreakdownResponseSchema,
+  BudgetSimulatorResponseSchema,
+  CampaignsAnalyticsResponseSchema,
+  CreativeFatigueResponseSchema,
+  CreativesAnalyticsResponseSchema,
+  CrossChannelResponseSchema,
+  OverviewResponseSchema,
+  QualityScoreResponseSchema,
+  SearchTermsResponseSchema,
+  TimeseriesResponseSchema,
+} from '@adpilot/shared';
+import { INestApplication } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import request from 'supertest';
+import { PLANTED_STORIES } from '../src/adapters/mock/generator/planted-stories';
+import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/app.setup';
+import { SyncService } from '../src/modules/sync/sync.service';
+import { PrismaService } from '../src/prisma/prisma.service';
+
+describe('Analytics, Alerts & Annotations API (e2e + planted stories)', () => {
+  jest.setTimeout(60_000);
+
+  let app: INestApplication;
+  let prisma: PrismaService;
+
+  const authHeader = 'Bearer test-analytics-token';
+  const from = '2026-10-31';
+  const to = '2026-11-29';
+
+  beforeAll(async () => {
+    process.env['MODE'] = 'demo';
+    process.env['API_TOKEN'] = 'test-analytics-token';
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleFixture.createNestApplication();
+    configureApp(app);
+    await app.init();
+
+    prisma = app.get(PrismaService);
+    const syncService = app.get(SyncService);
+
+    const { googleConnection, metaConnection } = await syncService.ensureDemoEnvironment();
+    await prisma.syncRun.updateMany({
+      where: {
+        connectionId: { in: [googleConnection.id, metaConnection.id] },
+        status: 'RUNNING',
+      },
+      data: { status: 'FAILED', error: 'Cleaned up before analytics e2e' },
+    });
+
+    // Sync 60 days (so both current 30d and previous 30d comparison periods exist)
+    await syncService.runSync({
+      connectionId: googleConnection.id,
+      from: '2026-10-01',
+      to: '2026-11-29',
+    });
+    await syncService.runSync({
+      connectionId: metaConnection.id,
+      from: '2026-10-01',
+      to: '2026-11-29',
+    });
+    await syncService.syncDemoBusinessData();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('GET /analytics/overview returns contract-compliant KPIs with string money and platform breakdown', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/overview?from=${from}&to=${to}&compareTo=previous`)
+      .set('Authorization', authHeader)
+      .expect(200);
+
+    const parsed = OverviewResponseSchema.parse(res.body);
+    expect(typeof parsed.totals.costMicros).toBe('string');
+    expect(typeof parsed.totals.conversionValueMicros).toBe('string');
+    expect(BigInt(parsed.totals.costMicros)).toBeGreaterThan(0n);
+    expect(parsed.byPlatform).toHaveLength(2);
+    expect(parsed.compareTo).toBeDefined();
+    expect(parsed.deltaPct).toBeDefined();
+    expect(parsed.sparklines.costMicros.length).toBe(30);
+    expect(parsed.topCampaigns.length).toBeGreaterThan(0);
+  });
+
+  it('GET /analytics/timeseries returns daily series, previousSeries, and annotations', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/timeseries?from=${from}&to=${to}&compareTo=previous`)
+      .set('Authorization', authHeader)
+      .expect(200);
+
+    const parsed = TimeseriesResponseSchema.parse(res.body);
+    expect(parsed.series).toHaveLength(30);
+    expect(parsed.previousSeries).toHaveLength(30);
+    expect(parsed.annotations.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('Planted Story #2: GET /analytics/campaigns surfaces budget-limited "Brand - Search" + supports multi-level drill-down', async () => {
+    const cmpRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/campaigns?from=${from}&to=${to}&platform=GOOGLE&level=campaign`)
+      .set('Authorization', authHeader)
+      .expect(200);
+
+    const cmpParsed = CampaignsAnalyticsResponseSchema.parse(cmpRes.body);
+    expect(cmpParsed.data).toHaveLength(8);
+
+    const brandSearch = cmpParsed.data.find(
+      (c) => c.name === PLANTED_STORIES.BUDGET_LIMITED_CAMPAIGN_NAME,
+    );
+    expect(brandSearch).toBeDefined();
+    expect(brandSearch?.metrics.lostIsBudget).toBeGreaterThan(0.28);
+    expect(brandSearch?.metrics.roas).toBeGreaterThan(4.5);
+
+    // Drill down to ad_group, ad, and keyword levels
+    const adGroupRes = await request(app.getHttpServer())
+      .get(
+        `/api/v1/analytics/campaigns?from=${from}&to=${to}&platform=GOOGLE&level=ad_group&parentId=${brandSearch?.id}`,
+      )
+      .set('Authorization', authHeader)
+      .expect(200);
+    const agParsed = CampaignsAnalyticsResponseSchema.parse(adGroupRes.body);
+    expect(agParsed.data.length).toBeGreaterThanOrEqual(2);
+
+    const kwRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/campaigns?from=${from}&to=${to}&platform=GOOGLE&level=keyword`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    const kwParsed = CampaignsAnalyticsResponseSchema.parse(kwRes.body);
+    expect(kwParsed.data.length).toBeGreaterThan(0);
+
+    // Keyword level on META -> 422 NOT_SUPPORTED
+    const metaKwErr = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/campaigns?from=${from}&to=${to}&platform=META&level=keyword`)
+      .set('Authorization', authHeader)
+      .expect(422);
+    expect(ApiErrorResponseSchema.parse(metaKwErr.body).code).toBe('NOT_SUPPORTED');
+  });
+
+  it('GET /analytics/breakdown returns dimensional breakdowns including hour_x_day heatmap', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/breakdown?from=${from}&to=${to}&type=hour_x_day&metric=conversions`)
+      .set('Authorization', authHeader)
+      .expect(200);
+
+    const parsed = BreakdownResponseSchema.parse(res.body);
+    expect(parsed.type).toBe('hour_x_day');
+    expect(parsed.rows.length).toBeGreaterThan(20);
+    expect(parsed.rows[0]?.value).toMatch(/^(mon|tue|wed|thu|fri|sat|sun)\|\d{2}$/);
+  });
+
+  it('Planted Story #3: GET /analytics/search-terms detects wasted terms & rejects META with 422', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/search-terms?from=${from}&to=${to}&wasteOnly=true`)
+      .set('Authorization', authHeader)
+      .expect(200);
+
+    const parsed = SearchTermsResponseSchema.parse(res.body);
+    expect(parsed.data.length).toBeGreaterThanOrEqual(25);
+    expect(BigInt(parsed.summary.wastedCostMicros)).toBeGreaterThan(500_000_000n);
+    expect(parsed.data[0]?.isWaste).toBe(true);
+    expect(parsed.data[0]?.suggestedNegative).not.toBeNull();
+
+    const metaRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/search-terms?from=${from}&to=${to}&platform=META`)
+      .set('Authorization', authHeader)
+      .expect(422);
+    expect(ApiErrorResponseSchema.parse(metaRes.body).code).toBe('NOT_SUPPORTED');
+  });
+
+  it('GET /analytics/quality-score and /auction-insights return Google reports and reject META', async () => {
+    const qsRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/quality-score?from=${from}&to=${to}`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    const qsParsed = QualityScoreResponseSchema.parse(qsRes.body);
+    expect(qsParsed.spendWeightedQualityScore).toBeGreaterThan(0);
+    expect(qsParsed.distribution.length).toBeGreaterThan(0);
+
+    const aiRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/auction-insights?from=${from}&to=${to}`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    const aiParsed = AuctionInsightsResponseSchema.parse(aiRes.body);
+    expect(aiParsed.data.length).toBeGreaterThanOrEqual(3);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/analytics/quality-score?platform=META`)
+      .set('Authorization', authHeader)
+      .expect(422);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/analytics/auction-insights?platform=META`)
+      .set('Authorization', authHeader)
+      .expect(422);
+  });
+
+  it('Planted Story #1: GET /analytics/creatives and /creative-fatigue detect "Reel - Summer Hook v2"', async () => {
+    const crRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/creatives?from=${from}&to=${to}&platform=META`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    const crParsed = CreativesAnalyticsResponseSchema.parse(crRes.body);
+    expect(crParsed.data.length).toBeGreaterThanOrEqual(10);
+    expect(crParsed.data.some((c) => c.videoFunnel !== null)).toBe(true);
+
+    const fatRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/creative-fatigue?from=${from}&to=${to}`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    const fatParsed = CreativeFatigueResponseSchema.parse(fatRes.body);
+
+    const fatiguedReel = fatParsed.data.find(
+      (f) => f.name === PLANTED_STORIES.FATIGUED_CREATIVE_NAME,
+    );
+    expect(fatiguedReel).toBeDefined();
+    expect(fatiguedReel?.frequency.end).toBeGreaterThan(4.2);
+    expect(fatiguedReel?.ctr.end).toBeLessThan(fatiguedReel!.ctr.start * 0.6);
+  });
+
+  it('Planted Stories #4 & #5: GET /analytics/cross-channel detects tracking outage, double-claim spike, MER, nCAC, and Marginal ROAS', async () => {
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/cross-channel?from=${from}&to=${to}`)
+      .set('Authorization', authHeader)
+      .expect(200);
+
+    const parsed = CrossChannelResponseSchema.parse(res.body);
+    expect(BigInt(parsed.blended.revenueMicros)).toBeGreaterThan(0n);
+    expect(BigInt(parsed.blended.spendMicros)).toBeGreaterThan(0n);
+    expect(parsed.blended.mer).toBeGreaterThan(1.0);
+    expect(parsed.blended.newCustomers).toBeGreaterThan(100);
+    expect(parsed.marginal.length).toBeGreaterThanOrEqual(10);
+
+    const trackingBroken = parsed.discrepancies.find(
+      (d) => d.type === 'TRACKING_BROKEN' && d.date === PLANTED_STORIES.TRACKING_BROKEN_DATE,
+    );
+    expect(trackingBroken).toBeDefined();
+    expect(trackingBroken?.orders).toBeGreaterThanOrEqual(40);
+
+    const doubleClaim = parsed.discrepancies.find(
+      (d) => d.type === 'DOUBLE_CLAIM' && d.date === PLANTED_STORIES.DOUBLE_CLAIM_SPIKE_DATE,
+    );
+    expect(doubleClaim).toBeDefined();
+    expect(doubleClaim?.orders).toBeGreaterThanOrEqual(40);
+  });
+
+  it('POST /analytics/budget-simulator and GET /analytics/attribution return valid projections & multi-touch journeys', async () => {
+    const simRes = await request(app.getHttpServer())
+      .post('/api/v1/analytics/budget-simulator')
+      .set('Authorization', authHeader)
+      .send({
+        period: { from, to },
+        shifts: [{ from: { platform: 'META' }, to: { platform: 'GOOGLE' }, percent: 20 }],
+      })
+      .expect(200);
+
+    const simParsed = BudgetSimulatorResponseSchema.parse(simRes.body);
+    expect(BigInt(simParsed.baseline.spendMicros)).toBeGreaterThan(0n);
+    expect(simParsed.scenario.spendMicros).toBe(simParsed.baseline.spendMicros);
+    expect(BigInt(simParsed.scenario.revenueMicros)).toBeGreaterThan(0n);
+
+    const attrRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/attribution?from=${from}&to=${to}&model=LINEAR`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    const attrParsed = AttributionResponseSchema.parse(attrRes.body);
+    expect(attrParsed.channels.length).toBeGreaterThanOrEqual(3);
+    expect(attrParsed.topPaths.length).toBeGreaterThan(0);
+  });
+
+  it('Alerts detection & deduplication + Annotations CRUD work end to end', async () => {
+    // Detect alerts twice -> dedupeKey prevents duplicate rows
+    await request(app.getHttpServer())
+      .post(`/api/v1/alerts/detect?from=${from}&to=${to}`)
+      .set('Authorization', authHeader)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/alerts/detect?from=${from}&to=${to}`)
+      .set('Authorization', authHeader)
+      .expect(200);
+
+    const alertsRes = await request(app.getHttpServer())
+      .get('/api/v1/alerts')
+      .set('Authorization', authHeader)
+      .expect(200);
+    const alertsParsed = AlertsResponseSchema.parse(alertsRes.body);
+
+    const types = new Set(alertsParsed.data.map((a) => a.type));
+    expect(types.has('CREATIVE_FATIGUE')).toBe(true);
+    expect(types.has('BUDGET_LIMITED')).toBe(true);
+    expect(types.has('TRACKING_BROKEN')).toBe(true);
+
+    const firstAlertId = alertsParsed.data[0]!.id;
+    await request(app.getHttpServer())
+      .patch(`/api/v1/alerts/${firstAlertId}`)
+      .set('Authorization', authHeader)
+      .send({ status: 'ACKNOWLEDGED' })
+      .expect(200);
+
+    // Annotations CRUD
+    const createdAnn = await request(app.getHttpServer())
+      .post('/api/v1/annotations')
+      .set('Authorization', authHeader)
+      .send({ date: '2026-11-15', text: 'New winter creative launched', platform: 'META' })
+      .expect(201);
+    const annItem = AnnotationItemSchema.parse(createdAnn.body);
+
+    const listAnn = await request(app.getHttpServer())
+      .get('/api/v1/annotations?from=2026-11-01&to=2026-11-29')
+      .set('Authorization', authHeader)
+      .expect(200);
+    const listParsed = AnnotationsResponseSchema.parse(listAnn.body);
+    expect(listParsed.data.some((a) => a.id === annItem.id)).toBe(true);
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/annotations/${annItem.id}`)
+      .set('Authorization', authHeader)
+      .expect(200);
+  });
+});
