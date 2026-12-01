@@ -8,7 +8,7 @@ const RawEnvSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1)
-    .default('postgresql://adpilot:adpilot@localhost:5432/adpilot?schema=public'),
+    .default('postgresql://adpilot:adpilot@localhost:5433/adpilot?schema=public'),
   ENCRYPTION_KEY: z.string().optional(),
   GUARDRAIL_MAX_DAILY_BUDGET_MICROS: z
     .string()
