@@ -7,6 +7,9 @@ import { APP_ENV_CONFIG, validateEnvConfig } from './common/config/env.config';
 import { AlertsModule } from './modules/alerts/alerts.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AnnotationsModule } from './modules/annotations/annotations.module';
+import { AuditModule } from './modules/audit/audit.module';
+import { CampaignsModule } from './modules/campaigns/campaigns.module';
+import { GuardrailsModule } from './modules/guardrails/guardrails.module';
 import { HealthModule } from './modules/health/health.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -17,11 +20,14 @@ import { PrismaModule } from './prisma/prisma.module';
     ScheduleModule.forRoot(),
     PrismaModule,
     AdaptersModule,
+    AuditModule,
+    GuardrailsModule,
     HealthModule,
     SyncModule,
     AnalyticsModule,
     AlertsModule,
     AnnotationsModule,
+    CampaignsModule,
   ],
   providers: [
     {

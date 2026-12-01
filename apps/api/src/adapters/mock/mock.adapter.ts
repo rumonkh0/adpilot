@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { EntityStatus, Money, parseMicros, Platform } from '@adpilot/shared';
 import {
   NotFoundError,
@@ -85,7 +86,7 @@ export class MockAdapter implements PlatformAdapter {
   }
 
   private nextExternalId(prefix: string): string {
-    const id = `${this.platform.toLowerCase()}-mock-${prefix}-${this.writeSeq}`;
+    const id = `${this.platform.toLowerCase()}-mock-${prefix}-${this.writeSeq}-${randomUUID().slice(0, 8)}`;
     this.writeSeq += 1;
     return id;
   }

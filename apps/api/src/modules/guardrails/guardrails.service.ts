@@ -1,0 +1,343 @@
+import {
+  CreateGuardrailPolicyRequest,
+  DbMode,
+  formatMoney,
+  GuardrailCheckItem,
+  GuardrailPolicyItem,
+  GuardrailsListResponse,
+  parseMicros,
+  Platform,
+  UpdateGuardrailPolicyRequest,
+} from '@adpilot/shared';
+import { Inject, Injectable } from '@nestjs/common';
+import { GuardrailPolicy } from '@prisma/client';
+import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
+import {
+  GuardrailBlockedError,
+  NotFoundError,
+  ValidationError,
+} from '../../common/errors/adpilot.error';
+import { RequestContext } from '../../common/request-id/request-context.decorator';
+import { AuditService } from '../audit/audit.service';
+import { GuardrailsRepository } from './guardrails.repository';
+
+export interface ResolvedGuardrailPolicy {
+  readonly scope: 'ACCOUNT' | 'PLATFORM' | 'GLOBAL';
+  readonly currency: string;
+  readonly maxDailyBudgetMicros: bigint;
+  readonly maxChangePct: number;
+  readonly requireApproval: boolean;
+  readonly requireActivateConfirm: boolean;
+  readonly enabled: boolean;
+}
+
+export interface BudgetGuardrailEvaluation {
+  readonly passed: boolean;
+  readonly policy: ResolvedGuardrailPolicy;
+  readonly checks: GuardrailCheckItem[];
+  readonly blockingReason?: string;
+  readonly blockingDetails?: Record<string, unknown>;
+}
+
+function mapPolicy(p: GuardrailPolicy): GuardrailPolicyItem {
+  return {
+    id: p.id,
+    scope: p.scope,
+    platform: p.platform,
+    accountId: p.accountId,
+    currency: p.currency,
+    maxDailyBudgetMicros: p.maxDailyBudgetMicros.toString(),
+    maxChangePct: p.maxChangePct,
+    requireApproval: p.requireApproval,
+    requireActivateConfirm: p.requireActivateConfirm,
+    enabled: p.enabled,
+    updatedAt: p.updatedAt.toISOString(),
+  };
+}
+
+@Injectable()
+export class GuardrailsService {
+  constructor(
+    private readonly repo: GuardrailsRepository,
+    private readonly auditService: AuditService,
+    @Inject(APP_ENV_CONFIG) private readonly envConfig: AppEnvConfig,
+  ) {}
+
+  async list(): Promise<GuardrailsListResponse> {
+    const policies = await this.repo.listAll();
+    return { data: policies.map(mapPolicy) };
+  }
+
+  async create(
+    body: CreateGuardrailPolicyRequest,
+    ctx: RequestContext,
+  ): Promise<GuardrailPolicyItem> {
+    if (body.scope === 'GLOBAL' && (body.platform || body.accountId)) {
+      throw new ValidationError('GLOBAL guardrail policy must not specify platform or accountId.');
+    }
+    if (body.scope === 'PLATFORM' && (!body.platform || body.accountId)) {
+      throw new ValidationError('PLATFORM guardrail policy requires platform and no accountId.');
+    }
+    if (body.scope === 'ACCOUNT' && !body.accountId) {
+      throw new ValidationError('ACCOUNT guardrail policy requires accountId.');
+    }
+    if (!body.enabled && this.envConfig.MODE === 'live') {
+      throw new GuardrailBlockedError('Disabling guardrail policies is forbidden in LIVE mode.', {
+        rule: 'liveGuardrailProtection',
+      });
+    }
+
+    const created = await this.repo.create(body);
+    const mapped = mapPolicy(created);
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      action: 'guardrail.create',
+      entityType: 'GUARDRAIL_POLICY',
+      entityId: created.id,
+      platform: created.platform,
+      mode: this.envConfig.MODE.toUpperCase() as DbMode,
+      outcome: 'SUCCESS',
+      after: mapped,
+    });
+
+    return mapped;
+  }
+
+  async update(
+    id: string,
+    body: UpdateGuardrailPolicyRequest,
+    ctx: RequestContext,
+  ): Promise<GuardrailPolicyItem> {
+    const existing = await this.repo.findById(id);
+    if (!existing) {
+      throw new NotFoundError(`Guardrail policy ${id} was not found.`);
+    }
+    if (!body.enabled && this.envConfig.MODE === 'live') {
+      throw new GuardrailBlockedError('Disabling guardrail policies is forbidden in LIVE mode.', {
+        rule: 'liveGuardrailProtection',
+      });
+    }
+
+    const before = mapPolicy(existing);
+    const updated = await this.repo.update(id, body);
+    const after = mapPolicy(updated);
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      action: 'guardrail.update',
+      entityType: 'GUARDRAIL_POLICY',
+      entityId: updated.id,
+      platform: updated.platform,
+      mode: this.envConfig.MODE.toUpperCase() as DbMode,
+      outcome: 'SUCCESS',
+      before,
+      after,
+    });
+
+    return after;
+  }
+
+  /**
+   * Resolves the applicable guardrail policy strictly in specificity order:
+   * ACCOUNT > PLATFORM > GLOBAL (falling back to env defaults).
+   */
+  async resolvePolicy(accountId: string, platform: Platform): Promise<ResolvedGuardrailPolicy> {
+    const candidates = await this.repo.findCandidates(accountId, platform);
+
+    const accountPolicy = candidates.find((p) => p.scope === 'ACCOUNT' && p.accountId === accountId);
+    if (accountPolicy) {
+      return {
+        scope: 'ACCOUNT',
+        currency: accountPolicy.currency,
+        maxDailyBudgetMicros: accountPolicy.maxDailyBudgetMicros,
+        maxChangePct: accountPolicy.maxChangePct,
+        requireApproval: accountPolicy.requireApproval,
+        requireActivateConfirm: accountPolicy.requireActivateConfirm,
+        enabled: accountPolicy.enabled,
+      };
+    }
+
+    const platformPolicy = candidates.find(
+      (p) => p.scope === 'PLATFORM' && p.platform === platform && p.accountId === null,
+    );
+    if (platformPolicy) {
+      return {
+        scope: 'PLATFORM',
+        currency: platformPolicy.currency,
+        maxDailyBudgetMicros: platformPolicy.maxDailyBudgetMicros,
+        maxChangePct: platformPolicy.maxChangePct,
+        requireApproval: platformPolicy.requireApproval,
+        requireActivateConfirm: platformPolicy.requireActivateConfirm,
+        enabled: platformPolicy.enabled,
+      };
+    }
+
+    const globalPolicy = candidates.find(
+      (p) => p.scope === 'GLOBAL' && p.platform === null && p.accountId === null,
+    );
+    if (globalPolicy) {
+      return {
+        scope: 'GLOBAL',
+        currency: globalPolicy.currency,
+        maxDailyBudgetMicros: globalPolicy.maxDailyBudgetMicros,
+        maxChangePct: globalPolicy.maxChangePct,
+        requireApproval: globalPolicy.requireApproval,
+        requireActivateConfirm: globalPolicy.requireActivateConfirm,
+        enabled: globalPolicy.enabled,
+      };
+    }
+
+    return {
+      scope: 'GLOBAL',
+      currency: 'USD',
+      maxDailyBudgetMicros: parseMicros(this.envConfig.GUARDRAIL_MAX_DAILY_BUDGET_MICROS),
+      maxChangePct: this.envConfig.GUARDRAIL_MAX_CHANGE_PCT,
+      requireApproval: true,
+      requireActivateConfirm: true,
+      enabled: true,
+    };
+  }
+
+  async evaluateBudget(params: {
+    accountId: string;
+    accountCurrency: string;
+    platform: Platform;
+    proposedBudgetMicros: bigint;
+    proposedCurrency: string;
+    currentBudgetMicros?: bigint | null;
+  }): Promise<BudgetGuardrailEvaluation> {
+    const policy = await this.resolvePolicy(params.accountId, params.platform);
+    const checks: GuardrailCheckItem[] = [];
+
+    // 1. Currency match (always enforced, even if policy disabled)
+    const currencyMatchesAccount = params.proposedCurrency === params.accountCurrency;
+    checks.push({
+      rule: 'currencyMatch',
+      passed: currencyMatchesAccount,
+      ...(currencyMatchesAccount
+        ? {}
+        : {
+            message: `Currency ${params.proposedCurrency} does not match account currency ${params.accountCurrency}.`,
+          }),
+    });
+
+    if (!currencyMatchesAccount) {
+      return {
+        passed: false,
+        policy,
+        checks,
+        blockingReason: `Currency mismatch: ${params.proposedCurrency} != ${params.accountCurrency}`,
+        blockingDetails: {
+          rule: 'currencyMatch',
+          expectedCurrency: params.accountCurrency,
+          actualCurrency: params.proposedCurrency,
+        },
+      };
+    }
+
+    if (!policy.enabled) {
+      checks.push({
+        rule: 'policyDisabled',
+        passed: true,
+        note: 'Guardrail policy is disabled for this scope.',
+      });
+      return { passed: true, policy, checks };
+    }
+
+    // 2. Positive budget & max daily budget cap
+    const withinBudgetCap =
+      params.proposedBudgetMicros > 0n &&
+      params.proposedBudgetMicros <= policy.maxDailyBudgetMicros;
+    checks.push({
+      rule: 'maxDailyBudget',
+      passed: withinBudgetCap,
+      limitMicros: policy.maxDailyBudgetMicros.toString(),
+      actualMicros: params.proposedBudgetMicros.toString(),
+      ...(withinBudgetCap
+        ? {}
+        : {
+            message: `Daily budget ${formatMoney(params.proposedBudgetMicros, params.accountCurrency)} exceeds the maximum ${formatMoney(policy.maxDailyBudgetMicros, params.accountCurrency)} for this account.`,
+          }),
+    });
+
+    if (!withinBudgetCap) {
+      return {
+        passed: false,
+        policy,
+        checks,
+        blockingReason: `Daily budget ${formatMoney(params.proposedBudgetMicros, params.accountCurrency)} exceeds the maximum ${formatMoney(policy.maxDailyBudgetMicros, params.accountCurrency)} for this account.`,
+        blockingDetails: {
+          rule: 'maxDailyBudget',
+          limitMicros: policy.maxDailyBudgetMicros.toString(),
+          actualMicros: params.proposedBudgetMicros.toString(),
+        },
+      };
+    }
+
+    // 3. Max change percentage (pure BigInt integer boundary math!)
+    if (params.currentBudgetMicros !== undefined && params.currentBudgetMicros !== null && params.currentBudgetMicros > 0n) {
+      const diff = params.proposedBudgetMicros - params.currentBudgetMicros;
+      const absDiff = diff < 0n ? -diff : diff;
+      const maxAllowedDiffX100 = params.currentBudgetMicros * BigInt(policy.maxChangePct);
+      const actualDiffX100 = absDiff * 100n;
+      const actualPctSigned =
+        Math.round(Number((diff * 10_000n) / params.currentBudgetMicros)) / 100;
+
+      const withinChangePct = actualDiffX100 <= maxAllowedDiffX100;
+      checks.push({
+        rule: 'maxChangePct',
+        passed: withinChangePct,
+        limitPct: policy.maxChangePct,
+        actualPct: actualPctSigned,
+        ...(withinChangePct
+          ? {}
+          : {
+              message: `Budget change of ${actualPctSigned >= 0 ? '+' : ''}${actualPctSigned}% exceeds the maximum ±${policy.maxChangePct}% per change.`,
+            }),
+      });
+
+      if (!withinChangePct) {
+        return {
+          passed: false,
+          policy,
+          checks,
+          blockingReason: `Budget change of ${actualPctSigned >= 0 ? '+' : ''}${actualPctSigned}% exceeds the maximum ±${policy.maxChangePct}% per change.`,
+          blockingDetails: {
+            rule: 'maxChangePct',
+            limitPct: policy.maxChangePct,
+            actualPct: actualPctSigned,
+          },
+        };
+      }
+    }
+
+    checks.push({
+      rule: 'requireApproval',
+      passed: true,
+      note: policy.requireApproval
+        ? 'Approval required before publish.'
+        : 'Approval not required by policy.',
+    });
+
+    return { passed: true, policy, checks };
+  }
+
+  async evaluateActivation(params: {
+    accountId: string;
+    platform: Platform;
+    confirm?: boolean;
+  }): Promise<{ passed: boolean; reason?: string; details?: Record<string, unknown> }> {
+    const policy = await this.resolvePolicy(params.accountId, params.platform);
+    if (policy.enabled && policy.requireActivateConfirm && params.confirm !== true) {
+      return {
+        passed: false,
+        reason: 'Explicit confirmation (confirm: true) is required to activate a live entity.',
+        details: { rule: 'requireActivateConfirm', required: true },
+      };
+    }
+    return { passed: true };
+  }
+}
