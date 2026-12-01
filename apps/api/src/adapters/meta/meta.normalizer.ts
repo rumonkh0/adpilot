@@ -120,6 +120,7 @@ export function normalizeMetaCampaign(
     channelType: 'SOCIAL',
     status: mapMetaStatus(raw.effective_status ?? raw.status),
     dailyBudgetMicros: metaMinorUnitsToMicros(raw.daily_budget),
+    lifetimeBudgetMicros: metaMinorUnitsToMicros(raw.lifetime_budget),
     biddingStrategy: raw.bid_strategy ?? null,
     startDate: raw.start_time ? raw.start_time.slice(0, 10) : null,
     endDate: raw.stop_time ? raw.stop_time.slice(0, 10) : null,
@@ -137,6 +138,7 @@ export function normalizeMetaAdSet(raw: MetaAdSetRaw): AdGroupDomain | null {
     status: mapMetaStatus(raw.effective_status ?? raw.status),
     targeting: raw.targeting ?? null,
     dailyBudgetMicros: metaMinorUnitsToMicros(raw.daily_budget),
+    lifetimeBudgetMicros: metaMinorUnitsToMicros(raw.lifetime_budget),
     bidAmountMicros: metaMinorUnitsToMicros(raw.bid_amount),
     learningStatus: raw.learning_stage_info?.status ?? null,
   };

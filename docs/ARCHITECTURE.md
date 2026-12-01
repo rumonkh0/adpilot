@@ -208,6 +208,7 @@ Authoritative definition: `apps/api/prisma/schema.prisma`. Summary:
 | Facts | `metrics_daily`, `metrics_breakdown`, `search_terms`, `auction_insights` |
 | Business data | `customers`, `orders`, `touchpoints` |
 | Write path | `drafts`, `guardrail_policies`, `audit_log` |
+| Platform ops (M7.5) | `media_assets`, `audiences`, `conversion_trackers`, `conversion_event_logs`, `ad_extensions`, `leads`, `product_catalogs`, `experiments` |
 | Sync / ops | `sync_runs`, `sync_cursors`, `api_call_log`, `alerts`, `annotations` |
 | Phase 2 | `funnel_steps_daily`, `organic_keywords_daily` |
 

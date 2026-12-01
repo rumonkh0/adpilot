@@ -68,6 +68,40 @@ enum CreativeType {
   IMAGE
   VIDEO
   CAROUSEL
+  YOUTUBE_VIDEO
+  SHOPPING_PRODUCT
+  DYNAMIC_CATALOG
+}
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+}
+
+enum AudienceKind {
+  CUSTOM_LIST
+  WEBSITE_REMARKETING
+  LOOKALIKE
+}
+
+enum ConversionTrackerKind {
+  PIXEL
+  CUSTOM_CONVERSION
+  GOOGLE_CONVERSION_ACTION
+}
+
+enum ExtensionKind {
+  SITELINK
+  CALLOUT
+  GOOGLE_LEAD_FORM
+  META_INSTANT_FORM
+}
+
+enum ExperimentStatus {
+  SETUP
+  PAUSED
+  RUNNING
+  ENDED
 }
 
 enum DraftKind {
@@ -173,13 +207,19 @@ model AdAccount {
   createdAt    DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt    DateTime     @updatedAt @db.Timestamptz(3)
 
-  connection   Connection        @relation(fields: [connectionId], references: [id], onDelete: Cascade)
-  campaigns    Campaign[]
-  creatives    Creative[]
-  metricsDaily MetricDaily[]
-  breakdowns   MetricBreakdown[]
-  drafts       Draft[]
-  policies     GuardrailPolicy[]
+  connection         Connection          @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  campaigns          Campaign[]
+  creatives          Creative[]
+  metricsDaily       MetricDaily[]
+  breakdowns         MetricBreakdown[]
+  drafts             Draft[]
+  policies           GuardrailPolicy[]
+  mediaAssets        MediaAsset[]
+  audiences          Audience[]
+  conversionTrackers ConversionTracker[]
+  extensions         AdExtension[]
+  catalogs           ProductCatalog[]
+  experiments        Experiment[]
 
   @@unique([platform, externalId])
   @@index([connectionId])
@@ -189,27 +229,31 @@ model AdAccount {
 // ───────────────────── STRUCTURE ─────────────────────
 
 model Campaign {
-  id                String       @id @default(uuid())
-  accountId         String
-  platform          Platform
-  externalId        String
-  name              String
-  objective         String? // Meta objective / Google advertising_channel_type
-  channelType       String? // SEARCH, PERFORMANCE_MAX, VIDEO, ...
-  status            EntityStatus @default(PAUSED)
-  dailyBudgetMicros BigInt?
-  biddingStrategy   String?
-  startDate         DateTime?    @db.Date
-  endDate           DateTime?    @db.Date
-  raw               Json? // Key portion of platform raw response (for debugging)
-  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+  id                   String       @id @default(uuid())
+  accountId            String
+  platform             Platform
+  externalId           String
+  name                 String
+  objective            String? // Meta objective / Google advertising_channel_type
+  channelType          String? // SEARCH, PERFORMANCE_MAX, SHOPPING, VIDEO, ...
+  status               EntityStatus @default(PAUSED)
+  dailyBudgetMicros    BigInt?
+  lifetimeBudgetMicros BigInt?
+  adSchedule           Json? // Dayparting windows [{dayOfWeek, startHour, endHour, bidModifier?}]
+  platformConfig       Json? // Shopping merchantId, Advantage+ Shopping settings, PMax signals
+  biddingStrategy      String?
+  startDate            DateTime?    @db.Date
+  endDate              DateTime?    @db.Date
+  raw                  Json? // Key portion of platform raw response (for debugging)
+  createdAt            DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime     @updatedAt @db.Timestamptz(3)
 
   account          AdAccount         @relation(fields: [accountId], references: [id], onDelete: Cascade)
   adGroups         AdGroup[]
   searchTerms      SearchTerm[]
   negativeKeywords NegativeKeyword[]
   auctionInsights  AuctionInsight[]
+  extensions       AdExtension[]
 
   @@unique([accountId, externalId])
   @@index([accountId, status])
@@ -217,18 +261,21 @@ model Campaign {
 }
 
 model AdGroup {
-  id                String       @id @default(uuid())
-  campaignId        String
-  platform          Platform
-  externalId        String
-  name              String
-  status            EntityStatus @default(PAUSED)
-  targeting         Json? // audience, geo, age, placements
-  dailyBudgetMicros BigInt? // Meta ad set budget
-  bidAmountMicros   BigInt?
-  learningStatus    String? // Meta: LEARNING / LEARNING_LIMITED / ACTIVE
-  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+  id                   String       @id @default(uuid())
+  campaignId           String
+  platform             Platform
+  externalId           String
+  name                 String
+  status               EntityStatus @default(PAUSED)
+  targeting            Json? // audience, geo, age, placements
+  dailyBudgetMicros    BigInt? // Meta ad set budget
+  lifetimeBudgetMicros BigInt? // Meta ad set lifetime budget
+  bidAmountMicros      BigInt?
+  adSchedule           Json? // Meta adset_schedule / Google ad group schedule
+  platformConfig       Json? // DPA product_set_id, promoted_object, PMax asset group metadata
+  learningStatus       String? // Meta: LEARNING / LEARNING_LIMITED / ACTIVE
+  createdAt            DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime     @updatedAt @db.Timestamptz(3)
 
   campaign    Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   ads         Ad[]
@@ -537,17 +584,18 @@ model Draft {
 }
 
 model GuardrailPolicy {
-  id                     String         @id @default(uuid())
-  scope                  GuardrailScope @default(GLOBAL)
-  platform               Platform?
-  accountId              String?
-  currency               String         @default("USD")
-  maxDailyBudgetMicros   BigInt
-  maxChangePct           Int            @default(20)
-  requireApproval        Boolean        @default(true)
-  requireActivateConfirm Boolean        @default(true)
-  enabled                Boolean        @default(true)
-  updatedAt              DateTime       @updatedAt @db.Timestamptz(3)
+  id                      String         @id @default(uuid())
+  scope                   GuardrailScope @default(GLOBAL)
+  platform                Platform?
+  accountId               String?
+  currency                String         @default("USD")
+  maxDailyBudgetMicros    BigInt
+  maxLifetimeBudgetMicros BigInt?
+  maxChangePct            Int            @default(20)
+  requireApproval         Boolean        @default(true)
+  requireActivateConfirm  Boolean        @default(true)
+  enabled                 Boolean        @default(true)
+  updatedAt               DateTime       @updatedAt @db.Timestamptz(3)
 
   account AdAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
@@ -657,4 +705,166 @@ model Annotation {
 
   @@index([date])
   @@map("annotations")
+}
+
+// ─────────────── ADVANCED PLATFORM CAPABILITIES (M7.5) ───────────────
+
+model MediaAsset {
+  id           String    @id @default(uuid())
+  accountId    String
+  platform     Platform
+  externalId   String // Meta image_hash / video_id, or Google asset_id
+  kind         MediaKind
+  name         String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  url          String?
+  thumbnailUrl String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalId])
+  @@index([accountId, kind])
+  @@map("media_assets")
+}
+
+model Audience {
+  id               String       @id @default(uuid())
+  accountId        String
+  platform         Platform
+  externalId       String
+  name             String
+  kind             AudienceKind
+  description      String?
+  sourceAudienceId String?
+  lookalikeSpec    Json? // Meta: { country: "BD", ratio: 0.01 }
+  memberCount      Int          @default(0)
+  status           EntityStatus @default(ACTIVE)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalId])
+  @@index([accountId, kind])
+  @@map("audiences")
+}
+
+model ConversionTracker {
+  id         String                @id @default(uuid())
+  accountId  String
+  platform   Platform
+  externalId String // Meta pixel_id / custom_conversion_id, or Google conversion_action_id
+  name       String
+  kind       ConversionTrackerKind
+  category   String? // PURCHASE, LEAD, ADD_TO_CART, ...
+  config     Json? // rule, attributionWindow, countingType
+  status     EntityStatus          @default(ACTIVE)
+  createdAt  DateTime              @default(now()) @db.Timestamptz(3)
+
+  account AdAccount            @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  events  ConversionEventLog[]
+
+  @@unique([accountId, externalId])
+  @@map("conversion_trackers")
+}
+
+model ConversionEventLog {
+  id            String   @id @default(uuid())
+  trackerId     String
+  platform      Platform
+  dedupeKey     String   @unique // Prevents duplicate CAPI / Enhanced Conversion uploads
+  eventName     String
+  eventTime     DateTime @db.Timestamptz(3)
+  valueMicros   BigInt   @default(0)
+  currency      String
+  clickId       String? // gclid / fbclid
+  orderId       String?
+  status        String   @default("SENT") // SENT | FAILED
+  rawResponse   Json?
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  tracker ConversionTracker @relation(fields: [trackerId], references: [id], onDelete: Cascade)
+
+  @@index([trackerId, eventTime])
+  @@map("conversion_event_logs")
+}
+
+model AdExtension {
+  id         String        @id @default(uuid())
+  accountId  String
+  campaignId String?
+  platform   Platform
+  externalId String
+  kind       ExtensionKind
+  name       String
+  spec       Json // sitelink URL/text, callout text, or lead form questions + privacy URL
+  status     EntityStatus  @default(ACTIVE)
+  createdAt  DateTime      @default(now()) @db.Timestamptz(3)
+
+  account  AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  leads    LeadItem[]
+
+  @@unique([accountId, externalId])
+  @@index([campaignId])
+  @@map("ad_extensions")
+}
+
+model LeadItem {
+  id          String   @id @default(uuid())
+  extensionId String
+  platform    Platform
+  externalId  String
+  submittedAt DateTime @db.Timestamptz(3)
+  fieldData   Json // [{ name: "email", values: ["..."] }, ...]
+  campaignId  String?
+  adId        String?
+  syncedAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  extension AdExtension @relation(fields: [extensionId], references: [id], onDelete: Cascade)
+
+  @@unique([extensionId, externalId])
+  @@index([submittedAt])
+  @@map("leads")
+}
+
+model ProductCatalog {
+  id          String   @id @default(uuid())
+  accountId   String
+  platform    Platform
+  externalId  String // Google Merchant Center ID / Meta Product Catalog ID
+  name        String
+  itemCount   Int      @default(0)
+  productSets Json? // Meta product sets / Google feed labels
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalId])
+  @@map("product_catalogs")
+}
+
+model Experiment {
+  id                  String           @id @default(uuid())
+  accountId           String
+  platform            Platform
+  externalId          String
+  name                String
+  status              ExperimentStatus @default(PAUSED)
+  controlCampaignId   String
+  treatmentCampaignId String
+  trafficSplitPct     Int              @default(50) // 1..99
+  startDate           DateTime?        @db.Date
+  endDate             DateTime?        @db.Date
+  hypothesis          String?
+  resultSummary       Json?
+  createdAt           DateTime         @default(now()) @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalId])
+  @@map("experiments")
 }

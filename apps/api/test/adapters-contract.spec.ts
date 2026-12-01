@@ -234,6 +234,188 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       });
       await expect(authAdapter.listAccounts()).rejects.toThrow(AuthError);
     });
+
+    it('supports nested publishCampaignTree (PAUSED), media upload, Customer Match SHA-256 upload, click conversions, Keyword Planner, extensions, and experiments', async () => {
+      const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+      const fakeHttp: PlatformHttpClient = {
+        async request(req) {
+          if (req.url.includes('oauth2.googleapis.com/token')) {
+            return jsonResp(googleFixtures.oauthToken);
+          }
+          const body = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : {};
+          calls.push({ url: req.url, body });
+
+          if (req.url.includes('campaignBudgets:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignBudgets/901' }] });
+          }
+          if (req.url.includes('campaigns:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaigns/902' }] });
+          }
+          if (req.url.includes('adGroups:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/adGroups/903' }] });
+          }
+          if (req.url.includes('adGroupAds:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/adGroupAds/904' }] });
+          }
+          if (req.url.includes('adGroupCriteria:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/adGroupCriteria/905' }] });
+          }
+          if (req.url.includes('campaignCriteria:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignCriteria/906' }] });
+          }
+          if (req.url.includes('assets:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/assets/907' }] });
+          }
+          if (req.url.includes('userLists:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/userLists/908' }] });
+          }
+          if (req.url.includes('offlineUserDataJobs:create')) {
+            return jsonResp({ resourceName: 'customers/1234567890/offlineUserDataJobs/909' });
+          }
+          if (req.url.includes(':generateKeywordIdeas')) {
+            return jsonResp({
+              results: [
+                {
+                  text: 'buy running shoes',
+                  keywordIdeaMetrics: {
+                    avgMonthlySearches: '12100',
+                    competition: 'HIGH',
+                    lowTopOfPageBidMicros: '410000',
+                    highTopOfPageBidMicros: '1250000',
+                  },
+                },
+              ],
+            });
+          }
+          if (req.url.includes('experiments:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/experiments/910' }] });
+          }
+          return jsonResp({ results: [] });
+        },
+      };
+
+      const adapter = new GoogleAdapter({
+        credentials,
+        mode: 'SANDBOX',
+        httpClient: fakeHttp,
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      const tree = await adapter.publishCampaignTree({
+        accountExternalId: '123-456-7890',
+        platform: 'GOOGLE',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Nested Search Tree',
+          lifetimeBudgetMicros: '300000000',
+          adSchedule: [{ dayOfWeek: 'MON', startHour: 9, endHour: 21 }],
+          adGroups: [
+            {
+              name: 'Core Terms',
+              bidAmountMicros: '500000',
+              ads: [
+                {
+                  type: 'RSA',
+                  headlines: ['Fast Shipping', 'Top Rated', 'Shop Today'],
+                  descriptions: ['Best deals online.', 'Order with confidence.'],
+                  finalUrl: 'https://example.com',
+                },
+              ],
+              keywords: [{ text: 'running shoes', matchType: 'EXACT' }],
+              negativeKeywords: [{ text: 'cheap', matchType: 'BROAD' }],
+            },
+          ],
+        },
+      });
+      expect(tree.campaignExternalId).toBe('902');
+      expect(tree.adGroups).toHaveLength(1);
+      expect(tree.adGroups[0]?.ads).toHaveLength(1);
+      expect(tree.adGroups[0]?.keywords).toHaveLength(1);
+      expect(tree.negativeKeywords).toHaveLength(1);
+
+      const agCreate = calls.find((c) => c.url.includes('adGroups:mutate'));
+      const agOps = agCreate?.body['operations'] as Array<{ create: { status: string } }>;
+      expect(agOps[0]?.create.status).toBe('PAUSED');
+
+      const adCreate = calls.find((c) => c.url.includes('adGroupAds:mutate'));
+      const adOps = adCreate?.body['operations'] as Array<{ create: { status: string } }>;
+      expect(adOps[0]?.create.status).toBe('PAUSED');
+
+      const media = await adapter.uploadMediaAsset({
+        accountExternalId: '123-456-7890',
+        kind: 'IMAGE',
+        name: 'Banner.png',
+        mimeType: 'image/png',
+        contentBase64: 'iVBORw0KGgo=',
+      });
+      expect(media.externalId).toBe('907');
+
+      const aud = await adapter.createCustomAudience({
+        accountExternalId: '123-456-7890',
+        name: 'VIP Buyers',
+        kind: 'CUSTOM_LIST',
+        retentionDays: 180,
+      });
+      expect(aud.externalId).toBe('908');
+
+      const uploaded = await adapter.uploadAudienceMembers({
+        accountExternalId: '123-456-7890',
+        audienceExternalId: '908',
+        sha256Emails: ['a'.repeat(64)],
+        sha256Phones: [],
+      });
+      expect(uploaded.uploaded).toBe(1);
+
+      await expect(
+        adapter.createLookalikeAudience({
+          accountExternalId: '123-456-7890',
+          sourceAudienceExternalId: '908',
+          name: 'LAL',
+          country: 'BD',
+          ratio: 0.01,
+        }),
+      ).rejects.toThrow(NotSupportedError);
+
+      const convRes = await adapter.sendConversionEvents({
+        accountExternalId: '123-456-7890',
+        trackerExternalId: '501',
+        events: [
+          {
+            eventId: 'ev-1',
+            eventName: 'Purchase',
+            eventTimeIso: '2026-11-30T12:00:00Z',
+            valueMicros: 49_990_000n,
+            currency: 'USD',
+            gclid: 'gclid_abc',
+            sha256Email: 'b'.repeat(64),
+          },
+        ],
+      });
+      expect(convRes.received).toBe(1);
+      const convCall = calls.find((c) => c.url.includes(':uploadClickConversions'));
+      const convList = convCall?.body['conversions'] as Array<{ conversionValue: number }>;
+      expect(convList[0]?.conversionValue).toBe(49.99);
+
+      const ideas = await adapter.generateKeywordIdeas({
+        accountExternalId: '123-456-7890',
+        currency: 'USD',
+        seedKeywords: ['running shoes'],
+        languageId: '1000',
+        geoTargetIds: ['2050'],
+      });
+      expect(ideas[0]?.avgMonthlySearches).toBe(12100);
+      expect(ideas[0]?.lowTopOfPageBidMicros).toBe(410_000n);
+      expect(ideas[0]?.highTopOfPageBidMicros).toBe(1_250_000n);
+
+      const exp = await adapter.createExperiment({
+        accountExternalId: '123-456-7890',
+        name: 'Headline Split',
+        controlCampaignExternalId: '100',
+        treatmentCampaignExternalId: '101',
+        trafficSplitPct: 50,
+      });
+      expect(exp.externalId).toBe('910');
+    });
   });
 
   describe('MetaAdapter (Graph Marketing API v21.0)', () => {
@@ -361,6 +543,211 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(scopeCheck?.ok).toBe(false);
       expect(scopeCheck?.missing).toContain('ads_read');
       expect(report.whatToFix.some((msg) => msg.includes('ads_read'))).toBe(true);
+    });
+
+    it('supports Meta nested publishCampaignTree (PAUSED + Advantage+ Shopping), /adimages, /adcreatives, Custom & Lookalike Audiences, CAPI events, /search, Instant Lead Forms, Catalogs, and Split Tests', async () => {
+      const sentCalls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+      const fakeHttp: PlatformHttpClient = {
+        async request(req) {
+          const parsedBody = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : undefined;
+          sentCalls.push({ method: req.method, url: req.url, body: parsedBody });
+
+          if (req.method === 'POST' && req.url.includes('/campaigns')) return jsonResp({ id: 'm_cmp_1' });
+          if (req.method === 'POST' && req.url.includes('/adsets')) return jsonResp({ id: 'm_set_1' });
+          if (req.method === 'POST' && req.url.includes('/adcreatives')) return jsonResp({ id: 'm_cr_1' });
+          if (req.method === 'POST' && req.url.includes('/ads')) return jsonResp({ id: 'm_ad_1' });
+          if (req.method === 'POST' && req.url.includes('/adimages')) {
+            return jsonResp({ images: { 'hero.png': { hash: 'img_hash_99', url: 'https://fb.cdn/hero.png' } } });
+          }
+          if (req.method === 'POST' && req.url.includes('/customaudiences')) {
+            return jsonResp({ id: 'm_aud_1' });
+          }
+          if (req.method === 'POST' && req.url.includes('/users')) {
+            return jsonResp({ audience_id: 'm_aud_1', num_received: 2 });
+          }
+          if (req.method === 'POST' && req.url.includes('/events')) {
+            return jsonResp({ events_received: 1 });
+          }
+          if (req.method === 'GET' && req.url.includes('/search')) {
+            return jsonResp({
+              data: [
+                {
+                  id: '6003139266461',
+                  name: 'Sneakers',
+                  audience_size_lower_bound: 150000,
+                  audience_size_upper_bound: 300000,
+                  path: ['Interests', 'Shopping', 'Sneakers'],
+                },
+              ],
+            });
+          }
+          if (req.method === 'POST' && req.url.includes('/leadgen_forms')) {
+            return jsonResp({ id: 'm_form_1' });
+          }
+          if (req.method === 'GET' && req.url.includes('/m_form_1/leads')) {
+            return jsonResp({
+              data: [
+                {
+                  id: 'm_lead_1',
+                  created_time: '2026-11-30T08:00:00+0000',
+                  field_data: [{ name: 'email', values: ['lead@example.com'] }],
+                },
+              ],
+            });
+          }
+          if (req.method === 'GET' && req.url.includes('/product_catalogs')) {
+            return jsonResp({
+              data: [{ id: 'cat_1', name: 'Main Store Catalog', product_count: 420 }],
+            });
+          }
+          if (req.method === 'POST' && req.url.includes('/ad_studies')) {
+            return jsonResp({ id: 'study_1' });
+          }
+          return jsonResp({});
+        },
+      };
+
+      const adapter = new MetaAdapter({
+        credentials,
+        mode: 'SANDBOX',
+        httpClient: fakeHttp,
+      });
+
+      const tree = await adapter.publishCampaignTree({
+        accountExternalId: 'act_9876543210',
+        platform: 'META',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Advantage+ Eid Drop',
+          objective: 'OUTCOME_SALES',
+          lifetimeBudgetMicros: '250000000',
+          advantagePlusShopping: true,
+          existingCustomerBudgetPct: 25,
+          adSets: [
+            {
+              name: 'Broad BD',
+              lifetimeBudgetMicros: '250000000',
+              adSchedule: [{ dayOfWeek: 'FRI', startHour: 10, endHour: 22 }],
+              ads: [
+                {
+                  name: 'Hero Video Ad',
+                  creative: {
+                    type: 'IMAGE',
+                    headline: 'Shop Eid Collection',
+                    primaryText: 'Limited edition styles.',
+                    linkUrl: 'https://example.com/eid',
+                    callToAction: 'SHOP_NOW',
+                    mediaRef: 'img_hash_99',
+                    pageId: '112233',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      expect(tree.campaignExternalId).toBe('m_cmp_1');
+      expect(tree.adGroups[0]?.externalId).toBe('m_set_1');
+      expect(tree.adGroups[0]?.ads[0]?.externalId).toBe('m_ad_1');
+      expect(tree.adGroups[0]?.ads[0]?.creative?.externalId).toBe('m_cr_1');
+
+      const cmpBody = sentCalls.find((c) => c.url.includes('/campaigns'))?.body;
+      expect(cmpBody?.['status']).toBe('PAUSED');
+      expect(cmpBody?.['lifetime_budget']).toBe('25000'); // $250.00 = 25000 cents
+      expect(cmpBody?.['smart_promotion_type']).toBe('GUIDED_CREATION');
+
+      const setBody = sentCalls.find((c) => c.url.includes('/adsets'))?.body;
+      expect(setBody?.['status']).toBe('PAUSED');
+      expect(Array.isArray(setBody?.['adset_schedule'])).toBe(true);
+
+      const adBody = sentCalls.find((c) => c.url.endsWith('/ads'))?.body;
+      expect(adBody?.['status']).toBe('PAUSED');
+
+      const img = await adapter.uploadMediaAsset({
+        accountExternalId: 'act_9876543210',
+        kind: 'IMAGE',
+        name: 'hero.png',
+        mimeType: 'image/png',
+        contentBase64: 'iVBORw0KGgo=',
+      });
+      expect(img.externalId).toBe('img_hash_99');
+
+      await adapter.uploadAudienceMembers({
+        accountExternalId: 'act_9876543210',
+        audienceExternalId: 'm_aud_1',
+        sha256Emails: ['c'.repeat(64)],
+        sha256Phones: ['d'.repeat(64)],
+      });
+      const usersCall = sentCalls.find((c) => c.url.includes('/m_aud_1/users'))?.body;
+      expect(usersCall?.['payload']).toEqual({
+        schema: ['EMAIL', 'PHONE'],
+        data: [['c'.repeat(64), 'd'.repeat(64)]],
+      });
+
+      const lal = await adapter.createLookalikeAudience({
+        accountExternalId: 'act_9876543210',
+        sourceAudienceExternalId: 'm_aud_1',
+        name: '1% BD Buyers',
+        country: 'bd',
+        ratio: 0.01,
+      });
+      expect(lal.kind).toBe('LOOKALIKE');
+
+      const capi = await adapter.sendConversionEvents({
+        accountExternalId: 'act_9876543210',
+        trackerExternalId: 'px_123',
+        events: [
+          {
+            eventId: 'ord_77',
+            eventName: 'Purchase',
+            eventTimeIso: '2026-11-30T10:00:00Z',
+            valueMicros: 120_500_000n,
+            currency: 'USD',
+            sha256Email: 'e'.repeat(64),
+          },
+        ],
+      });
+      expect(capi.received).toBe(1);
+      const capiCall = sentCalls.find((c) => c.url.includes('/px_123/events'))?.body;
+      const capiData = capiCall?.['data'] as Array<{
+        event_id: string;
+        custom_data: { value: number };
+      }>;
+      expect(capiData[0]?.event_id).toBe('ord_77');
+      expect(capiData[0]?.custom_data.value).toBe(120.5);
+
+      const interests = await adapter.searchTargetingOptions({
+        accountExternalId: 'act_9876543210',
+        query: 'sneaker',
+        type: 'INTEREST',
+      });
+      expect(interests[0]?.name).toBe('Sneakers');
+
+      await expect(adapter.generateKeywordIdeas()).rejects.toThrow(NotSupportedError);
+
+      const formRef = await adapter.createExtension({
+        accountExternalId: 'act_9876543210',
+        kind: 'META_INSTANT_FORM',
+        name: 'VIP Callback Form',
+        spec: { pageId: '112233', privacyPolicyUrl: 'https://example.com/privacy' },
+      });
+      expect(formRef.externalId).toBe('m_form_1');
+
+      const leads = await adapter.fetchLeads('act_9876543210', 'm_form_1');
+      expect(leads).toHaveLength(1);
+
+      const catalogs = await adapter.listProductCatalogs('act_9876543210');
+      expect(catalogs[0]?.itemCount).toBe(420);
+
+      const study = await adapter.createExperiment({
+        accountExternalId: 'act_9876543210',
+        name: 'Reels vs Feed Split',
+        controlCampaignExternalId: 'c1',
+        treatmentCampaignExternalId: 'c2',
+        trafficSplitPct: 50,
+      });
+      expect(study.externalId).toBe('study_1');
     });
   });
 });

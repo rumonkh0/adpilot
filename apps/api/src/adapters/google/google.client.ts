@@ -277,4 +277,16 @@ export class GoogleAdsClient {
       },
     );
   }
+
+  async postCustomerAction<T>(
+    customerId: string,
+    actionSuffix: string,
+    payload: Record<string, unknown>,
+  ): Promise<T> {
+    const cleanId = stripGoogleCustomerId(customerId);
+    const normalizedPath = actionSuffix.startsWith('/')
+      ? actionSuffix
+      : `/customers/${cleanId}${actionSuffix.startsWith(':') ? actionSuffix : `/${actionSuffix}`}`;
+    return this.executeGoogleRequest<T>('POST', normalizedPath, payload);
+  }
 }

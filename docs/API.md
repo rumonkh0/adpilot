@@ -854,6 +854,42 @@ Allows rule-based detectors (in Phase 1/2) or the AI Marketing Agent (in Phase 3
 
 ---
 
+## 7B. Full Platform Capabilities Expansion (M7.5: Media, Nested Publish, Audiences, CAPI, Discovery, Extensions, Catalogs & Experiments)
+
+All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (REST v18), and `MetaAdapter` (Graph v21.0), enforcing PII SHA-256 hashing, `PAUSED`-first creation, guardrails, and `audit_log` persistence.
+
+### 7B.1 Single-Click Nested Campaign Tree, Lifetime Budgets & Dayparting Schedules
+- **`POST /drafts/:id/publish`** (`kind: "CAMPAIGN"`): Calls `adapter.publishCampaignTree(...)` to create the entire Campaign + AdGroups/AdSets/AssetGroups + Creatives + Ads + Keywords + Negative Keywords + AdSchedules in one guarded operation, **all strictly `PAUSED`**, returning `createdChildren: { adGroups, creatives, ads, keywords, negativeKeywords }`. Supports Google `PERFORMANCE_MAX`, `SHOPPING` (`merchantId`), `VIDEO` (`youtubeVideoUrl`), and Meta Advantage+ Shopping (`advantagePlusShopping`, `existingCustomerBudgetPct`) and Dynamic Product Catalogs (`catalogId`).
+- **`PATCH /campaigns/:id/budget` & `PATCH /ad-groups/:id/budget`**: Accept `dailyBudgetMicros` or `lifetimeBudgetMicros`, guarded by `maxDailyBudgetMicros` / `maxLifetimeBudgetMicros` and `maxChangePct`.
+- **`PATCH /campaigns/:id/schedule` & `PATCH /ad-groups/:id/schedule`**: Update dayparting windows (`[{ dayOfWeek: "MON", startHour: 8, endHour: 20, bidModifier: 1.15 }]`).
+
+### 7B.2 Media File Uploads & Live Creative Publishing
+- **`GET /media?accountId=&kind=`**: Lists uploaded image/video assets (`sha256`, `sizeBytes`, `url`, `externalId`).
+- **`POST /media/upload` → `201`**: Uploads raw `.jpg`/`.png`/`.webp`/`.mp4` (`contentBase64` or `sourceUrl`) to Meta (`/adimages`, `/advideos`) or Google (`assets:mutate`).
+- **`POST /creatives/:id/publish` → `200`**: Publishes a Creative library entry live to Meta (`/{act_id}/adcreatives` `object_story_spec`) or Google (`assets:mutate`) and links `externalId`.
+
+### 7B.3 Audiences, Customer Match & Meta Lookalike Audiences
+- **`GET /audiences?accountId=&sync=true`**: Lists (and optionally syncs) Custom, Website Remarketing, and Lookalike audiences.
+- **`POST /audiences` → `201`**: Creates a Custom Audience or Google Customer Match / Remarketing user list.
+- **`POST /audiences/:id/members` → `200`**: Normalizes and SHA-256 hashes raw emails/phones in memory (`normalizeAndHashEmail`, `normalizeAndHashPhone`) before uploading to Meta `/{audience_id}/users` or Google `offlineUserDataJobs`; **zero raw PII is ever stored or written to `audit_log`**.
+- **`POST /audiences/lookalike` → `201`**: Creates a Meta Lookalike Audience (`country`, `ratio` 1%–20%) from a seed audience.
+
+### 7B.4 Pixels, Conversion Trackers & Deduplicated Server-Side CAPI / Offline Conversions
+- **`GET /conversions/trackers?accountId=&sync=true`** & **`POST /conversions/trackers` → `201`**: Manage Meta Pixels (`/adspixels`), Custom Conversions (`/customconversions`), and Google Conversion Actions (`conversionActions:mutate`).
+- **`POST /conversions/events` → `200`**: Sends server-side conversions to Meta CAPI (`/{pixel_id}/events`) or Google Enhanced Click Conversions (`:uploadClickConversions`), deduplicating on `(trackerId, eventId)` via `conversion_event_logs` and hashing customer PII with SHA-256.
+
+### 7B.5 Discovery: Live Targeting Autocomplete & Google Keyword Planner
+- **`GET /discovery/targeting?accountId=&q=&type=INTEREST|BEHAVIOR|GEO`**: Queries Meta `/search` (`adinterest`, `adbehavior`, `adgeolocation`) or Google `user_interest` / `geo_target_constant`.
+- **`POST /discovery/keyword-ideas` → `200`**: Calls Google `KeywordPlanIdeaService` (`:generateKeywordIdeas`), returning monthly search volume, competition, and `lowTopOfPageBidMicros` / `highTopOfPageBidMicros` strings.
+
+### 7B.6 Extensions, Instant Lead Forms, Catalogs & A/B Split-Test Experiments
+- **`GET /extensions`** & **`POST /extensions` → `201`**: Create Google `SITELINK`, `CALLOUT`, `GOOGLE_LEAD_FORM`, or Meta `META_INSTANT_FORM` (`/{page_id}/leadgen_forms`).
+- **`POST /extensions/:id/sync-leads` → `200`** & **`GET /leads?extensionId=`**: Pulls captured leads from Meta `/{form_id}/leads` or Google `lead_form_submission_data`.
+- **`GET /catalogs?accountId=&sync=true`**: Lists Meta Dynamic Product Catalogs (`product_catalogs` + `product_sets`) and Google Merchant Center links.
+- **`GET /experiments`** & **`POST /experiments` → `201`**: Creates Google `experiments` + `experimentArms` or Meta `ad_studies` (`SPLIT_TEST`) in `PAUSED`/`SETUP` state.
+
+---
+
 ## 8. Endpoint Index
 
 | Method | Path | Section |

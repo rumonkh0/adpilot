@@ -22,6 +22,7 @@ import {
   UpdateCampaignBudgetRequest,
   UpdateDraftRequest,
   UpdateEntityStatusRequest,
+  UpdateScheduleRequest,
 } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
 import { Draft, Prisma } from '@prisma/client';
@@ -203,8 +204,9 @@ export class CampaignsService {
       payload,
     });
 
-    // 2. Guardrail checks (budget cap & currency match when budget is present)
+    // 2. Guardrail checks (daily or lifetime budget cap & currency match when budget is present)
     const budgetRaw = payload['dailyBudgetMicros'];
+    const lifetimeRaw = payload['lifetimeBudgetMicros'];
     const proposedCurrency =
       typeof payload['currency'] === 'string' ? payload['currency'] : draft.account.currency;
 
@@ -223,6 +225,23 @@ export class CampaignsService {
         platform: draft.platform,
         proposedBudgetMicros: budgetMicros,
         proposedCurrency,
+        budgetKind: 'DAILY',
+      });
+      guardrailEval = {
+        passed: evalRes.passed,
+        checks: evalRes.checks,
+        blockingReason: evalRes.blockingReason,
+        blockingDetails: evalRes.blockingDetails,
+      };
+    } else if (typeof lifetimeRaw === 'string' || typeof lifetimeRaw === 'bigint') {
+      const lifetimeMicros = parseMicros(lifetimeRaw);
+      const evalRes = await this.guardrailsService.evaluateBudget({
+        accountId: draft.accountId,
+        accountCurrency: draft.account.currency,
+        platform: draft.platform,
+        proposedBudgetMicros: lifetimeMicros,
+        proposedCurrency,
+        budgetKind: 'LIFETIME',
       });
       guardrailEval = {
         passed: evalRes.passed,
@@ -458,6 +477,7 @@ export class CampaignsService {
 
     // Re-evaluate budget guardrails at publish time (defense in depth)
     const budgetRaw = payload['dailyBudgetMicros'];
+    const lifetimeRaw = payload['lifetimeBudgetMicros'];
     if (typeof budgetRaw === 'string' || typeof budgetRaw === 'bigint') {
       const proposedCurrency =
         typeof payload['currency'] === 'string' ? payload['currency'] : draft.account.currency;
@@ -467,6 +487,38 @@ export class CampaignsService {
         platform: draft.platform,
         proposedBudgetMicros: parseMicros(budgetRaw),
         proposedCurrency,
+        budgetKind: 'DAILY',
+      });
+
+      if (!evalRes.passed) {
+        await this.auditService.record({
+          requestId: ctx.requestId,
+          actor: ctx.actor,
+          action: 'draft.publish',
+          entityType: 'DRAFT',
+          entityId: draft.id,
+          platform: draft.platform,
+          mode,
+          outcome: 'BLOCKED',
+          reason: evalRes.blockingReason ?? 'Blocked by guardrail policy.',
+          before: { status: draft.status },
+          draftId: draft.id,
+        });
+        throw new GuardrailBlockedError(
+          evalRes.blockingReason ?? 'Blocked by guardrail policy.',
+          evalRes.blockingDetails,
+        );
+      }
+    } else if (typeof lifetimeRaw === 'string' || typeof lifetimeRaw === 'bigint') {
+      const proposedCurrency =
+        typeof payload['currency'] === 'string' ? payload['currency'] : draft.account.currency;
+      const evalRes = await this.guardrailsService.evaluateBudget({
+        accountId: draft.accountId,
+        accountCurrency: draft.account.currency,
+        platform: draft.platform,
+        proposedBudgetMicros: parseMicros(lifetimeRaw),
+        proposedCurrency,
+        budgetKind: 'LIFETIME',
       });
 
       if (!evalRes.passed) {
@@ -499,7 +551,7 @@ export class CampaignsService {
 
     try {
       if (draft.kind === 'CAMPAIGN') {
-        const ref = await adapter.createCampaign({
+        const tree = await adapter.publishCampaignTree({
           accountExternalId: draft.account.externalId,
           platform: draft.platform,
           kind: draft.kind,
@@ -510,11 +562,26 @@ export class CampaignsService {
           typeof budgetRaw === 'string' || typeof budgetRaw === 'bigint'
             ? parseMicros(budgetRaw)
             : null;
+        const lifetimeMicros =
+          typeof lifetimeRaw === 'string' || typeof lifetimeRaw === 'bigint'
+            ? parseMicros(lifetimeRaw)
+            : null;
+
+        const platformConfig: Record<string, unknown> = {};
+        for (const k of [
+          'merchantId',
+          'salesCountry',
+          'advantagePlusShopping',
+          'existingCustomerBudgetPct',
+          'catalogId',
+        ]) {
+          if (payload[k] !== undefined) platformConfig[k] = payload[k];
+        }
 
         const campaign = await this.repo.createCampaignRecord({
           accountId: draft.accountId,
           platform: draft.platform,
-          externalId: ref.externalId,
+          externalId: tree.campaignExternalId,
           name: String(payload['name']),
           objective: typeof payload['objective'] === 'string' ? payload['objective'] : null,
           channelType:
@@ -524,18 +591,100 @@ export class CampaignsService {
                 ? 'SEARCH'
                 : 'SOCIAL',
           dailyBudgetMicros: budgetMicros,
+          lifetimeBudgetMicros: lifetimeMicros,
+          adSchedule: Array.isArray(payload['adSchedule'])
+            ? (payload['adSchedule'] as Prisma.InputJsonValue)
+            : undefined,
+          platformConfig:
+            Object.keys(platformConfig).length > 0
+              ? (platformConfig as Prisma.InputJsonValue)
+              : undefined,
           biddingStrategy:
             typeof payload['bidding'] === 'object' &&
             payload['bidding'] !== null &&
             typeof (payload['bidding'] as Record<string, unknown>)['strategy'] === 'string'
               ? String((payload['bidding'] as Record<string, unknown>)['strategy'])
               : null,
+          startDate:
+            typeof payload['startDate'] === 'string' ? new Date(payload['startDate']) : new Date(),
+          endDate: typeof payload['endDate'] === 'string' ? new Date(payload['endDate']) : null,
           raw: payload as Prisma.InputJsonValue,
         });
 
+        // Persist nested AdGroups / AdSets / AssetGroups + Creatives + Ads + Keywords + Negatives
+        let createdCreativesCount = 0;
+        let createdAdsCount = 0;
+        let createdKeywordsCount = 0;
+
+        for (const agNode of tree.adGroups) {
+          const savedAg = await this.repo.createAdGroupRecord({
+            campaignId: campaign.id,
+            platform: draft.platform,
+            externalId: agNode.externalId,
+            name: agNode.name,
+            dailyBudgetMicros: agNode.dailyBudgetMicros ?? null,
+            lifetimeBudgetMicros: agNode.lifetimeBudgetMicros ?? null,
+            bidAmountMicros: agNode.bidAmountMicros ?? null,
+            targeting: (agNode.targeting ?? undefined) as Prisma.InputJsonValue | undefined,
+            adSchedule: (agNode.adSchedule ?? undefined) as Prisma.InputJsonValue | undefined,
+            platformConfig: (agNode.platformConfig ?? undefined) as
+              | Prisma.InputJsonValue
+              | undefined,
+          });
+
+          for (const adNode of agNode.ads) {
+            let creativeId: string | null = null;
+            if (adNode.creative) {
+              const savedCreative = await this.repo.createPublishedCreativeRecord({
+                accountId: draft.accountId,
+                platform: draft.platform,
+                externalId: adNode.creative.externalId,
+                type: adNode.creative.type,
+                name: adNode.creative.name,
+                headline: adNode.creative.headline ?? null,
+                body: adNode.creative.body ?? null,
+                callToAction: adNode.creative.callToAction ?? null,
+                landingUrl: adNode.creative.landingUrl ?? null,
+                mediaUrl: adNode.creative.mediaUrl ?? null,
+                assets: adNode.creative.assets
+                  ? (adNode.creative.assets as unknown as Prisma.InputJsonValue)
+                  : undefined,
+              });
+              creativeId = savedCreative.id;
+              createdCreativesCount += 1;
+            }
+
+            await this.repo.createAdRecord({
+              adGroupId: savedAg.id,
+              creativeId,
+              platform: draft.platform,
+              externalId: adNode.externalId,
+              name: adNode.name,
+            });
+            createdAdsCount += 1;
+          }
+
+          if (agNode.keywords.length > 0) {
+            await this.repo.createKeywords(savedAg.id, agNode.keywords);
+            createdKeywordsCount += agNode.keywords.length;
+          }
+        }
+
+        if (tree.negativeKeywords.length > 0) {
+          await this.repo.upsertNegativeKeywords(campaign.id, tree.negativeKeywords);
+        }
+
+        const createdChildren = {
+          adGroups: tree.adGroups.length,
+          creatives: createdCreativesCount,
+          ads: createdAdsCount,
+          keywords: createdKeywordsCount,
+          negativeKeywords: tree.negativeKeywords.length,
+        };
+
         const updatedDraft = await this.repo.updateDraftWithVersion(draft.id, body.version, {
           status: 'PUBLISHED',
-          externalRef: ref.externalId,
+          externalRef: tree.campaignExternalId,
           publishedAt: new Date(),
           errorMessage: null,
         });
@@ -553,9 +702,11 @@ export class CampaignsService {
           after: {
             draftStatus: 'PUBLISHED',
             campaignId: campaign.id,
-            externalRef: ref.externalId,
+            externalRef: tree.campaignExternalId,
             platformStatus: 'PAUSED',
             dailyBudgetMicros: campaign.dailyBudgetMicros,
+            lifetimeBudgetMicros: campaign.lifetimeBudgetMicros,
+            createdChildren,
           },
           draftId: draft.id,
         });
@@ -563,10 +714,11 @@ export class CampaignsService {
         return {
           status: 'PUBLISHED',
           version: updatedDraft.version,
-          externalRef: ref.externalId,
+          externalRef: tree.campaignExternalId,
           campaignId: campaign.id,
           entityId: campaign.id,
           platformStatus: 'PAUSED',
+          createdChildren,
         };
       }
 
@@ -724,6 +876,9 @@ export class CampaignsService {
       status: campaign.status,
       currency: campaign.account.currency,
       dailyBudgetMicros: campaign.dailyBudgetMicros?.toString() ?? null,
+      lifetimeBudgetMicros: campaign.lifetimeBudgetMicros?.toString() ?? null,
+      adSchedule: campaign.adSchedule,
+      platformConfig: campaign.platformConfig,
       biddingStrategy: campaign.biddingStrategy,
       adGroups: campaign.adGroups.map((g) => ({
         id: g.id,
@@ -731,6 +886,8 @@ export class CampaignsService {
         name: g.name,
         status: g.status,
         dailyBudgetMicros: g.dailyBudgetMicros?.toString() ?? null,
+        lifetimeBudgetMicros: g.lifetimeBudgetMicros?.toString() ?? null,
+        adSchedule: g.adSchedule,
         learningStatus: g.learningStatus,
       })),
       negativeKeywords: campaign.negativeKeywords.map((n) => ({
@@ -876,15 +1033,22 @@ export class CampaignsService {
     }
 
     const mode = campaign.account.connection.mode as DbMode;
-    const proposedMicros = parseMicros(body.dailyBudgetMicros);
+    const isLifetime = body.lifetimeBudgetMicros !== undefined;
+    const budgetKind: 'DAILY' | 'LIFETIME' = isLifetime ? 'LIFETIME' : 'DAILY';
+    const rawMicrosStr = isLifetime ? body.lifetimeBudgetMicros! : body.dailyBudgetMicros!;
+    const proposedMicros = parseMicros(rawMicrosStr);
+    const currentMicros = isLifetime
+      ? campaign.lifetimeBudgetMicros
+      : campaign.dailyBudgetMicros;
 
     const evalRes = await this.guardrailsService.evaluateBudget({
       accountId: campaign.accountId,
       accountCurrency: campaign.account.currency,
       platform: campaign.platform,
-      currentBudgetMicros: campaign.dailyBudgetMicros,
+      currentBudgetMicros: currentMicros,
       proposedBudgetMicros: proposedMicros,
       proposedCurrency: body.currency,
+      budgetKind,
     });
 
     if (!evalRes.passed) {
@@ -898,8 +1062,13 @@ export class CampaignsService {
         mode,
         outcome: 'BLOCKED',
         reason: evalRes.blockingReason ?? 'Budget change blocked by guardrail.',
-        before: { dailyBudgetMicros: campaign.dailyBudgetMicros },
-        after: { dailyBudgetMicros: proposedMicros },
+        before: {
+          dailyBudgetMicros: campaign.dailyBudgetMicros,
+          lifetimeBudgetMicros: campaign.lifetimeBudgetMicros,
+        },
+        after: isLifetime
+          ? { lifetimeBudgetMicros: proposedMicros }
+          : { dailyBudgetMicros: proposedMicros },
       });
 
       throw new GuardrailBlockedError(
@@ -917,9 +1086,15 @@ export class CampaignsService {
         externalId: campaign.externalId,
       },
       createMoney(proposedMicros, body.currency),
+      budgetKind,
     );
 
-    const updated = await this.repo.updateCampaignBudget(campaign.id, proposedMicros);
+    const updated = await this.repo.updateCampaignBudget(
+      campaign.id,
+      isLifetime
+        ? { lifetimeBudgetMicros: proposedMicros }
+        : { dailyBudgetMicros: proposedMicros },
+    );
     await this.auditService.record({
       requestId: ctx.requestId,
       actor: ctx.actor,
@@ -930,15 +1105,60 @@ export class CampaignsService {
       mode,
       outcome: 'SUCCESS',
       reason: body.reason ?? null,
-      before: { dailyBudgetMicros: campaign.dailyBudgetMicros },
-      after: { dailyBudgetMicros: updated.dailyBudgetMicros },
+      before: isLifetime
+        ? { lifetimeBudgetMicros: campaign.lifetimeBudgetMicros }
+        : { dailyBudgetMicros: campaign.dailyBudgetMicros },
+      after: isLifetime
+        ? { lifetimeBudgetMicros: updated.lifetimeBudgetMicros }
+        : { dailyBudgetMicros: updated.dailyBudgetMicros },
     });
 
     return {
       id: updated.id,
       dailyBudgetMicros: updated.dailyBudgetMicros?.toString() ?? null,
+      lifetimeBudgetMicros: updated.lifetimeBudgetMicros?.toString() ?? null,
       currency: campaign.account.currency,
     };
+  }
+
+  async updateCampaignSchedule(id: string, body: UpdateScheduleRequest, ctx: RequestContext) {
+    const campaign = await this.repo.findCampaignById(id);
+    if (!campaign) {
+      throw new NotFoundError(`Campaign ${id} was not found.`);
+    }
+
+    const mode = campaign.account.connection.mode as DbMode;
+    const adapter = this.adapterFor(campaign.account.connection);
+    await adapter.updateSchedule(
+      {
+        platform: campaign.platform,
+        accountExternalId: campaign.account.externalId,
+        entityType: 'CAMPAIGN',
+        externalId: campaign.externalId,
+      },
+      body.schedule,
+    );
+
+    const updated = await this.repo.updateCampaignSchedule(
+      campaign.id,
+      body.schedule as unknown as Prisma.InputJsonValue,
+    );
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      action: 'schedule.update',
+      entityType: 'CAMPAIGN',
+      entityId: campaign.id,
+      platform: campaign.platform,
+      mode,
+      outcome: 'SUCCESS',
+      reason: body.reason ?? null,
+      before: { adSchedule: campaign.adSchedule },
+      after: { adSchedule: updated.adSchedule },
+    });
+
+    return { id: updated.id, adSchedule: updated.adSchedule };
   }
 
   // ───────────────────────── AD GROUP / AD SET OPERATIONS ─────────────────────────
@@ -955,7 +1175,10 @@ export class CampaignsService {
       status: ag.status,
       currency: ag.campaign.account.currency,
       dailyBudgetMicros: ag.dailyBudgetMicros?.toString() ?? null,
+      lifetimeBudgetMicros: ag.lifetimeBudgetMicros?.toString() ?? null,
       bidAmountMicros: ag.bidAmountMicros?.toString() ?? null,
+      adSchedule: ag.adSchedule,
+      platformConfig: ag.platformConfig,
       learningStatus: ag.learningStatus,
       targeting: ag.targeting,
       ads: ag.ads.map((a) => ({ id: a.id, name: a.name, status: a.status })),
@@ -1033,16 +1256,26 @@ export class CampaignsService {
 
     const mode = ag.campaign.account.connection.mode as DbMode;
     const proposedDaily = body.dailyBudgetMicros ? parseMicros(body.dailyBudgetMicros) : undefined;
+    const proposedLifetime = body.lifetimeBudgetMicros
+      ? parseMicros(body.lifetimeBudgetMicros)
+      : undefined;
     const proposedBid = body.bidAmountMicros ? parseMicros(body.bidAmountMicros) : undefined;
 
-    if (proposedDaily !== undefined) {
+    if (proposedDaily !== undefined || proposedLifetime !== undefined) {
+      const budgetKind: 'DAILY' | 'LIFETIME' =
+        proposedLifetime !== undefined ? 'LIFETIME' : 'DAILY';
+      const proposedVal = proposedLifetime ?? proposedDaily!;
+      const currentVal =
+        budgetKind === 'LIFETIME' ? ag.lifetimeBudgetMicros : ag.dailyBudgetMicros;
+
       const evalRes = await this.guardrailsService.evaluateBudget({
         accountId: ag.campaign.accountId,
         accountCurrency: ag.campaign.account.currency,
         platform: ag.platform,
-        currentBudgetMicros: ag.dailyBudgetMicros,
-        proposedBudgetMicros: proposedDaily,
+        currentBudgetMicros: currentVal,
+        proposedBudgetMicros: proposedVal,
         proposedCurrency: body.currency,
+        budgetKind,
       });
 
       if (!evalRes.passed) {
@@ -1056,8 +1289,14 @@ export class CampaignsService {
           mode,
           outcome: 'BLOCKED',
           reason: evalRes.blockingReason ?? 'Ad group budget blocked by guardrail.',
-          before: { dailyBudgetMicros: ag.dailyBudgetMicros },
-          after: { dailyBudgetMicros: proposedDaily },
+          before: {
+            dailyBudgetMicros: ag.dailyBudgetMicros,
+            lifetimeBudgetMicros: ag.lifetimeBudgetMicros,
+          },
+          after: {
+            dailyBudgetMicros: proposedDaily,
+            lifetimeBudgetMicros: proposedLifetime,
+          },
         });
         throw new GuardrailBlockedError(
           evalRes.blockingReason ?? 'Ad group budget blocked by guardrail.',
@@ -1073,12 +1312,14 @@ export class CampaignsService {
           entityType: 'AD_GROUP',
           externalId: ag.externalId,
         },
-        createMoney(proposedDaily, body.currency),
+        createMoney(proposedVal, body.currency),
+        budgetKind,
       );
     }
 
     const updated = await this.repo.updateAdGroupBudget(ag.id, {
       ...(proposedDaily !== undefined ? { dailyBudgetMicros: proposedDaily } : {}),
+      ...(proposedLifetime !== undefined ? { lifetimeBudgetMicros: proposedLifetime } : {}),
       ...(proposedBid !== undefined ? { bidAmountMicros: proposedBid } : {}),
     });
 
@@ -1094,10 +1335,12 @@ export class CampaignsService {
       reason: body.reason ?? null,
       before: {
         dailyBudgetMicros: ag.dailyBudgetMicros,
+        lifetimeBudgetMicros: ag.lifetimeBudgetMicros,
         bidAmountMicros: ag.bidAmountMicros,
       },
       after: {
         dailyBudgetMicros: updated.dailyBudgetMicros,
+        lifetimeBudgetMicros: updated.lifetimeBudgetMicros,
         bidAmountMicros: updated.bidAmountMicros,
       },
     });
@@ -1105,9 +1348,48 @@ export class CampaignsService {
     return {
       id: updated.id,
       dailyBudgetMicros: updated.dailyBudgetMicros?.toString() ?? null,
+      lifetimeBudgetMicros: updated.lifetimeBudgetMicros?.toString() ?? null,
       bidAmountMicros: updated.bidAmountMicros?.toString() ?? null,
       currency: ag.campaign.account.currency,
     };
+  }
+
+  async updateAdGroupSchedule(id: string, body: UpdateScheduleRequest, ctx: RequestContext) {
+    const ag = await this.repo.findAdGroupById(id);
+    if (!ag) throw new NotFoundError(`AdGroup ${id} was not found.`);
+
+    const mode = ag.campaign.account.connection.mode as DbMode;
+    const adapter = this.adapterFor(ag.campaign.account.connection);
+    await adapter.updateSchedule(
+      {
+        platform: ag.platform,
+        accountExternalId: ag.campaign.account.externalId,
+        entityType: 'AD_GROUP',
+        externalId: ag.externalId,
+      },
+      body.schedule,
+    );
+
+    const updated = await this.repo.updateAdGroupSchedule(
+      ag.id,
+      body.schedule as unknown as Prisma.InputJsonValue,
+    );
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      action: 'schedule.update',
+      entityType: 'AD_GROUP',
+      entityId: ag.id,
+      platform: ag.platform,
+      mode,
+      outcome: 'SUCCESS',
+      reason: body.reason ?? null,
+      before: { adSchedule: ag.adSchedule },
+      after: { adSchedule: updated.adSchedule },
+    });
+
+    return { id: updated.id, adSchedule: updated.adSchedule };
   }
 
   async updateAdGroupTargeting(

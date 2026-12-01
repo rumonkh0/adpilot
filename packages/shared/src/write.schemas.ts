@@ -125,6 +125,15 @@ export const PublishDraftResponseSchema = z.object({
   campaignId: z.string().uuid().nullable(),
   entityId: z.string().uuid(),
   platformStatus: z.literal('PAUSED'),
+  createdChildren: z
+    .object({
+      adGroups: z.number().int(),
+      creatives: z.number().int(),
+      ads: z.number().int(),
+      keywords: z.number().int(),
+      negativeKeywords: z.number().int(),
+    })
+    .optional(),
 });
 export type PublishDraftResponse = z.infer<typeof PublishDraftResponseSchema>;
 
@@ -141,15 +150,22 @@ export const UpdateEntityStatusRequestSchema = z.object({
 });
 export type UpdateEntityStatusRequest = z.infer<typeof UpdateEntityStatusRequestSchema>;
 
-export const UpdateCampaignBudgetRequestSchema = z.object({
-  dailyBudgetMicros: MicrosStringSchema,
-  currency: CurrencyCodeSchema,
-  reason: z.string().min(1).max(500).optional(),
-});
+export const UpdateCampaignBudgetRequestSchema = z
+  .object({
+    dailyBudgetMicros: MicrosStringSchema.optional(),
+    lifetimeBudgetMicros: MicrosStringSchema.optional(),
+    currency: CurrencyCodeSchema,
+    reason: z.string().min(1).max(500).optional(),
+  })
+  .refine(
+    (d) => d.dailyBudgetMicros !== undefined || d.lifetimeBudgetMicros !== undefined,
+    { message: 'At least one of dailyBudgetMicros or lifetimeBudgetMicros is required.' },
+  );
 export type UpdateCampaignBudgetRequest = z.infer<typeof UpdateCampaignBudgetRequestSchema>;
 
 export const UpdateAdGroupBudgetRequestSchema = z.object({
   dailyBudgetMicros: MicrosStringSchema.optional(),
+  lifetimeBudgetMicros: MicrosStringSchema.optional(),
   bidAmountMicros: MicrosStringSchema.optional(),
   currency: CurrencyCodeSchema,
   reason: z.string().min(1).max(500).optional(),
@@ -164,7 +180,16 @@ export type UpdateAdGroupTargetingRequest = z.infer<typeof UpdateAdGroupTargetin
 
 export const CreateCreativeRequestSchema = z.object({
   accountId: z.string().uuid(),
-  type: z.enum(['RSA', 'PMAX_ASSET_GROUP', 'IMAGE', 'VIDEO', 'CAROUSEL']),
+  type: z.enum([
+    'RSA',
+    'PMAX_ASSET_GROUP',
+    'IMAGE',
+    'VIDEO',
+    'CAROUSEL',
+    'YOUTUBE_VIDEO',
+    'SHOPPING_PRODUCT',
+    'DYNAMIC_CATALOG',
+  ]),
   name: z.string().min(1).max(200),
   headline: z.string().nullable().optional(),
   body: z.string().nullable().optional(),
@@ -179,7 +204,18 @@ export type CreateCreativeRequest = z.infer<typeof CreateCreativeRequestSchema>;
 export const CreativesListQuerySchema = z.object({
   accountId: z.string().uuid().optional(),
   platform: PlatformSchema.optional(),
-  type: z.enum(['RSA', 'PMAX_ASSET_GROUP', 'IMAGE', 'VIDEO', 'CAROUSEL']).optional(),
+  type: z
+    .enum([
+      'RSA',
+      'PMAX_ASSET_GROUP',
+      'IMAGE',
+      'VIDEO',
+      'CAROUSEL',
+      'YOUTUBE_VIDEO',
+      'SHOPPING_PRODUCT',
+      'DYNAMIC_CATALOG',
+    ])
+    .optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().optional(),
 });
@@ -225,6 +261,7 @@ export const GuardrailPolicyItemSchema = z.object({
   accountId: z.string().uuid().nullable(),
   currency: CurrencyCodeSchema,
   maxDailyBudgetMicros: MicrosStringSchema,
+  maxLifetimeBudgetMicros: MicrosStringSchema.nullable().optional(),
   maxChangePct: z.number().int(),
   requireApproval: z.boolean(),
   requireActivateConfirm: z.boolean(),
@@ -244,6 +281,7 @@ export const CreateGuardrailPolicyRequestSchema = z.object({
   accountId: z.string().uuid().nullable().optional(),
   currency: CurrencyCodeSchema.default('USD'),
   maxDailyBudgetMicros: MicrosStringSchema,
+  maxLifetimeBudgetMicros: MicrosStringSchema.nullable().optional(),
   maxChangePct: z.number().int().min(1).max(500).default(20),
   requireApproval: z.boolean().default(true),
   requireActivateConfirm: z.boolean().default(true),
@@ -254,6 +292,7 @@ export type CreateGuardrailPolicyRequest = z.infer<typeof CreateGuardrailPolicyR
 export const UpdateGuardrailPolicyRequestSchema = z.object({
   currency: CurrencyCodeSchema,
   maxDailyBudgetMicros: MicrosStringSchema,
+  maxLifetimeBudgetMicros: MicrosStringSchema.nullable().optional(),
   maxChangePct: z.number().int().min(1).max(500),
   requireApproval: z.boolean(),
   requireActivateConfirm: z.boolean(),

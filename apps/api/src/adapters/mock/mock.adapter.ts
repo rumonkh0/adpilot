@@ -10,25 +10,47 @@ import {
   AdAccountDomain,
   AdDomain,
   AdGroupDomain,
+  AdScheduleWindowDomain,
+  AudienceDomain,
   AuctionInsightQuery,
   AuctionInsightRow,
   BreakdownQuery,
   BreakdownRow,
   CampaignDomain,
   ConnectionReport,
+  ConversionTrackerDomain,
+  CreateConversionTrackerInput,
+  CreateCustomAudienceInput,
+  CreateExperimentInput,
+  CreateExtensionInput,
+  CreateLookalikeAudienceInput,
+  CreativeAssetDomain,
   CreativeDomain,
+  CreativeTypeDomain,
   DraftPayload,
   ExternalRef,
+  HashedAudienceMembersInput,
   KeywordDomain,
+  KeywordIdeaDomain,
+  KeywordIdeasInput,
   KeywordInput,
+  LeadRecordDomain,
+  MediaAssetDomain,
   MetricQuery,
   MetricRow,
   NegativeKeywordDomain,
   NegativeKeywordInput,
+  ProductCatalogDomain,
+  PublishCreativeInput,
+  PublishedCampaignTree,
   QualityQuery,
   QualityRow,
   SearchTermQuery,
   SearchTermRow,
+  SendConversionEventsInput,
+  TargetingOptionDomain,
+  TargetingSearchInput,
+  UploadMediaAssetInput,
   ValidationIssue,
   ValidationResult,
 } from '../../domain';
@@ -43,6 +65,10 @@ interface MutableStructure {
   ads: AdDomain[];
   keywords: KeywordDomain[];
   negativeKeywords: NegativeKeywordDomain[];
+  mediaAssets: MediaAssetDomain[];
+  audiences: AudienceDomain[];
+  trackers: ConversionTrackerDomain[];
+  catalogs: ProductCatalogDomain[];
 }
 
 export class MockAdapter implements PlatformAdapter {
@@ -57,6 +83,8 @@ export class MockAdapter implements PlatformAdapter {
 
     const baseStructure =
       platform === 'GOOGLE' ? dataset.googleStructure : dataset.metaStructure;
+    const accId = baseStructure.account.externalId;
+
     this.state = {
       account: { ...baseStructure.account },
       campaigns: baseStructure.campaigns.map((c) => ({ ...c })),
@@ -65,6 +93,58 @@ export class MockAdapter implements PlatformAdapter {
       ads: baseStructure.ads.map((a) => ({ ...a })),
       keywords: baseStructure.keywords.map((k) => ({ ...k })),
       negativeKeywords: baseStructure.negativeKeywords.map((n) => ({ ...n })),
+      mediaAssets: [],
+      audiences: [
+        {
+          accountExternalId: accId,
+          platform,
+          externalId: `${platform.toLowerCase()}-aud-seed-1`,
+          name: 'Past 90d Purchasers',
+          kind: 'CUSTOM_LIST',
+          description: 'Seeded customer list of past buyers',
+          memberCount: 4820,
+        },
+        {
+          accountExternalId: accId,
+          platform,
+          externalId: `${platform.toLowerCase()}-aud-seed-2`,
+          name: 'Cart Abandoners 30d',
+          kind: 'WEBSITE_REMARKETING',
+          description: 'Visitors who added to cart without purchasing',
+          memberCount: 9150,
+        },
+      ],
+      trackers: [
+        {
+          accountExternalId: accId,
+          platform,
+          externalId:
+            platform === 'META' ? 'pixel_88442211' : 'conv_action_773311',
+          name:
+            platform === 'META'
+              ? 'Global Brand Main Pixel'
+              : 'Website Purchase (Primary)',
+          kind: platform === 'META' ? 'PIXEL' : 'GOOGLE_CONVERSION_ACTION',
+          category: 'PURCHASE',
+        },
+      ],
+      catalogs: [
+        {
+          accountExternalId: accId,
+          platform,
+          externalId:
+            platform === 'META' ? 'cat_meta_3001' : 'gmc_merchant_4001',
+          name:
+            platform === 'META'
+              ? 'Global Brand Meta Product Catalog'
+              : 'Global Brand Merchant Center Feed',
+          itemCount: 340,
+          productSets: [
+            { id: 'set_all', name: 'All Products', itemCount: 340 },
+            { id: 'set_winter', name: 'Winter Collection', itemCount: 85 },
+          ],
+        },
+      ],
     };
   }
 
@@ -78,6 +158,15 @@ export class MockAdapter implements PlatformAdapter {
 
   private assertGoogleOnly(feature: string): void {
     if (this.platform !== 'GOOGLE') {
+      throw new NotSupportedError(`${feature} is not supported on platform ${this.platform}.`, {
+        platform: this.platform,
+        feature,
+      });
+    }
+  }
+
+  private assertMetaOnly(feature: string): void {
+    if (this.platform !== 'META') {
       throw new NotSupportedError(`${feature} is not supported on platform ${this.platform}.`, {
         platform: this.platform,
         feature,
@@ -195,41 +284,68 @@ export class MockAdapter implements PlatformAdapter {
       (draft.kind === 'CAMPAIGN' || draft.kind === 'AD_GROUP' || draft.kind === 'AD') &&
       (typeof name !== 'string' || name.trim().length === 0)
     ) {
-      errors.push({
-        path: 'name',
-        code: 'REQUIRED',
-        message: 'Name is required.',
-      });
+      errors.push({ path: 'name', code: 'REQUIRED', message: 'Name is required.' });
     }
 
     if (draft.kind === 'CAMPAIGN') {
-      const budgetRaw = payload['dailyBudgetMicros'];
-      if (typeof budgetRaw !== 'string' && typeof budgetRaw !== 'bigint') {
+      const dailyRaw = payload['dailyBudgetMicros'];
+      const lifetimeRaw = payload['lifetimeBudgetMicros'];
+      if (dailyRaw === undefined && lifetimeRaw === undefined) {
         errors.push({
           path: 'dailyBudgetMicros',
           code: 'REQUIRED',
-          message: 'dailyBudgetMicros must be provided as an integer string.',
+          message: 'Either dailyBudgetMicros or lifetimeBudgetMicros is required.',
         });
-      } else {
-        try {
-          const parsed = parseMicros(budgetRaw);
-          if (parsed <= 0n) {
+      }
+
+      for (const [field, raw] of [
+        ['dailyBudgetMicros', dailyRaw],
+        ['lifetimeBudgetMicros', lifetimeRaw],
+      ] as const) {
+        if (raw === undefined || raw === null) continue;
+        if (typeof raw !== 'string' && typeof raw !== 'bigint') {
+          errors.push({
+            path: field,
+            code: 'INVALID_MICROS',
+            message: `${field} must be provided as an integer micros string.`,
+          });
+        } else {
+          try {
+            if (parseMicros(raw) <= 0n) {
+              errors.push({
+                path: field,
+                code: 'POSITIVE_REQUIRED',
+                message: `${field} must be greater than zero.`,
+              });
+            }
+          } catch {
             errors.push({
-              path: 'dailyBudgetMicros',
-              code: 'POSITIVE_REQUIRED',
-              message: 'dailyBudgetMicros must be greater than zero.',
+              path: field,
+              code: 'INVALID_MICROS',
+              message: `${field} must be an integer micros string.`,
             });
           }
-        } catch {
-          errors.push({
-            path: 'dailyBudgetMicros',
-            code: 'INVALID_MICROS',
-            message: 'dailyBudgetMicros must be an integer micros string.',
-          });
         }
       }
 
+      if (lifetimeRaw !== undefined && lifetimeRaw !== null && !payload['endDate']) {
+        warnings.push({
+          path: 'endDate',
+          code: 'LIFETIME_BUDGET_RECOMMEND_END_DATE',
+          message: 'Lifetime budgets on Meta/Google typically require an endDate.',
+        });
+      }
+
       if (this.platform === 'GOOGLE') {
+        const channelType = String(payload['channelType'] ?? 'SEARCH');
+        if (channelType === 'SHOPPING' && !payload['merchantId']) {
+          errors.push({
+            path: 'merchantId',
+            code: 'MERCHANT_ID_REQUIRED',
+            message: 'Google Shopping campaigns require a Merchant Center merchantId.',
+          });
+        }
+
         const adGroups = Array.isArray(payload['adGroups']) ? payload['adGroups'] : [];
         adGroups.forEach((rawAg: unknown, agIdx: number) => {
           if (typeof rawAg !== 'object' || rawAg === null) return;
@@ -307,14 +423,20 @@ export class MockAdapter implements PlatformAdapter {
       }
     }
 
-    return {
-      valid: errors.length === 0,
-      errors,
-      warnings,
-    };
+    return { valid: errors.length === 0, errors, warnings };
   }
 
   async createCampaign(draft: DraftPayload): Promise<ExternalRef> {
+    const tree = await this.publishCampaignTree(draft);
+    return {
+      platform: this.platform,
+      accountExternalId: draft.accountExternalId,
+      entityType: 'CAMPAIGN',
+      externalId: tree.campaignExternalId,
+    };
+  }
+
+  async publishCampaignTree(draft: DraftPayload): Promise<PublishedCampaignTree> {
     this.assertAccountMatches(draft.accountExternalId);
     const validation = await this.validateDraft(draft);
     if (!validation.valid) {
@@ -324,18 +446,38 @@ export class MockAdapter implements PlatformAdapter {
     }
 
     const payload = draft.payload;
-    const externalId = this.nextExternalId('cmp');
-    const budgetRaw = payload['dailyBudgetMicros'];
+    const campaignExternalId = this.nextExternalId('cmp');
+    const dailyRaw = payload['dailyBudgetMicros'];
+    const lifetimeRaw = payload['lifetimeBudgetMicros'];
     const dailyBudgetMicros =
-      typeof budgetRaw === 'string' || typeof budgetRaw === 'bigint'
-        ? parseMicros(budgetRaw)
+      typeof dailyRaw === 'string' || typeof dailyRaw === 'bigint' ? parseMicros(dailyRaw) : null;
+    const lifetimeBudgetMicros =
+      typeof lifetimeRaw === 'string' || typeof lifetimeRaw === 'bigint'
+        ? parseMicros(lifetimeRaw)
         : null;
 
-    // Non-negotiable rule: new campaigns are ALWAYS created PAUSED
+    const adSchedule = Array.isArray(payload['adSchedule'])
+      ? (payload['adSchedule'] as AdScheduleWindowDomain[])
+      : null;
+
+    const platformConfig: Record<string, unknown> = {};
+    for (const key of [
+      'merchantId',
+      'salesCountry',
+      'advantagePlusShopping',
+      'existingCustomerBudgetPct',
+      'catalogId',
+    ]) {
+      if (payload[key] !== undefined) {
+        platformConfig[key] = payload[key];
+      }
+    }
+
+    // ALWAYS created PAUSED
     const createdCampaign: CampaignDomain = {
       accountExternalId: draft.accountExternalId,
       platform: this.platform,
-      externalId,
+      externalId: campaignExternalId,
       name: String(payload['name']),
       objective: typeof payload['objective'] === 'string' ? payload['objective'] : null,
       channelType:
@@ -346,24 +488,227 @@ export class MockAdapter implements PlatformAdapter {
             : 'SOCIAL',
       status: 'PAUSED',
       dailyBudgetMicros,
+      lifetimeBudgetMicros,
+      adSchedule,
+      platformConfig: Object.keys(platformConfig).length > 0 ? platformConfig : null,
       biddingStrategy:
         typeof payload['bidding'] === 'object' &&
         payload['bidding'] !== null &&
         typeof (payload['bidding'] as Record<string, unknown>)['strategy'] === 'string'
           ? String((payload['bidding'] as Record<string, unknown>)['strategy'])
           : null,
-      startDate: new Date().toISOString().slice(0, 10),
-      endDate: null,
+      startDate:
+        typeof payload['startDate'] === 'string'
+          ? payload['startDate']
+          : new Date().toISOString().slice(0, 10),
+      endDate: typeof payload['endDate'] === 'string' ? payload['endDate'] : null,
       raw: payload,
     };
-
     this.state.campaigns.push(createdCampaign);
 
+    // Build nested Ad Groups / Ad Sets / PMax Asset Groups
+    const rawGroups = Array.isArray(payload['adGroups'])
+      ? payload['adGroups']
+      : Array.isArray(payload['adSets'])
+        ? payload['adSets']
+        : Array.isArray(payload['assetGroups'])
+          ? payload['assetGroups']
+          : [];
+
+    const publishedGroups: Array<PublishedCampaignTree['adGroups'][number]> = [];
+    const publishedNegatives: Array<PublishedCampaignTree['negativeKeywords'][number]> = [];
+
+    for (const rawGroup of rawGroups) {
+      if (typeof rawGroup !== 'object' || rawGroup === null) continue;
+      const g = rawGroup as Record<string, unknown>;
+      const adGroupExtId = this.nextExternalId('adg');
+      const gDaily =
+        typeof g['dailyBudgetMicros'] === 'string' || typeof g['dailyBudgetMicros'] === 'bigint'
+          ? parseMicros(g['dailyBudgetMicros'])
+          : null;
+      const gLifetime =
+        typeof g['lifetimeBudgetMicros'] === 'string' ||
+        typeof g['lifetimeBudgetMicros'] === 'bigint'
+          ? parseMicros(g['lifetimeBudgetMicros'])
+          : null;
+      const gBid =
+        typeof g['bidAmountMicros'] === 'string' || typeof g['bidAmountMicros'] === 'bigint'
+          ? parseMicros(g['bidAmountMicros'])
+          : null;
+      const gTargeting =
+        typeof g['audience'] === 'object' && g['audience'] !== null
+          ? (g['audience'] as Record<string, unknown>)
+          : typeof g['targeting'] === 'object' && g['targeting'] !== null
+            ? (g['targeting'] as Record<string, unknown>)
+            : null;
+      const gSchedule = Array.isArray(g['adSchedule'])
+        ? (g['adSchedule'] as AdScheduleWindowDomain[])
+        : null;
+
+      this.state.adGroups.push({
+        campaignExternalId,
+        platform: this.platform,
+        externalId: adGroupExtId,
+        name: String(g['name'] ?? 'Ad Group'),
+        status: 'PAUSED',
+        targeting: gTargeting,
+        dailyBudgetMicros: gDaily,
+        lifetimeBudgetMicros: gLifetime,
+        bidAmountMicros: gBid,
+        adSchedule: gSchedule,
+        learningStatus: this.platform === 'META' ? 'LEARNING' : null,
+      });
+
+      // Ads + inline Creatives
+      const rawAds = Array.isArray(g['ads']) ? g['ads'] : [];
+      const createdAds: Array<PublishedCampaignTree['adGroups'][number]['ads'][number]> = [];
+
+      for (const rawAd of rawAds) {
+        if (typeof rawAd !== 'object' || rawAd === null) continue;
+        const adObj = rawAd as Record<string, unknown>;
+        const adExtId = this.nextExternalId('ad');
+
+        let creativeSummary: PublishedCampaignTree['adGroups'][number]['ads'][number]['creative'] =
+          null;
+        let creativeExtId: string | null = null;
+
+        if (adObj['type'] === 'RSA' || adObj['type'] === 'YOUTUBE_VIDEO' || adObj['type'] === 'SHOPPING_PRODUCT') {
+          creativeExtId = this.nextExternalId('cr');
+          const headlines = Array.isArray(adObj['headlines'])
+            ? (adObj['headlines'] as string[])
+            : [];
+          const descriptions = Array.isArray(adObj['descriptions'])
+            ? (adObj['descriptions'] as string[])
+            : [];
+          const assets: CreativeAssetDomain[] = headlines.map((text) => ({
+            text,
+            pinned: null,
+            performanceLabel: 'GOOD',
+          }));
+          const crType = (adObj['type'] as CreativeTypeDomain) ?? 'RSA';
+
+          creativeSummary = {
+            externalId: creativeExtId,
+            type: crType,
+            name: String(adObj['name'] ?? `${String(g['name'])} Creative`),
+            headline: headlines[0] ?? null,
+            body: descriptions[0] ?? null,
+            callToAction:
+              typeof adObj['callToAction'] === 'string' ? adObj['callToAction'] : null,
+            landingUrl: typeof adObj['finalUrl'] === 'string' ? adObj['finalUrl'] : null,
+            mediaUrl: typeof adObj['youtubeVideoUrl'] === 'string' ? adObj['youtubeVideoUrl'] : null,
+            assets,
+          };
+          this.state.creatives.push({
+            accountExternalId: draft.accountExternalId,
+            platform: this.platform,
+            ...creativeSummary,
+          });
+        } else if (typeof adObj['creative'] === 'object' && adObj['creative'] !== null) {
+          const crIn = adObj['creative'] as Record<string, unknown>;
+          creativeExtId = this.nextExternalId('cr');
+          const crType: CreativeTypeDomain =
+            typeof crIn['type'] === 'string'
+              ? (crIn['type'] as CreativeTypeDomain)
+              : 'IMAGE';
+          creativeSummary = {
+            externalId: creativeExtId,
+            type: crType,
+            name: String(adObj['name'] ?? 'Ad Creative'),
+            headline: typeof crIn['headline'] === 'string' ? crIn['headline'] : null,
+            body: typeof crIn['primaryText'] === 'string' ? crIn['primaryText'] : null,
+            callToAction: typeof crIn['callToAction'] === 'string' ? crIn['callToAction'] : null,
+            landingUrl: typeof crIn['linkUrl'] === 'string' ? crIn['linkUrl'] : null,
+            mediaUrl: typeof crIn['mediaRef'] === 'string' ? crIn['mediaRef'] : null,
+            assets: null,
+          };
+          this.state.creatives.push({
+            accountExternalId: draft.accountExternalId,
+            platform: this.platform,
+            ...creativeSummary,
+          });
+        }
+
+        this.state.ads.push({
+          adGroupExternalId: adGroupExtId,
+          creativeExternalId: creativeExtId,
+          platform: this.platform,
+          externalId: adExtId,
+          name: String(adObj['name'] ?? `${String(g['name'])} Ad`),
+          status: 'PAUSED',
+        });
+
+        createdAds.push({
+          externalId: adExtId,
+          name: String(adObj['name'] ?? `${String(g['name'])} Ad`),
+          creative: creativeSummary,
+        });
+      }
+
+      // Positive Keywords (Google)
+      const rawKws = Array.isArray(g['keywords']) ? g['keywords'] : [];
+      const createdKws: Array<PublishedCampaignTree['adGroups'][number]['keywords'][number]> = [];
+      if (this.platform === 'GOOGLE') {
+        for (const rawKw of rawKws) {
+          if (typeof rawKw !== 'object' || rawKw === null) continue;
+          const kw = rawKw as Record<string, unknown>;
+          const kwExtId = this.nextExternalId('kw');
+          const matchType =
+            kw['matchType'] === 'EXACT' || kw['matchType'] === 'PHRASE'
+              ? kw['matchType']
+              : 'BROAD';
+          const text = String(kw['text'] ?? '');
+          if (!text) continue;
+          this.state.keywords.push({
+            adGroupExternalId: adGroupExtId,
+            externalId: kwExtId,
+            text,
+            matchType,
+            status: 'ACTIVE',
+          });
+          createdKws.push({ externalId: kwExtId, text, matchType });
+        }
+
+        // Negative Keywords on AdGroup/Campaign
+        const rawNegs = Array.isArray(g['negativeKeywords']) ? g['negativeKeywords'] : [];
+        for (const rawNeg of rawNegs) {
+          if (typeof rawNeg !== 'object' || rawNeg === null) continue;
+          const neg = rawNeg as Record<string, unknown>;
+          const negExtId = this.nextExternalId('neg');
+          const matchType =
+            neg['matchType'] === 'EXACT' || neg['matchType'] === 'PHRASE'
+              ? neg['matchType']
+              : 'BROAD';
+          const text = String(neg['text'] ?? '');
+          if (!text) continue;
+          this.state.negativeKeywords.push({
+            campaignExternalId,
+            externalId: negExtId,
+            text,
+            matchType,
+            source: 'manual',
+          });
+          publishedNegatives.push({ externalId: negExtId, text, matchType, source: 'manual' });
+        }
+      }
+
+      publishedGroups.push({
+        externalId: adGroupExtId,
+        name: String(g['name'] ?? 'Ad Group'),
+        dailyBudgetMicros: gDaily,
+        lifetimeBudgetMicros: gLifetime,
+        bidAmountMicros: gBid,
+        targeting: gTargeting,
+        adSchedule: gSchedule,
+        ads: createdAds,
+        keywords: createdKws,
+      });
+    }
+
     return {
-      platform: this.platform,
-      accountExternalId: draft.accountExternalId,
-      entityType: 'CAMPAIGN',
-      externalId,
+      campaignExternalId,
+      adGroups: publishedGroups,
+      negativeKeywords: publishedNegatives,
     };
   }
 
@@ -462,7 +807,11 @@ export class MockAdapter implements PlatformAdapter {
     throw new NotSupportedError(`setStatus is not supported for entityType ${ref.entityType}.`);
   }
 
-  async updateBudget(ref: ExternalRef, budget: Money): Promise<void> {
+  async updateBudget(
+    ref: ExternalRef,
+    budget: Money,
+    budgetKind: 'DAILY' | 'LIFETIME' = 'DAILY',
+  ): Promise<void> {
     this.assertAccountMatches(ref.accountExternalId);
     if (budget.currency !== this.state.account.currency) {
       throw new ValidationError(
@@ -475,7 +824,9 @@ export class MockAdapter implements PlatformAdapter {
       if (idx === -1) throw new NotFoundError(`Campaign ${ref.externalId} not found.`);
       this.state.campaigns[idx] = {
         ...this.state.campaigns[idx]!,
-        dailyBudgetMicros: budget.amountMicros,
+        ...(budgetKind === 'LIFETIME'
+          ? { lifetimeBudgetMicros: budget.amountMicros }
+          : { dailyBudgetMicros: budget.amountMicros }),
       };
       return;
     }
@@ -485,12 +836,34 @@ export class MockAdapter implements PlatformAdapter {
       if (idx === -1) throw new NotFoundError(`Ad Group ${ref.externalId} not found.`);
       this.state.adGroups[idx] = {
         ...this.state.adGroups[idx]!,
-        dailyBudgetMicros: budget.amountMicros,
+        ...(budgetKind === 'LIFETIME'
+          ? { lifetimeBudgetMicros: budget.amountMicros }
+          : { dailyBudgetMicros: budget.amountMicros }),
       };
       return;
     }
 
     throw new NotSupportedError(`updateBudget is not supported for entityType ${ref.entityType}.`);
+  }
+
+  async updateSchedule(
+    ref: ExternalRef,
+    schedule: readonly AdScheduleWindowDomain[],
+  ): Promise<void> {
+    this.assertAccountMatches(ref.accountExternalId);
+    if (ref.entityType === 'CAMPAIGN') {
+      const idx = this.state.campaigns.findIndex((c) => c.externalId === ref.externalId);
+      if (idx === -1) throw new NotFoundError(`Campaign ${ref.externalId} not found.`);
+      this.state.campaigns[idx] = { ...this.state.campaigns[idx]!, adSchedule: [...schedule] };
+      return;
+    }
+    if (ref.entityType === 'AD_GROUP') {
+      const idx = this.state.adGroups.findIndex((g) => g.externalId === ref.externalId);
+      if (idx === -1) throw new NotFoundError(`Ad Group ${ref.externalId} not found.`);
+      this.state.adGroups[idx] = { ...this.state.adGroups[idx]!, adSchedule: [...schedule] };
+      return;
+    }
+    throw new NotSupportedError(`updateSchedule is not supported for ${ref.entityType}.`);
   }
 
   async updateTargeting(ref: ExternalRef, targeting: Record<string, unknown>): Promise<void> {
@@ -573,11 +946,250 @@ export class MockAdapter implements PlatformAdapter {
     this.state.negativeKeywords.splice(idx, 1);
   }
 
+  // ─── Media & Creative Publishing (B.1) ───
+
+  async uploadMediaAsset(input: UploadMediaAssetInput): Promise<MediaAssetDomain> {
+    this.assertAccountMatches(input.accountExternalId);
+    const externalId = this.nextExternalId(input.kind === 'VIDEO' ? 'vid' : 'img');
+    const asset: MediaAssetDomain = {
+      accountExternalId: input.accountExternalId,
+      platform: this.platform,
+      externalId,
+      kind: input.kind,
+      name: input.name,
+      mimeType: input.mimeType,
+      url:
+        input.sourceUrl ??
+        `https://cdn.adpilot-demo.local/${this.platform.toLowerCase()}/${externalId}`,
+      thumbnailUrl: `https://cdn.adpilot-demo.local/thumbs/${externalId}.jpg`,
+    };
+    this.state.mediaAssets.push(asset);
+    return asset;
+  }
+
+  async publishCreative(input: PublishCreativeInput): Promise<ExternalRef> {
+    this.assertAccountMatches(input.accountExternalId);
+    const externalId = this.nextExternalId('cr');
+    this.state.creatives.push({
+      accountExternalId: input.accountExternalId,
+      platform: this.platform,
+      externalId,
+      type: input.type,
+      name: input.name,
+      headline: input.headline ?? null,
+      body: input.body ?? null,
+      callToAction: input.callToAction ?? null,
+      landingUrl: input.landingUrl ?? null,
+      mediaUrl: input.mediaUrl ?? null,
+      assets: null,
+    });
+    return {
+      platform: this.platform,
+      accountExternalId: input.accountExternalId,
+      entityType: 'AD',
+      externalId,
+    };
+  }
+
+  // ─── Audiences, Pixels/Conversions & Discovery (B.3) ───
+
+  async listAudiences(accountExternalId: string): Promise<AudienceDomain[]> {
+    this.assertAccountMatches(accountExternalId);
+    return this.state.audiences.map((a) => ({ ...a }));
+  }
+
+  async createCustomAudience(input: CreateCustomAudienceInput): Promise<AudienceDomain> {
+    this.assertAccountMatches(input.accountExternalId);
+    const created: AudienceDomain = {
+      accountExternalId: input.accountExternalId,
+      platform: this.platform,
+      externalId: this.nextExternalId('aud'),
+      name: input.name,
+      kind: input.kind,
+      description: input.description ?? null,
+      memberCount: 0,
+    };
+    this.state.audiences.push(created);
+    return created;
+  }
+
+  async uploadAudienceMembers(
+    input: HashedAudienceMembersInput,
+  ): Promise<{ uploaded: number }> {
+    this.assertAccountMatches(input.accountExternalId);
+    const count = Math.max(input.sha256Emails.length, input.sha256Phones.length);
+    const idx = this.state.audiences.findIndex(
+      (a) => a.externalId === input.audienceExternalId,
+    );
+    if (idx !== -1) {
+      const existing = this.state.audiences[idx]!;
+      this.state.audiences[idx] = {
+        ...existing,
+        memberCount: existing.memberCount + count,
+      };
+    }
+    return { uploaded: count };
+  }
+
+  async createLookalikeAudience(input: CreateLookalikeAudienceInput): Promise<AudienceDomain> {
+    this.assertMetaOnly('Lookalike Audiences');
+    this.assertAccountMatches(input.accountExternalId);
+    const created: AudienceDomain = {
+      accountExternalId: input.accountExternalId,
+      platform: 'META',
+      externalId: this.nextExternalId('lal'),
+      name: input.name,
+      kind: 'LOOKALIKE',
+      description: `${Math.round(input.ratio * 100)}% Lookalike in ${input.country}`,
+      memberCount: Math.round(250_000 * (input.ratio * 100)),
+    };
+    this.state.audiences.push(created);
+    return created;
+  }
+
+  async listConversionTrackers(accountExternalId: string): Promise<ConversionTrackerDomain[]> {
+    this.assertAccountMatches(accountExternalId);
+    return this.state.trackers.map((t) => ({ ...t }));
+  }
+
+  async createConversionTracker(
+    input: CreateConversionTrackerInput,
+  ): Promise<ConversionTrackerDomain> {
+    this.assertAccountMatches(input.accountExternalId);
+    const created: ConversionTrackerDomain = {
+      accountExternalId: input.accountExternalId,
+      platform: this.platform,
+      externalId: this.nextExternalId('trk'),
+      name: input.name,
+      kind: input.kind,
+      category: input.category,
+    };
+    this.state.trackers.push(created);
+    return created;
+  }
+
+  async sendConversionEvents(input: SendConversionEventsInput): Promise<{ received: number }> {
+    this.assertAccountMatches(input.accountExternalId);
+    return { received: input.events.length };
+  }
+
+  async searchTargetingOptions(input: TargetingSearchInput): Promise<TargetingOptionDomain[]> {
+    this.assertAccountMatches(input.accountExternalId);
+    const q = input.query.trim();
+    return [
+      {
+        id: `${this.platform.toLowerCase()}_${input.type.toLowerCase()}_1`,
+        name: `${q} Enthusiasts`,
+        type: input.type,
+        audienceSizeLower: 120_000,
+        audienceSizeUpper: 450_000,
+        path: ['Interests', 'Shopping & Fashion', `${q} Enthusiasts`],
+      },
+      {
+        id: `${this.platform.toLowerCase()}_${input.type.toLowerCase()}_2`,
+        name: `Online ${q} Shoppers`,
+        type: input.type,
+        audienceSizeLower: 310_000,
+        audienceSizeUpper: 890_000,
+        path: ['Behaviors', 'Purchase Behavior', `Online ${q} Shoppers`],
+      },
+    ];
+  }
+
+  async generateKeywordIdeas(input: KeywordIdeasInput): Promise<KeywordIdeaDomain[]> {
+    this.assertGoogleOnly('Keyword Planner Ideas');
+    this.assertAccountMatches(input.accountExternalId);
+    return input.seedKeywords.flatMap((seed, idx) => [
+      {
+        text: `buy ${seed.toLowerCase()} online`,
+        avgMonthlySearches: 4400 + idx * 800,
+        competition: 'HIGH' as const,
+        lowTopOfPageBidMicros: 320_000n,
+        highTopOfPageBidMicros: 980_000n,
+        currency: input.currency,
+      },
+      {
+        text: `best ${seed.toLowerCase()} price`,
+        avgMonthlySearches: 2900 + idx * 500,
+        competition: 'MEDIUM' as const,
+        lowTopOfPageBidMicros: 210_000n,
+        highTopOfPageBidMicros: 640_000n,
+        currency: input.currency,
+      },
+    ]);
+  }
+
+  // ─── Extensions, Instant Lead Forms, Catalogs & Experiments (B.4) ───
+
+  async createExtension(input: CreateExtensionInput): Promise<ExternalRef> {
+    this.assertAccountMatches(input.accountExternalId);
+    if (this.platform === 'META' && input.kind !== 'META_INSTANT_FORM') {
+      throw new NotSupportedError(`Extension kind ${input.kind} is not supported on META.`);
+    }
+    if (this.platform === 'GOOGLE' && input.kind === 'META_INSTANT_FORM') {
+      throw new NotSupportedError('META_INSTANT_FORM is not supported on GOOGLE.');
+    }
+    return {
+      platform: this.platform,
+      accountExternalId: input.accountExternalId,
+      entityType: 'CAMPAIGN',
+      externalId: this.nextExternalId('ext'),
+    };
+  }
+
+  async fetchLeads(
+    accountExternalId: string,
+    formExternalId: string,
+  ): Promise<LeadRecordDomain[]> {
+    this.assertAccountMatches(accountExternalId);
+    return [
+      {
+        externalId: `lead-${formExternalId}-01`,
+        submittedAtIso: '2026-11-28T10:15:00.000Z',
+        fieldData: [
+          { name: 'full_name', values: ['Tanvir Ahmed'] },
+          { name: 'email', values: ['tanvir.demo@example.com'] },
+          { name: 'phone_number', values: ['+8801711000111'] },
+        ],
+        campaignExternalId:
+          this.platform === 'META' ? 'meta-cmp-06' : 'google-cmp-02',
+        adExternalId: null,
+      },
+      {
+        externalId: `lead-${formExternalId}-02`,
+        submittedAtIso: '2026-11-29T14:40:00.000Z',
+        fieldData: [
+          { name: 'full_name', values: ['Nusrat Jahan'] },
+          { name: 'email', values: ['nusrat.demo@example.com'] },
+          { name: 'phone_number', values: ['+8801819222333'] },
+        ],
+        campaignExternalId:
+          this.platform === 'META' ? 'meta-cmp-06' : 'google-cmp-02',
+        adExternalId: null,
+      },
+    ];
+  }
+
+  async listProductCatalogs(accountExternalId: string): Promise<ProductCatalogDomain[]> {
+    this.assertAccountMatches(accountExternalId);
+    return this.state.catalogs.map((c) => ({ ...c }));
+  }
+
+  async createExperiment(input: CreateExperimentInput): Promise<ExternalRef> {
+    this.assertAccountMatches(input.accountExternalId);
+    return {
+      platform: this.platform,
+      accountExternalId: input.accountExternalId,
+      entityType: 'CAMPAIGN',
+      externalId: this.nextExternalId('exp'),
+    };
+  }
+
   async checkConnection(): Promise<ConnectionReport> {
     const scopes =
       this.platform === 'GOOGLE'
         ? ['https://www.googleapis.com/auth/adwords']
-        : ['ads_read', 'ads_management', 'business_management'];
+        : ['ads_read', 'ads_management', 'business_management', 'leads_retrieval'];
 
     return {
       platform: this.platform,

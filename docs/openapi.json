@@ -1021,7 +1021,36 @@
     "/api/v1/campaigns/{id}/budget": {
       "patch": {
         "operationId": "CampaignsController_updateBudget",
-        "summary": "Update campaign daily budget (guarded by max cap & maxChangePct + audited)",
+        "summary": "Update campaign daily or lifetime budget (guarded by max cap & maxChangePct + audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/campaigns/{id}/schedule": {
+      "patch": {
+        "operationId": "CampaignsController_updateSchedule",
+        "summary": "Update campaign ad schedule / dayparting windows (Google Ads, audited)",
         "parameters": [
           {
             "name": "id",
@@ -1201,7 +1230,36 @@
     "/api/v1/ad-groups/{id}/budget": {
       "patch": {
         "operationId": "AdGroupsController_updateBudget",
-        "summary": "Update Ad Group / Meta Ad Set daily budget or bid (guarded + audited)",
+        "summary": "Update Ad Group / Meta Ad Set daily/lifetime budget or bid (guarded + audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Ad Groups / Ad Sets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ad-groups/{id}/schedule": {
+      "patch": {
+        "operationId": "AdGroupsController_updateSchedule",
+        "summary": "Update Meta Ad Set dayparting schedule (audited)",
         "parameters": [
           {
             "name": "id",
@@ -1429,6 +1487,508 @@
         },
         "tags": [
           "Keywords"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/media": {
+      "get": {
+        "operationId": "MediaAndCreativesOpsController_listMedia",
+        "summary": "List uploaded media assets (images & videos)",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Media & Creatives"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/media/upload": {
+      "post": {
+        "operationId": "MediaAndCreativesOpsController_uploadMedia",
+        "summary": "Upload a raw image (.jpg/.png/.webp) or video (.mp4) directly to Meta (/adimages, /advideos) or Google Ads (assets:mutate)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Media & Creatives"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/creatives/{id}/publish": {
+      "post": {
+        "operationId": "MediaAndCreativesOpsController_publishCreative",
+        "summary": "Publish a Creative library entry live to Meta (/{act_id}/adcreatives) or Google Ads (assets:mutate)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Media & Creatives"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/audiences": {
+      "get": {
+        "operationId": "AudiencesController_list",
+        "summary": "List Custom, Website Remarketing, and Lookalike audiences",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sync",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Audiences"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AudiencesController_create",
+        "summary": "Create a Custom Audience / Customer Match list or Website Remarketing list (audited)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Audiences"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/audiences/{id}/members": {
+      "post": {
+        "operationId": "AudiencesController_uploadMembers",
+        "summary": "Upload customer emails/phones (normalized & SHA-256 hashed server-side; zero raw PII stored or logged)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Audiences"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/audiences/lookalike": {
+      "post": {
+        "operationId": "AudiencesController_createLookalike",
+        "summary": "Create a Meta Lookalike Audience from a seed audience (audited)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Audiences"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversions/trackers": {
+      "get": {
+        "operationId": "ConversionsController_listTrackers",
+        "summary": "List Meta Pixels, Custom Conversions, and Google Conversion Actions",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sync",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conversions & CAPI"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "ConversionsController_createTracker",
+        "summary": "Create a Meta Pixel, Meta Custom Conversion, or Google Conversion Action (audited)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conversions & CAPI"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversions/events": {
+      "post": {
+        "operationId": "ConversionsController_sendEvents",
+        "summary": "Send deduplicated server-side conversion events via Meta CAPI (/{pixel_id}/events) or Google Enhanced Click Conversions (:uploadClickConversions)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Conversions & CAPI"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/discovery/targeting": {
+      "get": {
+        "operationId": "DiscoveryController_searchTargeting",
+        "summary": "Search live Meta interest/behavior/geo autocomplete (/search) or Google user_interest/geo_target_constant",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Discovery & Keyword Planner"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/discovery/keyword-ideas": {
+      "post": {
+        "operationId": "DiscoveryController_generateKeywordIdeas",
+        "summary": "Generate Google Keyword Planner volume, competition, and top-of-page CPC bid forecasts (:generateKeywordIdeas)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Discovery & Keyword Planner"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/extensions": {
+      "get": {
+        "operationId": "AdvancedFormatsController_listExtensions",
+        "summary": "List Ad Extensions (Sitelinks, Callouts, Google Lead Forms, Meta Instant Lead Forms)",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "campaignId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Extensions, Leads, Catalogs & Experiments"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AdvancedFormatsController_createExtension",
+        "summary": "Create a Google Ad Extension (Sitelink, Callout, Lead Form) or Meta Instant Lead Form (audited)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Extensions, Leads, Catalogs & Experiments"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/extensions/{id}/sync-leads": {
+      "post": {
+        "operationId": "AdvancedFormatsController_syncLeads",
+        "summary": "Sync captured leads from a Meta Instant Form (/{form_id}/leads) or Google Lead Form submission view",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Extensions, Leads, Catalogs & Experiments"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/leads": {
+      "get": {
+        "operationId": "AdvancedFormatsController_listLeads",
+        "summary": "List captured leads synced from lead form extensions",
+        "parameters": [
+          {
+            "name": "extensionId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Extensions, Leads, Catalogs & Experiments"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/catalogs": {
+      "get": {
+        "operationId": "AdvancedFormatsController_listCatalogs",
+        "summary": "List Meta Dynamic Product Catalogs (DPA) and Google Merchant Center links",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sync",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Extensions, Leads, Catalogs & Experiments"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/experiments": {
+      "get": {
+        "operationId": "AdvancedFormatsController_listExperiments",
+        "summary": "List Google Campaign Experiments and Meta Ad Studies (A/B Split Tests)",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Extensions, Leads, Catalogs & Experiments"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AdvancedFormatsController_createExperiment",
+        "summary": "Create a Google Campaign Experiment or Meta A/B Split Test Study in PAUSED/SETUP state (audited)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Extensions, Leads, Catalogs & Experiments"
         ],
         "security": [
           {

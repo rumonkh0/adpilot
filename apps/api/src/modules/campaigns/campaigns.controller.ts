@@ -14,6 +14,7 @@ import {
   UpdateCampaignBudgetRequestSchema,
   UpdateDraftRequestSchema,
   UpdateEntityStatusRequestSchema,
+  UpdateScheduleRequestSchema,
 } from '@adpilot/shared';
 import {
   Body,
@@ -163,7 +164,7 @@ export class CampaignsController {
   }
 
   @Patch(':id/budget')
-  @ApiOperation({ summary: 'Update campaign daily budget (guarded by max cap & maxChangePct + audited)' })
+  @ApiOperation({ summary: 'Update campaign daily or lifetime budget (guarded by max cap & maxChangePct + audited)' })
   async updateBudget(
     @Param('id') id: string,
     @Body() body: unknown,
@@ -171,6 +172,17 @@ export class CampaignsController {
   ) {
     const parsed = UpdateCampaignBudgetRequestSchema.parse(body);
     return this.campaignsService.updateCampaignBudget(id, parsed, ctx);
+  }
+
+  @Patch(':id/schedule')
+  @ApiOperation({ summary: 'Update campaign ad schedule / dayparting windows (Google Ads, audited)' })
+  async updateSchedule(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @ReqContext() ctx: RequestContext,
+  ) {
+    const parsed = UpdateScheduleRequestSchema.parse(body);
+    return this.campaignsService.updateCampaignSchedule(id, parsed, ctx);
   }
 
   @Get(':id/negative-keywords')
@@ -226,7 +238,7 @@ export class AdGroupsController {
   }
 
   @Patch(':id/budget')
-  @ApiOperation({ summary: 'Update Ad Group / Meta Ad Set daily budget or bid (guarded + audited)' })
+  @ApiOperation({ summary: 'Update Ad Group / Meta Ad Set daily/lifetime budget or bid (guarded + audited)' })
   async updateBudget(
     @Param('id') id: string,
     @Body() body: unknown,
@@ -234,6 +246,17 @@ export class AdGroupsController {
   ) {
     const parsed = UpdateAdGroupBudgetRequestSchema.parse(body);
     return this.campaignsService.updateAdGroupBudget(id, parsed, ctx);
+  }
+
+  @Patch(':id/schedule')
+  @ApiOperation({ summary: 'Update Meta Ad Set dayparting schedule (audited)' })
+  async updateSchedule(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @ReqContext() ctx: RequestContext,
+  ) {
+    const parsed = UpdateScheduleRequestSchema.parse(body);
+    return this.campaignsService.updateAdGroupSchedule(id, parsed, ctx);
   }
 
   @Patch(':id/targeting')

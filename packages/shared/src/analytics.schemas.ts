@@ -91,7 +91,18 @@ export const SearchTermsAnalyticsQuerySchema = BaseAnalyticsFilterSchema.extend(
 export type SearchTermsAnalyticsQuery = z.infer<typeof SearchTermsAnalyticsQuerySchema>;
 
 export const CreativesAnalyticsQuerySchema = BaseAnalyticsFilterSchema.extend({
-  type: z.enum(['RSA', 'PMAX_ASSET_GROUP', 'IMAGE', 'VIDEO', 'CAROUSEL']).optional(),
+  type: z
+    .enum([
+      'RSA',
+      'PMAX_ASSET_GROUP',
+      'IMAGE',
+      'VIDEO',
+      'CAROUSEL',
+      'YOUTUBE_VIDEO',
+      'SHOPPING_PRODUCT',
+      'DYNAMIC_CATALOG',
+    ])
+    .optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().optional(),
 });

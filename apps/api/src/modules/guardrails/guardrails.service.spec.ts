@@ -13,6 +13,7 @@ function makePolicy(overrides: Partial<GuardrailPolicy>): GuardrailPolicy {
     accountId: null,
     currency: 'USD',
     maxDailyBudgetMicros: 50_000_000n,
+    maxLifetimeBudgetMicros: null,
     maxChangePct: 20,
     requireApproval: true,
     requireActivateConfirm: true,
@@ -82,6 +83,30 @@ describe('GuardrailsService (boundary & scope precedence unit tests)', () => {
     });
     expect(overByOneMicro.passed).toBe(false);
     expect(overByOneMicro.blockingDetails?.['rule']).toBe('maxDailyBudget');
+
+    const lifetimeService = createService([
+      makePolicy({ maxDailyBudgetMicros: 50_000_000n, maxLifetimeBudgetMicros: 500_000_000n }),
+    ]);
+    const lifetimeOk = await lifetimeService.evaluateBudget({
+      accountId: 'acc-1',
+      accountCurrency: 'USD',
+      platform: 'META',
+      proposedBudgetMicros: 500_000_000n,
+      proposedCurrency: 'USD',
+      budgetKind: 'LIFETIME',
+    });
+    expect(lifetimeOk.passed).toBe(true);
+
+    const lifetimeOver = await lifetimeService.evaluateBudget({
+      accountId: 'acc-1',
+      accountCurrency: 'USD',
+      platform: 'META',
+      proposedBudgetMicros: 500_000_001n,
+      proposedCurrency: 'USD',
+      budgetKind: 'LIFETIME',
+    });
+    expect(lifetimeOver.passed).toBe(false);
+    expect(lifetimeOver.blockingDetails?.['rule']).toBe('maxLifetimeBudget');
   });
 
   it('enforces exact maxChangePct boundary using BigInt math (+20% passes, +20.0001% blocks, -25% blocks)', async () => {

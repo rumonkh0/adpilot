@@ -2,21 +2,41 @@ import { EntityStatus, Money, Platform } from '@adpilot/shared';
 import {
   AccountStructure,
   AdAccountDomain,
+  AdScheduleWindowDomain,
+  AudienceDomain,
   AuctionInsightQuery,
   AuctionInsightRow,
   BreakdownQuery,
   BreakdownRow,
   ConnectionReport,
+  ConversionTrackerDomain,
+  CreateConversionTrackerInput,
+  CreateCustomAudienceInput,
+  CreateExperimentInput,
+  CreateExtensionInput,
+  CreateLookalikeAudienceInput,
   DraftPayload,
   ExternalRef,
+  HashedAudienceMembersInput,
+  KeywordIdeaDomain,
+  KeywordIdeasInput,
   KeywordInput,
+  LeadRecordDomain,
+  MediaAssetDomain,
   MetricQuery,
   MetricRow,
   NegativeKeywordInput,
+  ProductCatalogDomain,
+  PublishCreativeInput,
+  PublishedCampaignTree,
   QualityQuery,
   QualityRow,
   SearchTermQuery,
   SearchTermRow,
+  SendConversionEventsInput,
+  TargetingOptionDomain,
+  TargetingSearchInput,
+  UploadMediaAssetInput,
   ValidationResult,
 } from '../domain';
 
@@ -34,17 +54,40 @@ export interface PlatformAdapter {
   fetchAuctionInsights(q: AuctionInsightQuery): Promise<AuctionInsightRow[]>; // Meta throws NotSupportedError
   fetchQuality(q: QualityQuery): Promise<QualityRow[]>;
 
-  // --- Write (all callers must pass GuardrailsService first) ---
+  // --- Core Guarded Writes (all callers must pass GuardrailsService first) ---
   validateDraft(draft: DraftPayload): Promise<ValidationResult>;
   createCampaign(draft: DraftPayload): Promise<ExternalRef>; // ALWAYS created PAUSED
+  publishCampaignTree(draft: DraftPayload): Promise<PublishedCampaignTree>; // Single-click nested tree, ALL PAUSED
   createAdGroup(draft: DraftPayload): Promise<ExternalRef>; // ALWAYS created PAUSED
   createAd(draft: DraftPayload): Promise<ExternalRef>; // ALWAYS created PAUSED
   setStatus(ref: ExternalRef, status: EntityStatus): Promise<void>;
-  updateBudget(ref: ExternalRef, budget: Money): Promise<void>;
+  updateBudget(ref: ExternalRef, budget: Money, budgetKind?: 'DAILY' | 'LIFETIME'): Promise<void>;
+  updateSchedule(ref: ExternalRef, schedule: readonly AdScheduleWindowDomain[]): Promise<void>;
   updateTargeting(ref: ExternalRef, targeting: Record<string, unknown>): Promise<void>;
   addKeywords(ref: ExternalRef, keywords: KeywordInput[]): Promise<ExternalRef[]>; // Google only
   addNegativeKeywords(ref: ExternalRef, kws: NegativeKeywordInput[]): Promise<ExternalRef[]>; // Google only
   removeNegativeKeyword(ref: ExternalRef, negativeExternalId: string): Promise<void>; // Google only
+
+  // --- Media & Creative Publishing (B.1) ---
+  uploadMediaAsset(input: UploadMediaAssetInput): Promise<MediaAssetDomain>;
+  publishCreative(input: PublishCreativeInput): Promise<ExternalRef>;
+
+  // --- Audiences, Pixels/Conversions & Discovery (B.3) ---
+  listAudiences(accountExternalId: string): Promise<AudienceDomain[]>;
+  createCustomAudience(input: CreateCustomAudienceInput): Promise<AudienceDomain>;
+  uploadAudienceMembers(input: HashedAudienceMembersInput): Promise<{ uploaded: number }>;
+  createLookalikeAudience(input: CreateLookalikeAudienceInput): Promise<AudienceDomain>; // Meta only
+  listConversionTrackers(accountExternalId: string): Promise<ConversionTrackerDomain[]>;
+  createConversionTracker(input: CreateConversionTrackerInput): Promise<ConversionTrackerDomain>;
+  sendConversionEvents(input: SendConversionEventsInput): Promise<{ received: number }>;
+  searchTargetingOptions(input: TargetingSearchInput): Promise<TargetingOptionDomain[]>;
+  generateKeywordIdeas(input: KeywordIdeasInput): Promise<KeywordIdeaDomain[]>; // Google only
+
+  // --- Advanced Formats: Extensions, Instant Lead Forms, Catalogs & Experiments (B.4) ---
+  createExtension(input: CreateExtensionInput): Promise<ExternalRef>;
+  fetchLeads(accountExternalId: string, formExternalId: string): Promise<LeadRecordDomain[]>;
+  listProductCatalogs(accountExternalId: string): Promise<ProductCatalogDomain[]>;
+  createExperiment(input: CreateExperimentInput): Promise<ExternalRef>; // ALWAYS created PAUSED
 
   // --- Health ---
   checkConnection(): Promise<ConnectionReport>;

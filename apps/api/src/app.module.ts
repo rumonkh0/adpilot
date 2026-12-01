@@ -12,6 +12,7 @@ import { CampaignsModule } from './modules/campaigns/campaigns.module';
 import { ConnectionsModule } from './modules/connections/connections.module';
 import { GuardrailsModule } from './modules/guardrails/guardrails.module';
 import { HealthModule } from './modules/health/health.module';
+import { PlatformOpsModule } from './modules/platform-ops/platform-ops.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { PrismaModule } from './prisma/prisma.module';
 
@@ -30,6 +31,7 @@ import { PrismaModule } from './prisma/prisma.module';
     AlertsModule,
     AnnotationsModule,
     CampaignsModule,
+    PlatformOpsModule,
   ],
   providers: [
     {

@@ -42,6 +42,9 @@ export class GuardrailsRepository {
         accountId: input.accountId ?? null,
         currency: input.currency,
         maxDailyBudgetMicros: parseMicros(input.maxDailyBudgetMicros),
+        maxLifetimeBudgetMicros: input.maxLifetimeBudgetMicros
+          ? parseMicros(input.maxLifetimeBudgetMicros)
+          : null,
         maxChangePct: input.maxChangePct,
         requireApproval: input.requireApproval,
         requireActivateConfirm: input.requireActivateConfirm,
@@ -56,6 +59,12 @@ export class GuardrailsRepository {
       data: {
         currency: input.currency,
         maxDailyBudgetMicros: parseMicros(input.maxDailyBudgetMicros),
+        maxLifetimeBudgetMicros:
+          input.maxLifetimeBudgetMicros !== undefined
+            ? input.maxLifetimeBudgetMicros
+              ? parseMicros(input.maxLifetimeBudgetMicros)
+              : null
+            : undefined,
         maxChangePct: input.maxChangePct,
         requireApproval: input.requireApproval,
         requireActivateConfirm: input.requireActivateConfirm,

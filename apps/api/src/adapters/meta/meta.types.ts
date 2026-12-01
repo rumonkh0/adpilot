@@ -29,6 +29,7 @@ export interface MetaCampaignRaw {
   readonly status?: string;
   readonly effective_status?: string;
   readonly daily_budget?: string; // minor units (cents) as string
+  readonly lifetime_budget?: string; // minor units (cents) as string
   readonly bid_strategy?: string;
   readonly start_time?: string;
   readonly stop_time?: string;
@@ -41,6 +42,7 @@ export interface MetaAdSetRaw {
   readonly status?: string;
   readonly effective_status?: string;
   readonly daily_budget?: string;
+  readonly lifetime_budget?: string;
   readonly bid_amount?: string;
   readonly targeting?: Record<string, unknown>;
   readonly learning_stage_info?: {

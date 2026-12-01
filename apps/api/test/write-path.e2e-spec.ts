@@ -89,7 +89,12 @@ describe('Safe Write Path: Drafts, Guardrails, Entity Control & Audit (e2e)', ()
       where: { externalId: { startsWith: 'google-mock-' } },
     });
     await prisma.creative.deleteMany({
-      where: { name: 'Winter Hook v3' },
+      where: {
+        OR: [
+          { name: 'Winter Hook v3' },
+          { externalId: { startsWith: 'google-mock-' } },
+        ],
+      },
     });
     await prisma.draft.deleteMany({
       where: { accountId: { in: [googleAccountId, metaAccountId] } },

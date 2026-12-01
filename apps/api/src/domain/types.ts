@@ -8,7 +8,15 @@ import {
   Platform,
 } from '@adpilot/shared';
 
-export type CreativeTypeDomain = 'RSA' | 'PMAX_ASSET_GROUP' | 'IMAGE' | 'VIDEO' | 'CAROUSEL';
+export type CreativeTypeDomain =
+  | 'RSA'
+  | 'PMAX_ASSET_GROUP'
+  | 'IMAGE'
+  | 'VIDEO'
+  | 'CAROUSEL'
+  | 'YOUTUBE_VIDEO'
+  | 'SHOPPING_PRODUCT'
+  | 'DYNAMIC_CATALOG';
 export type TouchTypeDomain = 'CLICK' | 'VIEW';
 
 export interface AdAccountDomain {
@@ -30,6 +38,9 @@ export interface CampaignDomain {
   readonly channelType?: string | null;
   readonly status: EntityStatus;
   readonly dailyBudgetMicros?: bigint | null;
+  readonly lifetimeBudgetMicros?: bigint | null;
+  readonly adSchedule?: AdScheduleWindowDomain[] | null;
+  readonly platformConfig?: Record<string, unknown> | null;
   readonly biddingStrategy?: string | null;
   readonly startDate?: string | null;
   readonly endDate?: string | null;
@@ -44,7 +55,10 @@ export interface AdGroupDomain {
   readonly status: EntityStatus;
   readonly targeting?: Record<string, unknown> | null;
   readonly dailyBudgetMicros?: bigint | null;
+  readonly lifetimeBudgetMicros?: bigint | null;
   readonly bidAmountMicros?: bigint | null;
+  readonly adSchedule?: AdScheduleWindowDomain[] | null;
+  readonly platformConfig?: Record<string, unknown> | null;
   readonly learningStatus?: string | null;
 }
 
@@ -320,3 +334,226 @@ export interface ConnectionReport {
 }
 
 export type MoneyDomain = Money;
+
+// ─── Advanced Platform Capabilities Domain Types (M7.5) ───
+
+export interface AdScheduleWindowDomain {
+  readonly dayOfWeek: 'MON' | 'TUE' | 'WED' | 'THU' | 'FRI' | 'SAT' | 'SUN';
+  readonly startHour: number;
+  readonly endHour: number;
+  readonly bidModifier?: number;
+}
+
+export interface PublishedCampaignTree {
+  readonly campaignExternalId: string;
+  readonly adGroups: ReadonlyArray<{
+    readonly externalId: string;
+    readonly name: string;
+    readonly dailyBudgetMicros?: bigint | null;
+    readonly lifetimeBudgetMicros?: bigint | null;
+    readonly bidAmountMicros?: bigint | null;
+    readonly targeting?: Record<string, unknown> | null;
+    readonly adSchedule?: AdScheduleWindowDomain[] | null;
+    readonly platformConfig?: Record<string, unknown> | null;
+    readonly ads: ReadonlyArray<{
+      readonly externalId: string;
+      readonly name: string;
+      readonly creative?: {
+        readonly externalId: string;
+        readonly type: CreativeTypeDomain;
+        readonly name: string;
+        readonly headline?: string | null;
+        readonly body?: string | null;
+        readonly callToAction?: string | null;
+        readonly landingUrl?: string | null;
+        readonly mediaUrl?: string | null;
+        readonly assets?: CreativeAssetDomain[] | null;
+      } | null;
+    }>;
+    readonly keywords: ReadonlyArray<{
+      readonly externalId: string;
+      readonly text: string;
+      readonly matchType: 'EXACT' | 'PHRASE' | 'BROAD';
+    }>;
+  }>;
+  readonly negativeKeywords: ReadonlyArray<{
+    readonly externalId: string;
+    readonly text: string;
+    readonly matchType: 'EXACT' | 'PHRASE' | 'BROAD';
+    readonly source: 'manual' | 'search_term_report';
+  }>;
+}
+
+export interface UploadMediaAssetInput {
+  readonly accountExternalId: string;
+  readonly kind: 'IMAGE' | 'VIDEO';
+  readonly name: string;
+  readonly mimeType: string;
+  readonly contentBase64?: string;
+  readonly sourceUrl?: string;
+}
+
+export interface MediaAssetDomain {
+  readonly accountExternalId: string;
+  readonly platform: Platform;
+  readonly externalId: string;
+  readonly kind: 'IMAGE' | 'VIDEO';
+  readonly name: string;
+  readonly mimeType: string;
+  readonly url?: string | null;
+  readonly thumbnailUrl?: string | null;
+}
+
+export interface PublishCreativeInput {
+  readonly accountExternalId: string;
+  readonly type: CreativeTypeDomain;
+  readonly name: string;
+  readonly headline?: string | null;
+  readonly body?: string | null;
+  readonly callToAction?: string | null;
+  readonly landingUrl?: string | null;
+  readonly mediaExternalId?: string | null;
+  readonly mediaUrl?: string | null;
+  readonly pageId?: string | null;
+  readonly assets?: Record<string, unknown>[] | null;
+}
+
+export interface AudienceDomain {
+  readonly accountExternalId: string;
+  readonly platform: Platform;
+  readonly externalId: string;
+  readonly name: string;
+  readonly kind: 'CUSTOM_LIST' | 'WEBSITE_REMARKETING' | 'LOOKALIKE';
+  readonly description?: string | null;
+  readonly memberCount: number;
+}
+
+export interface CreateCustomAudienceInput {
+  readonly accountExternalId: string;
+  readonly name: string;
+  readonly kind: 'CUSTOM_LIST' | 'WEBSITE_REMARKETING';
+  readonly description?: string;
+  readonly retentionDays: number;
+}
+
+export interface HashedAudienceMembersInput {
+  readonly accountExternalId: string;
+  readonly audienceExternalId: string;
+  /** Strictly SHA-256 hex strings (64 lowercase hex chars). Never raw PII. */
+  readonly sha256Emails: readonly string[];
+  readonly sha256Phones: readonly string[];
+}
+
+export interface CreateLookalikeAudienceInput {
+  readonly accountExternalId: string;
+  readonly sourceAudienceExternalId: string;
+  readonly name: string;
+  readonly country: string;
+  readonly ratio: number;
+}
+
+export interface ConversionTrackerDomain {
+  readonly accountExternalId: string;
+  readonly platform: Platform;
+  readonly externalId: string;
+  readonly name: string;
+  readonly kind: 'PIXEL' | 'CUSTOM_CONVERSION' | 'GOOGLE_CONVERSION_ACTION';
+  readonly category?: string | null;
+}
+
+export interface CreateConversionTrackerInput {
+  readonly accountExternalId: string;
+  readonly name: string;
+  readonly kind: 'PIXEL' | 'CUSTOM_CONVERSION' | 'GOOGLE_CONVERSION_ACTION';
+  readonly category: string;
+  readonly rule?: Record<string, unknown>;
+}
+
+export interface HashedServerConversionEvent {
+  readonly eventId: string;
+  readonly eventName: string;
+  readonly eventTimeIso: string;
+  readonly valueMicros: bigint;
+  readonly currency: string;
+  readonly orderId?: string;
+  readonly gclid?: string;
+  readonly fbclid?: string;
+  readonly sha256Email?: string;
+  readonly sha256Phone?: string;
+  readonly eventSourceUrl?: string;
+}
+
+export interface SendConversionEventsInput {
+  readonly accountExternalId: string;
+  readonly trackerExternalId: string;
+  readonly events: readonly HashedServerConversionEvent[];
+}
+
+export interface TargetingSearchInput {
+  readonly accountExternalId: string;
+  readonly query: string;
+  readonly type: 'INTEREST' | 'BEHAVIOR' | 'GEO';
+}
+
+export interface TargetingOptionDomain {
+  readonly id: string;
+  readonly name: string;
+  readonly type: 'INTEREST' | 'BEHAVIOR' | 'GEO';
+  readonly audienceSizeLower: number | null;
+  readonly audienceSizeUpper: number | null;
+  readonly path?: string[];
+}
+
+export interface KeywordIdeasInput {
+  readonly accountExternalId: string;
+  readonly currency: string;
+  readonly seedKeywords: readonly string[];
+  readonly pageUrl?: string;
+  readonly languageId: string;
+  readonly geoTargetIds: readonly string[];
+}
+
+export interface KeywordIdeaDomain {
+  readonly text: string;
+  readonly avgMonthlySearches: number;
+  readonly competition: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNSPECIFIED';
+  readonly lowTopOfPageBidMicros: bigint;
+  readonly highTopOfPageBidMicros: bigint;
+  readonly currency: string;
+}
+
+export interface CreateExtensionInput {
+  readonly accountExternalId: string;
+  readonly campaignExternalId?: string;
+  readonly kind: 'SITELINK' | 'CALLOUT' | 'GOOGLE_LEAD_FORM' | 'META_INSTANT_FORM';
+  readonly name: string;
+  readonly spec: Record<string, unknown>;
+}
+
+export interface LeadRecordDomain {
+  readonly externalId: string;
+  readonly submittedAtIso: string;
+  readonly fieldData: ReadonlyArray<{ readonly name: string; readonly values: readonly string[] }>;
+  readonly campaignExternalId?: string | null;
+  readonly adExternalId?: string | null;
+}
+
+export interface ProductCatalogDomain {
+  readonly accountExternalId: string;
+  readonly platform: Platform;
+  readonly externalId: string;
+  readonly name: string;
+  readonly itemCount: number;
+  readonly productSets: ReadonlyArray<Record<string, unknown>>;
+}
+
+export interface CreateExperimentInput {
+  readonly accountExternalId: string;
+  readonly name: string;
+  readonly controlCampaignExternalId: string;
+  readonly treatmentCampaignExternalId: string;
+  readonly trafficSplitPct: number;
+  readonly startDate?: string;
+  readonly endDate?: string;
+  readonly hypothesis?: string;
+}

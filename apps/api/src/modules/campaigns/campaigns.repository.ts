@@ -183,7 +183,12 @@ export class CampaignsRepository {
     objective?: string | null;
     channelType?: string | null;
     dailyBudgetMicros?: bigint | null;
+    lifetimeBudgetMicros?: bigint | null;
+    adSchedule?: Prisma.InputJsonValue;
+    platformConfig?: Prisma.InputJsonValue;
     biddingStrategy?: string | null;
+    startDate?: Date;
+    endDate?: Date | null;
     raw?: Prisma.InputJsonValue;
   }): Promise<Campaign> {
     return this.prisma.campaign.create({
@@ -196,8 +201,12 @@ export class CampaignsRepository {
         channelType: input.channelType ?? null,
         status: PrismaEntityStatus.PAUSED, // Always PAUSED
         dailyBudgetMicros: input.dailyBudgetMicros ?? null,
+        lifetimeBudgetMicros: input.lifetimeBudgetMicros ?? null,
+        adSchedule: input.adSchedule ?? Prisma.JsonNull,
+        platformConfig: input.platformConfig ?? Prisma.JsonNull,
         biddingStrategy: input.biddingStrategy ?? null,
-        startDate: new Date(),
+        startDate: input.startDate ?? new Date(),
+        endDate: input.endDate ?? null,
         raw: input.raw ?? Prisma.JsonNull,
       },
     });
@@ -210,10 +219,20 @@ export class CampaignsRepository {
     });
   }
 
-  async updateCampaignBudget(id: string, dailyBudgetMicros: bigint): Promise<Campaign> {
+  async updateCampaignBudget(
+    id: string,
+    data: { dailyBudgetMicros?: bigint; lifetimeBudgetMicros?: bigint },
+  ): Promise<Campaign> {
     return this.prisma.campaign.update({
       where: { id },
-      data: { dailyBudgetMicros },
+      data,
+    });
+  }
+
+  async updateCampaignSchedule(id: string, adSchedule: Prisma.InputJsonValue): Promise<Campaign> {
+    return this.prisma.campaign.update({
+      where: { id },
+      data: { adSchedule },
     });
   }
 
@@ -238,8 +257,11 @@ export class CampaignsRepository {
     externalId: string;
     name: string;
     dailyBudgetMicros?: bigint | null;
+    lifetimeBudgetMicros?: bigint | null;
     bidAmountMicros?: bigint | null;
     targeting?: Prisma.InputJsonValue;
+    adSchedule?: Prisma.InputJsonValue;
+    platformConfig?: Prisma.InputJsonValue;
   }): Promise<AdGroup> {
     return this.prisma.adGroup.create({
       data: {
@@ -249,8 +271,11 @@ export class CampaignsRepository {
         name: input.name,
         status: PrismaEntityStatus.PAUSED,
         dailyBudgetMicros: input.dailyBudgetMicros ?? null,
+        lifetimeBudgetMicros: input.lifetimeBudgetMicros ?? null,
         bidAmountMicros: input.bidAmountMicros ?? null,
         targeting: input.targeting ?? Prisma.JsonNull,
+        adSchedule: input.adSchedule ?? Prisma.JsonNull,
+        platformConfig: input.platformConfig ?? Prisma.JsonNull,
         learningStatus: input.platform === 'META' ? 'LEARNING' : null,
       },
     });
@@ -265,11 +290,22 @@ export class CampaignsRepository {
 
   async updateAdGroupBudget(
     id: string,
-    data: { dailyBudgetMicros?: bigint; bidAmountMicros?: bigint },
+    data: {
+      dailyBudgetMicros?: bigint;
+      lifetimeBudgetMicros?: bigint;
+      bidAmountMicros?: bigint;
+    },
   ): Promise<AdGroup> {
     return this.prisma.adGroup.update({
       where: { id },
       data,
+    });
+  }
+
+  async updateAdGroupSchedule(id: string, adSchedule: Prisma.InputJsonValue): Promise<AdGroup> {
+    return this.prisma.adGroup.update({
+      where: { id },
+      data: { adSchedule },
     });
   }
 
@@ -359,6 +395,36 @@ export class CampaignsRepository {
         mediaUrl: input.mediaUrl ?? null,
         thumbnailUrl: input.thumbnailUrl ?? null,
         assets: input.assets ? (input.assets as Prisma.InputJsonValue) : Prisma.JsonNull,
+      },
+    });
+  }
+
+  async createPublishedCreativeRecord(input: {
+    accountId: string;
+    platform: Platform;
+    externalId: string;
+    type: string;
+    name: string;
+    headline?: string | null;
+    body?: string | null;
+    callToAction?: string | null;
+    landingUrl?: string | null;
+    mediaUrl?: string | null;
+    assets?: Prisma.InputJsonValue;
+  }): Promise<Creative> {
+    return this.prisma.creative.create({
+      data: {
+        accountId: input.accountId,
+        platform: input.platform,
+        externalId: input.externalId,
+        type: input.type as CreativeType,
+        name: input.name,
+        headline: input.headline ?? null,
+        body: input.body ?? null,
+        callToAction: input.callToAction ?? null,
+        landingUrl: input.landingUrl ?? null,
+        mediaUrl: input.mediaUrl ?? null,
+        assets: input.assets ?? Prisma.JsonNull,
       },
     });
   }

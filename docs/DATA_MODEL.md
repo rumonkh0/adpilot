@@ -344,7 +344,8 @@ The generator (`adapters/mock/generator`) writes through the **same sync pipelin
 |---|---|---|
 | `0001_core` | Enums, connections, ad_accounts, structure, facts, business data, write path, ops | M1 |
 | `0002_constraints` | Raw SQL: `CHECK` constraints (I3, I4, I11), partial unique index for GLOBAL guardrail policy, revoke `UPDATE/DELETE` on `audit_log` | M1 |
-| `0003_phase2` | `funnel_steps_daily`, `organic_keywords_daily`, FX table, snapshot tables | Later |
+| `0003_advanced_ads` | `lifetimeBudgetMicros`, `adSchedule`, `platformConfig`, `maxLifetimeBudgetMicros`, plus `media_assets`, `audiences`, `conversion_trackers`, `conversion_event_logs`, `ad_extensions`, `leads`, `product_catalogs`, `experiments` & SQL `CHECK` constraints | M7.5 |
+| `0004_phase2` | Additional FX & snapshot tables | Later |
 
 Rules: migrations are additive and reviewed; never edit an applied migration; every migration runs in CI against a fresh database.
 

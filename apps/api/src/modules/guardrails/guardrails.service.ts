@@ -25,6 +25,7 @@ export interface ResolvedGuardrailPolicy {
   readonly scope: 'ACCOUNT' | 'PLATFORM' | 'GLOBAL';
   readonly currency: string;
   readonly maxDailyBudgetMicros: bigint;
+  readonly maxLifetimeBudgetMicros: bigint;
   readonly maxChangePct: number;
   readonly requireApproval: boolean;
   readonly requireActivateConfirm: boolean;
@@ -47,6 +48,9 @@ function mapPolicy(p: GuardrailPolicy): GuardrailPolicyItem {
     accountId: p.accountId,
     currency: p.currency,
     maxDailyBudgetMicros: p.maxDailyBudgetMicros.toString(),
+    maxLifetimeBudgetMicros: p.maxLifetimeBudgetMicros
+      ? p.maxLifetimeBudgetMicros.toString()
+      : null,
     maxChangePct: p.maxChangePct,
     requireApproval: p.requireApproval,
     requireActivateConfirm: p.requireActivateConfirm,
@@ -153,6 +157,8 @@ export class GuardrailsService {
         scope: 'ACCOUNT',
         currency: accountPolicy.currency,
         maxDailyBudgetMicros: accountPolicy.maxDailyBudgetMicros,
+        maxLifetimeBudgetMicros:
+          accountPolicy.maxLifetimeBudgetMicros ?? accountPolicy.maxDailyBudgetMicros * 30n,
         maxChangePct: accountPolicy.maxChangePct,
         requireApproval: accountPolicy.requireApproval,
         requireActivateConfirm: accountPolicy.requireActivateConfirm,
@@ -168,6 +174,8 @@ export class GuardrailsService {
         scope: 'PLATFORM',
         currency: platformPolicy.currency,
         maxDailyBudgetMicros: platformPolicy.maxDailyBudgetMicros,
+        maxLifetimeBudgetMicros:
+          platformPolicy.maxLifetimeBudgetMicros ?? platformPolicy.maxDailyBudgetMicros * 30n,
         maxChangePct: platformPolicy.maxChangePct,
         requireApproval: platformPolicy.requireApproval,
         requireActivateConfirm: platformPolicy.requireActivateConfirm,
@@ -183,6 +191,8 @@ export class GuardrailsService {
         scope: 'GLOBAL',
         currency: globalPolicy.currency,
         maxDailyBudgetMicros: globalPolicy.maxDailyBudgetMicros,
+        maxLifetimeBudgetMicros:
+          globalPolicy.maxLifetimeBudgetMicros ?? globalPolicy.maxDailyBudgetMicros * 30n,
         maxChangePct: globalPolicy.maxChangePct,
         requireApproval: globalPolicy.requireApproval,
         requireActivateConfirm: globalPolicy.requireActivateConfirm,
@@ -190,10 +200,12 @@ export class GuardrailsService {
       };
     }
 
+    const fallbackDaily = parseMicros(this.envConfig.GUARDRAIL_MAX_DAILY_BUDGET_MICROS);
     return {
       scope: 'GLOBAL',
       currency: 'USD',
-      maxDailyBudgetMicros: parseMicros(this.envConfig.GUARDRAIL_MAX_DAILY_BUDGET_MICROS),
+      maxDailyBudgetMicros: fallbackDaily,
+      maxLifetimeBudgetMicros: fallbackDaily * 30n,
       maxChangePct: this.envConfig.GUARDRAIL_MAX_CHANGE_PCT,
       requireApproval: true,
       requireActivateConfirm: true,
@@ -208,9 +220,11 @@ export class GuardrailsService {
     proposedBudgetMicros: bigint;
     proposedCurrency: string;
     currentBudgetMicros?: bigint | null;
+    budgetKind?: 'DAILY' | 'LIFETIME';
   }): Promise<BudgetGuardrailEvaluation> {
     const policy = await this.resolvePolicy(params.accountId, params.platform);
     const checks: GuardrailCheckItem[] = [];
+    const budgetKind = params.budgetKind ?? 'DAILY';
 
     // 1. Currency match (always enforced, even if policy disabled)
     const currencyMatchesAccount = params.proposedCurrency === params.accountCurrency;
@@ -247,19 +261,23 @@ export class GuardrailsService {
       return { passed: true, policy, checks };
     }
 
-    // 2. Positive budget & max daily budget cap
+    // 2. Positive budget & max daily/lifetime budget cap
+    const capMicros =
+      budgetKind === 'LIFETIME' ? policy.maxLifetimeBudgetMicros : policy.maxDailyBudgetMicros;
+    const capRuleName = budgetKind === 'LIFETIME' ? 'maxLifetimeBudget' : 'maxDailyBudget';
+    const kindLabel = budgetKind === 'LIFETIME' ? 'Lifetime' : 'Daily';
+
     const withinBudgetCap =
-      params.proposedBudgetMicros > 0n &&
-      params.proposedBudgetMicros <= policy.maxDailyBudgetMicros;
+      params.proposedBudgetMicros > 0n && params.proposedBudgetMicros <= capMicros;
     checks.push({
-      rule: 'maxDailyBudget',
+      rule: capRuleName,
       passed: withinBudgetCap,
-      limitMicros: policy.maxDailyBudgetMicros.toString(),
+      limitMicros: capMicros.toString(),
       actualMicros: params.proposedBudgetMicros.toString(),
       ...(withinBudgetCap
         ? {}
         : {
-            message: `Daily budget ${formatMoney(params.proposedBudgetMicros, params.accountCurrency)} exceeds the maximum ${formatMoney(policy.maxDailyBudgetMicros, params.accountCurrency)} for this account.`,
+            message: `${kindLabel} budget ${formatMoney(params.proposedBudgetMicros, params.accountCurrency)} exceeds the maximum ${formatMoney(capMicros, params.accountCurrency)} for this account.`,
           }),
     });
 
@@ -268,10 +286,10 @@ export class GuardrailsService {
         passed: false,
         policy,
         checks,
-        blockingReason: `Daily budget ${formatMoney(params.proposedBudgetMicros, params.accountCurrency)} exceeds the maximum ${formatMoney(policy.maxDailyBudgetMicros, params.accountCurrency)} for this account.`,
+        blockingReason: `${kindLabel} budget ${formatMoney(params.proposedBudgetMicros, params.accountCurrency)} exceeds the maximum ${formatMoney(capMicros, params.accountCurrency)} for this account.`,
         blockingDetails: {
-          rule: 'maxDailyBudget',
-          limitMicros: policy.maxDailyBudgetMicros.toString(),
+          rule: capRuleName,
+          limitMicros: capMicros.toString(),
           actualMicros: params.proposedBudgetMicros.toString(),
         },
       };
