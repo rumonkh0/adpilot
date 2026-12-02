@@ -199,6 +199,9 @@ export class MockAdapter implements PlatformAdapter {
   }
 
   async fetchMetrics(q: MetricQuery): Promise<MetricRow[]> {
+    if (q.level === 'KEYWORD') {
+      this.assertGoogleOnly('Keyword-level metrics');
+    }
     this.assertAccountMatches(q.accountExternalId);
     const source =
       this.platform === 'GOOGLE' ? this.dataset.googleMetrics : this.dataset.metaMetrics;
@@ -211,6 +214,9 @@ export class MockAdapter implements PlatformAdapter {
   }
 
   async fetchBreakdown(q: BreakdownQuery): Promise<BreakdownRow[]> {
+    if (q.breakdownType === 'NETWORK') {
+      this.assertGoogleOnly('NETWORK breakdown');
+    }
     this.assertAccountMatches(q.accountExternalId);
     const source =
       this.platform === 'GOOGLE' ? this.dataset.googleBreakdowns : this.dataset.metaBreakdowns;

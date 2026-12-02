@@ -29,6 +29,7 @@ import {
 } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
 import { CreativeType, MetricDaily } from '@prisma/client';
+import { supportsCapability } from '../../adapters/platform-capabilities';
 import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
 import { CurrencyMismatchError, NotSupportedError } from '../../common/errors/adpilot.error';
 import {
@@ -392,8 +393,14 @@ export class AnalyticsService {
   }
 
   async getCampaignsTable(query: CampaignsAnalyticsQuery): Promise<CampaignsAnalyticsResponse> {
-    if (query.level === 'keyword' && query.platform === 'META') {
-      throw new NotSupportedError('Keyword-level analytics are not supported on platform META.');
+    if (
+      query.level === 'keyword' &&
+      query.platform &&
+      !supportsCapability(query.platform, 'KEYWORD_METRICS')
+    ) {
+      throw new NotSupportedError(
+        `Keyword-level analytics are not supported on platform ${query.platform}.`,
+      );
     }
 
     const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
@@ -622,8 +629,14 @@ export class AnalyticsService {
     const { from, to } = await this.resolvePeriod(query);
     const breakdownType = query.type.toUpperCase() as BreakdownType;
 
-    if (breakdownType === 'NETWORK' && query.platform === 'META') {
-      throw new NotSupportedError('Network breakdown is not supported on platform META.');
+    if (
+      breakdownType === 'NETWORK' &&
+      query.platform &&
+      !supportsCapability(query.platform, 'NETWORK_BREAKDOWN')
+    ) {
+      throw new NotSupportedError(
+        `Network breakdown is not supported on platform ${query.platform}.`,
+      );
     }
 
     const rawRows = await this.repo.findBreakdownRows({
@@ -682,8 +695,10 @@ export class AnalyticsService {
   }
 
   async getSearchTerms(query: SearchTermsAnalyticsQuery): Promise<SearchTermsResponse> {
-    if (query.platform === 'META') {
-      throw new NotSupportedError('Search terms are not supported on platform META.');
+    if (query.platform && !supportsCapability(query.platform, 'SEARCH_TERMS')) {
+      throw new NotSupportedError(
+        `Search terms are not supported on platform ${query.platform}.`,
+      );
     }
 
     const { from, to } = await this.resolvePeriod(query);
@@ -771,8 +786,10 @@ export class AnalyticsService {
   }
 
   async getQualityScore(query: BaseAnalyticsFilter): Promise<QualityScoreResponse> {
-    if (query.platform === 'META') {
-      throw new NotSupportedError('Quality Score analytics are not supported on platform META.');
+    if (query.platform && !supportsCapability(query.platform, 'QUALITY_SCORE')) {
+      throw new NotSupportedError(
+        `Quality Score analytics are not supported on platform ${query.platform}.`,
+      );
     }
 
     const { from, to } = await this.resolvePeriod(query);
@@ -873,8 +890,10 @@ export class AnalyticsService {
   }
 
   async getAuctionInsights(query: BaseAnalyticsFilter): Promise<AuctionInsightsResponse> {
-    if (query.platform === 'META') {
-      throw new NotSupportedError('Auction insights are not supported on platform META.');
+    if (query.platform && !supportsCapability(query.platform, 'AUCTION_INSIGHTS')) {
+      throw new NotSupportedError(
+        `Auction insights are not supported on platform ${query.platform}.`,
+      );
     }
 
     const { from, to } = await this.resolvePeriod(query);

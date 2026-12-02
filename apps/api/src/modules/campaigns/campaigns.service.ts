@@ -28,6 +28,7 @@ import {
 } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
 import { Draft, Prisma } from '@prisma/client';
+import { supportsCapability } from '../../adapters/platform-capabilities';
 import {
   InvalidStateError,
   NotFoundError,
@@ -1557,8 +1558,8 @@ export class CampaignsService {
   async listKeywords(adGroupId: string) {
     const ag = await this.repo.findAdGroupById(adGroupId);
     if (!ag) throw new NotFoundError(`AdGroup ${adGroupId} was not found.`);
-    if (ag.platform !== 'GOOGLE') {
-      throw new NotSupportedError('Keywords are not supported on platform META.');
+    if (!supportsCapability(ag.platform, 'KEYWORDS')) {
+      throw new NotSupportedError(`Keywords are not supported on platform ${ag.platform}.`);
     }
     const keywords = await this.repo.listKeywordsByAdGroup(adGroupId);
     return {
@@ -1580,8 +1581,8 @@ export class CampaignsService {
   async addKeywords(adGroupId: string, body: AddKeywordsRequest, ctx: RequestContext) {
     const ag = await this.repo.findAdGroupById(adGroupId);
     if (!ag) throw new NotFoundError(`AdGroup ${adGroupId} was not found.`);
-    if (ag.platform !== 'GOOGLE') {
-      throw new NotSupportedError('Keywords are not supported on platform META.');
+    if (!supportsCapability(ag.platform, 'KEYWORDS')) {
+      throw new NotSupportedError(`Keywords are not supported on platform ${ag.platform}.`);
     }
 
     const mode = ag.campaign.account.connection.mode as DbMode;
@@ -1662,8 +1663,10 @@ export class CampaignsService {
   async listNegativeKeywords(campaignId: string) {
     const campaign = await this.repo.findCampaignById(campaignId);
     if (!campaign) throw new NotFoundError(`Campaign ${campaignId} was not found.`);
-    if (campaign.platform !== 'GOOGLE') {
-      throw new NotSupportedError('Negative keywords are not supported on platform META.');
+    if (!supportsCapability(campaign.platform, 'NEGATIVE_KEYWORDS')) {
+      throw new NotSupportedError(
+        `Negative keywords are not supported on platform ${campaign.platform}.`,
+      );
     }
     const items = await this.repo.listNegativeKeywords(campaignId);
     return {
@@ -1686,8 +1689,10 @@ export class CampaignsService {
   ) {
     const campaign = await this.repo.findCampaignById(campaignId);
     if (!campaign) throw new NotFoundError(`Campaign ${campaignId} was not found.`);
-    if (campaign.platform !== 'GOOGLE') {
-      throw new NotSupportedError('Negative keywords are not supported on platform META.');
+    if (!supportsCapability(campaign.platform, 'NEGATIVE_KEYWORDS')) {
+      throw new NotSupportedError(
+        `Negative keywords are not supported on platform ${campaign.platform}.`,
+      );
     }
 
     const mode = campaign.account.connection.mode as DbMode;
@@ -1738,8 +1743,10 @@ export class CampaignsService {
   async removeNegativeKeyword(campaignId: string, negId: string, ctx: RequestContext) {
     const campaign = await this.repo.findCampaignById(campaignId);
     if (!campaign) throw new NotFoundError(`Campaign ${campaignId} was not found.`);
-    if (campaign.platform !== 'GOOGLE') {
-      throw new NotSupportedError('Negative keywords are not supported on platform META.');
+    if (!supportsCapability(campaign.platform, 'NEGATIVE_KEYWORDS')) {
+      throw new NotSupportedError(
+        `Negative keywords are not supported on platform ${campaign.platform}.`,
+      );
     }
 
     const existing = await this.repo.findNegativeKeywordById(negId);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { getIncrementalSyncJobs } from '../../adapters/platform-capabilities';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
 import { Phase2AnalyticsService } from '../analytics/phase2-analytics.service';
@@ -48,10 +49,7 @@ export class SyncScheduler {
     const connections = await this.syncRepo.listConnections();
     for (const conn of connections) {
       if (conn.status === 'FAILED' || conn.status === 'EXPIRED') continue;
-      const jobs =
-        conn.platform === 'GOOGLE'
-          ? (['METRICS_DAILY', 'BREAKDOWNS', 'SEARCH_TERMS', 'QUALITY'] as const)
-          : (['METRICS_DAILY', 'BREAKDOWNS', 'QUALITY'] as const);
+      const jobs = getIncrementalSyncJobs(conn.platform);
       try {
         await this.syncService.runSync({
           connectionId: conn.id,

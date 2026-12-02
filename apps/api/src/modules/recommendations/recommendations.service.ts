@@ -10,6 +10,7 @@ import {
   RecommendationsResponse,
 } from '@adpilot/shared';
 import { Inject, Injectable } from '@nestjs/common';
+import { supportsCapability } from '../../adapters/platform-capabilities';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
 import { NotFoundError, ValidationError } from '../../common/errors/adpilot.error';
@@ -128,7 +129,7 @@ export class RecommendationsService {
     }
 
     // 2. NEGATIVE_KEYWORD_WASTE: High-spend zero-conversion Google search terms
-    if (!query.platform || query.platform === 'GOOGLE') {
+    if (!query.platform || supportsCapability(query.platform, 'SEARCH_TERMS')) {
       const wasteRes = await this.analyticsService.getSearchTerms({
         from,
         to,
@@ -247,7 +248,7 @@ export class RecommendationsService {
     }
 
     // 4. SEO_CANNIBALIZATION: #1-#2 organic rank terms also incurring paid Google Ads spend
-    if (!query.platform || query.platform === 'GOOGLE') {
+    if (!query.platform || supportsCapability(query.platform, 'KEYWORDS')) {
       const seoRes = await this.phase2Service.getSeoKeywords({
         from,
         to,

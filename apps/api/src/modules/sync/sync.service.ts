@@ -12,28 +12,12 @@ import {
 import { Inject, Injectable } from '@nestjs/common';
 import { Connection, SyncCursor, SyncRun } from '@prisma/client';
 import { AdapterFactory } from '../../adapters/adapter.factory';
+import { getDefaultSyncJobs, supportsSyncJob } from '../../adapters/platform-capabilities';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { addDaysUtc, formatIsoDateUtc, splitDateChunks } from '../../common/dates/date.utils';
 import { NotFoundError, NotSupportedError } from '../../common/errors/adpilot.error';
 import { ConnectionAdapterResolver } from '../connections/connection-adapter.resolver';
 import { SyncRepository } from './sync.repository';
-
-const DEFAULT_GOOGLE_JOBS: readonly SyncJobType[] = [
-  'ACCOUNTS',
-  'STRUCTURE',
-  'METRICS_DAILY',
-  'BREAKDOWNS',
-  'SEARCH_TERMS',
-  'QUALITY',
-];
-
-const DEFAULT_META_JOBS: readonly SyncJobType[] = [
-  'ACCOUNTS',
-  'STRUCTURE',
-  'METRICS_DAILY',
-  'BREAKDOWNS',
-  'QUALITY',
-];
 
 const DATE_RANGED_JOBS = new Set<SyncJobType>(['METRICS_DAILY', 'BREAKDOWNS', 'SEARCH_TERMS']);
 const BACKFILL_CHUNK_DAYS = 14;
@@ -131,15 +115,20 @@ export class SyncService {
     }
 
     const jobs: readonly SyncJobType[] =
-      request.jobs ??
-      (connection.platform === 'GOOGLE' ? DEFAULT_GOOGLE_JOBS : DEFAULT_META_JOBS);
+      request.jobs ?? getDefaultSyncJobs(connection.platform);
 
     // Reject explicit unsupported platform job requests before creating runs
-    if (request.jobs && connection.platform === 'META' && jobs.includes('SEARCH_TERMS')) {
-      throw new NotSupportedError('SEARCH_TERMS sync is not supported on platform META.', {
-        platform: 'META',
-        job: 'SEARCH_TERMS',
-      });
+    if (request.jobs) {
+      const unsupportedJob = jobs.find((job) => !supportsSyncJob(connection.platform, job));
+      if (unsupportedJob) {
+        throw new NotSupportedError(
+          `${unsupportedJob} sync is not supported on platform ${connection.platform}.`,
+          {
+            platform: connection.platform,
+            job: unsupportedJob,
+          },
+        );
+      }
     }
 
     const runIds: string[] = [];
