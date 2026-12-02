@@ -49,8 +49,8 @@ import {
 } from '../../common/crypto/pii-hash';
 import { NotFoundError, ValidationError } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
+import { GuardedWriteExecutor } from '../../common/write-pipeline/guarded-write.executor';
 import { CreativeTypeDomain, HashedServerConversionEvent } from '../../domain';
-import { AuditService } from '../audit/audit.service';
 import { ConnectionAdapterResolver } from '../connections/connection-adapter.resolver';
 import { PlatformOpsRepository } from './platform-ops.repository';
 
@@ -181,7 +181,7 @@ export class PlatformOpsService {
   constructor(
     private readonly repo: PlatformOpsRepository,
     private readonly adapterResolver: ConnectionAdapterResolver,
-    private readonly auditService: AuditService,
+    private readonly writeExecutor: GuardedWriteExecutor,
   ) {}
 
   // ───────────────────────── 1. MEDIA & CREATIVE PUBLISHING ─────────────────────────
@@ -201,46 +201,47 @@ export class PlatformOpsService {
     const sizeBytes = rawBytes ? rawBytes.byteLength : 0;
     const sha256 = rawBytes ? sha256Hex(rawBytes) : sha256Hex(body.sourceUrl ?? body.name);
 
-    const adapter = this.adapterResolver.forConnection(account.connection);
-    const uploaded = await adapter.uploadMediaAsset({
-      accountExternalId: account.externalId,
-      kind: body.kind,
-      name: body.name,
-      mimeType: body.mimeType,
-      contentBase64: body.contentBase64,
-      sourceUrl: body.sourceUrl,
-    });
-
-    const saved = await this.repo.upsertMediaAsset({
-      accountId: account.id,
-      platform: account.platform,
-      externalId: uploaded.externalId,
-      kind: body.kind,
-      name: body.name,
-      mimeType: body.mimeType,
-      sizeBytes,
-      sha256,
-      url: uploaded.url ?? null,
-      thumbnailUrl: uploaded.thumbnailUrl ?? null,
-    });
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    const saved = await this.writeExecutor.run({
       action: 'media.upload',
-      entityType: 'MEDIA_ASSET',
-      entityId: saved.id,
-      platform: account.platform,
-      mode: account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: {
-        id: saved.id,
-        externalId: saved.externalId,
-        kind: saved.kind,
-        mimeType: saved.mimeType,
-        sizeBytes: saved.sizeBytes,
-        sha256: saved.sha256,
+      entity: {
+        entityType: 'MEDIA_ASSET',
+        platform: account.platform,
+        mode: account.connection.mode as DbMode,
       },
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(account.connection);
+        const uploaded = await adapter.uploadMediaAsset({
+          accountExternalId: account.externalId,
+          kind: body.kind,
+          name: body.name,
+          mimeType: body.mimeType,
+          contentBase64: body.contentBase64,
+          sourceUrl: body.sourceUrl,
+        });
+
+        return this.repo.upsertMediaAsset({
+          accountId: account.id,
+          platform: account.platform,
+          externalId: uploaded.externalId,
+          kind: body.kind,
+          name: body.name,
+          mimeType: body.mimeType,
+          sizeBytes,
+          sha256,
+          url: uploaded.url ?? null,
+          thumbnailUrl: uploaded.thumbnailUrl ?? null,
+        });
+      },
+      resolveSuccessEntity: (asset) => ({ entityId: asset.id }),
+      after: (asset) => ({
+        id: asset.id,
+        externalId: asset.externalId,
+        kind: asset.kind,
+        mimeType: asset.mimeType,
+        sizeBytes: asset.sizeBytes,
+        sha256: asset.sha256,
+      }),
     });
 
     return mapMediaAsset(saved);
@@ -267,44 +268,45 @@ export class PlatformOpsService {
       if (mediaAsset.url) mediaUrl = mediaAsset.url;
     }
 
-    const adapter = this.adapterResolver.forConnection(creative.account.connection);
-    const ref = await adapter.publishCreative({
-      accountExternalId: creative.account.externalId,
-      type: creative.type as CreativeTypeDomain,
-      name: creative.name,
-      headline: creative.headline,
-      body: creative.body,
-      callToAction: creative.callToAction,
-      landingUrl: creative.landingUrl,
-      mediaExternalId,
-      mediaUrl,
-      pageId: body.pageId ?? null,
-      productSetId: body.productSetId ?? null,
-      assets: Array.isArray(creative.assets)
-        ? (creative.assets as Array<Record<string, unknown>>)
-        : null,
-    });
-
-    await this.repo.updateCreativePublished(creative.id, ref.externalId, mediaUrl);
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    return this.writeExecutor.run({
       action: 'creative.publish',
-      entityType: 'CREATIVE',
-      entityId: creative.id,
-      platform: creative.platform,
-      mode: creative.account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
+      entity: {
+        entityType: 'CREATIVE',
+        entityId: creative.id,
+        platform: creative.platform,
+        mode: creative.account.connection.mode as DbMode,
+      },
+      ctx,
       before: { externalId: creative.externalId },
-      after: { externalId: ref.externalId, mediaAssetId: body.mediaAssetId ?? null },
-    });
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(creative.account.connection);
+        const ref = await adapter.publishCreative({
+          accountExternalId: creative.account.externalId,
+          type: creative.type as CreativeTypeDomain,
+          name: creative.name,
+          headline: creative.headline,
+          body: creative.body,
+          callToAction: creative.callToAction,
+          landingUrl: creative.landingUrl,
+          mediaExternalId,
+          mediaUrl,
+          pageId: body.pageId ?? null,
+          productSetId: body.productSetId ?? null,
+          assets: Array.isArray(creative.assets)
+            ? (creative.assets as Array<Record<string, unknown>>)
+            : null,
+        });
 
-    return {
-      creativeId: creative.id,
-      externalId: ref.externalId,
-      platform: creative.platform,
-    };
+        await this.repo.updateCreativePublished(creative.id, ref.externalId, mediaUrl);
+
+        return {
+          creativeId: creative.id,
+          externalId: ref.externalId,
+          platform: creative.platform,
+        };
+      },
+      after: (res) => ({ externalId: res.externalId, mediaAssetId: body.mediaAssetId ?? null }),
+    });
   }
 
   // ───────────────────────── 2. AUDIENCES & CUSTOMER MATCH ─────────────────────────
@@ -342,35 +344,41 @@ export class PlatformOpsService {
       throw new NotFoundError(`AdAccount ${body.accountId} was not found.`);
     }
 
-    const adapter = this.adapterResolver.forConnection(account.connection);
-    const createdRemote = await adapter.createCustomAudience({
-      accountExternalId: account.externalId,
-      name: body.name,
-      kind: body.kind,
-      description: body.description,
-      retentionDays: body.retentionDays,
-    });
-
-    const saved = await this.repo.upsertAudience({
-      accountId: account.id,
-      platform: account.platform,
-      externalId: createdRemote.externalId,
-      name: body.name,
-      kind: body.kind,
-      description: body.description ?? null,
-      memberCount: createdRemote.memberCount,
-    });
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    const saved = await this.writeExecutor.run({
       action: 'audience.create',
-      entityType: 'AUDIENCE',
-      entityId: saved.id,
-      platform: account.platform,
-      mode: account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: { id: saved.id, externalId: saved.externalId, name: saved.name, kind: saved.kind },
+      entity: {
+        entityType: 'AUDIENCE',
+        platform: account.platform,
+        mode: account.connection.mode as DbMode,
+      },
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(account.connection);
+        const createdRemote = await adapter.createCustomAudience({
+          accountExternalId: account.externalId,
+          name: body.name,
+          kind: body.kind,
+          description: body.description,
+          retentionDays: body.retentionDays,
+        });
+
+        return this.repo.upsertAudience({
+          accountId: account.id,
+          platform: account.platform,
+          externalId: createdRemote.externalId,
+          name: body.name,
+          kind: body.kind,
+          description: body.description ?? null,
+          memberCount: createdRemote.memberCount,
+        });
+      },
+      resolveSuccessEntity: (aud) => ({ entityId: aud.id }),
+      after: (aud) => ({
+        id: aud.id,
+        externalId: aud.externalId,
+        name: aud.name,
+        kind: aud.kind,
+      }),
     });
 
     return mapAudience(saved);
@@ -393,33 +401,38 @@ export class PlatformOpsService {
     const sha256Emails = body.emails.map(normalizeAndHashEmail);
     const sha256Phones = body.phones.map(normalizeAndHashPhone);
 
-    const adapter = this.adapterResolver.forConnection(audience.account.connection);
-    const { uploaded } = await adapter.uploadAudienceMembers({
-      accountExternalId: audience.account.externalId,
-      audienceExternalId: audience.externalId,
-      sha256Emails,
-      sha256Phones,
-      consent: body.consent,
-    });
-
-    const updated = await this.repo.incrementAudienceMemberCount(audience.id, uploaded);
-
-    // Zero raw PII in audit_log: record counts only!
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    const { updated, uploaded } = await this.writeExecutor.run({
       action: 'audience.members_upload',
-      entityType: 'AUDIENCE',
-      entityId: audience.id,
-      platform: audience.platform,
-      mode: audience.account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: {
-        uploaded,
+      entity: {
+        entityType: 'AUDIENCE',
+        entityId: audience.id,
+        platform: audience.platform,
+        mode: audience.account.connection.mode as DbMode,
+      },
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(audience.account.connection);
+        const res = await adapter.uploadAudienceMembers({
+          accountExternalId: audience.account.externalId,
+          audienceExternalId: audience.externalId,
+          sha256Emails,
+          sha256Phones,
+          consent: body.consent,
+        });
+
+        const updatedAudience = await this.repo.incrementAudienceMemberCount(
+          audience.id,
+          res.uploaded,
+        );
+        return { updated: updatedAudience, uploaded: res.uploaded };
+      },
+      // Zero raw PII in audit_log: record counts only!
+      after: (res) => ({
+        uploaded: res.uploaded,
         hashedEmailsCount: sha256Emails.length,
         hashedPhonesCount: sha256Phones.length,
-        memberCount: updated.memberCount,
-      },
+        memberCount: res.updated.memberCount,
+      }),
     });
 
     return {
@@ -442,43 +455,44 @@ export class PlatformOpsService {
       throw new NotFoundError(`Source audience ${body.sourceAudienceId} not found on this account.`);
     }
 
-    const adapter = this.adapterResolver.forConnection(account.connection);
-    const createdRemote = await adapter.createLookalikeAudience({
-      accountExternalId: account.externalId,
-      sourceAudienceExternalId: source.externalId,
-      name: body.name,
-      country: body.country.toUpperCase(),
-      ratio: body.ratio,
-    });
-
     const lookalikeSpec = { country: body.country.toUpperCase(), ratio: body.ratio };
-    const saved = await this.repo.upsertAudience({
-      accountId: account.id,
-      platform: account.platform,
-      externalId: createdRemote.externalId,
-      name: body.name,
-      kind: 'LOOKALIKE',
-      description: createdRemote.description ?? null,
-      sourceAudienceId: source.id,
-      lookalikeSpec: lookalikeSpec as Prisma.InputJsonValue,
-      memberCount: createdRemote.memberCount,
-    });
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    const saved = await this.writeExecutor.run({
       action: 'audience.lookalike_create',
-      entityType: 'AUDIENCE',
-      entityId: saved.id,
-      platform: account.platform,
-      mode: account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: {
-        id: saved.id,
-        externalId: saved.externalId,
+      entity: {
+        entityType: 'AUDIENCE',
+        platform: account.platform,
+        mode: account.connection.mode as DbMode,
+      },
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(account.connection);
+        const createdRemote = await adapter.createLookalikeAudience({
+          accountExternalId: account.externalId,
+          sourceAudienceExternalId: source.externalId,
+          name: body.name,
+          country: body.country.toUpperCase(),
+          ratio: body.ratio,
+        });
+
+        return this.repo.upsertAudience({
+          accountId: account.id,
+          platform: account.platform,
+          externalId: createdRemote.externalId,
+          name: body.name,
+          kind: 'LOOKALIKE',
+          description: createdRemote.description ?? null,
+          sourceAudienceId: source.id,
+          lookalikeSpec: lookalikeSpec as Prisma.InputJsonValue,
+          memberCount: createdRemote.memberCount,
+        });
+      },
+      resolveSuccessEntity: (aud) => ({ entityId: aud.id }),
+      after: (aud) => ({
+        id: aud.id,
+        externalId: aud.externalId,
         sourceAudienceId: source.id,
         lookalikeSpec,
-      },
+      }),
     });
 
     return mapAudience(saved);
@@ -521,35 +535,41 @@ export class PlatformOpsService {
       throw new NotFoundError(`AdAccount ${body.accountId} was not found.`);
     }
 
-    const adapter = this.adapterResolver.forConnection(account.connection);
-    const createdRemote = await adapter.createConversionTracker({
-      accountExternalId: account.externalId,
-      name: body.name,
-      kind: body.kind,
-      category: body.category,
-      rule: body.rule,
-    });
-
-    const saved = await this.repo.upsertConversionTracker({
-      accountId: account.id,
-      platform: account.platform,
-      externalId: createdRemote.externalId,
-      name: body.name,
-      kind: createdRemote.kind,
-      category: body.category,
-      config: body.rule ? (body.rule as Prisma.InputJsonValue) : undefined,
-    });
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    const saved = await this.writeExecutor.run({
       action: 'conversion_tracker.create',
-      entityType: 'CONVERSION_TRACKER',
-      entityId: saved.id,
-      platform: account.platform,
-      mode: account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: { id: saved.id, externalId: saved.externalId, kind: saved.kind, name: saved.name },
+      entity: {
+        entityType: 'CONVERSION_TRACKER',
+        platform: account.platform,
+        mode: account.connection.mode as DbMode,
+      },
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(account.connection);
+        const createdRemote = await adapter.createConversionTracker({
+          accountExternalId: account.externalId,
+          name: body.name,
+          kind: body.kind,
+          category: body.category,
+          rule: body.rule,
+        });
+
+        return this.repo.upsertConversionTracker({
+          accountId: account.id,
+          platform: account.platform,
+          externalId: createdRemote.externalId,
+          name: body.name,
+          kind: createdRemote.kind,
+          category: body.category,
+          config: body.rule ? (body.rule as Prisma.InputJsonValue) : undefined,
+        });
+      },
+      resolveSuccessEntity: (tracker) => ({ entityId: tracker.id }),
+      after: (tracker) => ({
+        id: tracker.id,
+        externalId: tracker.externalId,
+        kind: tracker.kind,
+        name: tracker.name,
+      }),
     });
 
     return mapTracker(saved);
@@ -599,45 +619,46 @@ export class PlatformOpsService {
       consent: ev.consent,
     }));
 
-    const adapter = this.adapterResolver.forConnection(tracker.account.connection);
-    const { received } = await adapter.sendConversionEvents({
-      accountExternalId: tracker.account.externalId,
-      trackerExternalId: tracker.externalId,
-      events: hashedPayload,
-    });
-
-    await this.repo.createConversionEventLogs(
-      freshEvents.map((ev) => ({
-        trackerId: tracker.id,
-        platform: tracker.platform,
-        dedupeKey: `${tracker.id}:${ev.eventId}`,
-        eventName: ev.eventName,
-        eventTime: new Date(ev.eventTime),
-        valueMicros: parseMicros(ev.valueMicros),
-        currency: ev.currency,
-        clickId: ev.gclid ?? ev.fbclid ?? null,
-        orderId: ev.orderId ?? null,
-        status: 'SENT',
-      })),
-    );
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    return this.writeExecutor.run({
       action: 'conversion_events.send',
-      entityType: 'CONVERSION_TRACKER',
-      entityId: tracker.id,
-      platform: tracker.platform,
-      mode: tracker.account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: {
-        trackerId: tracker.id,
-        sent: received,
-        deduplicatedSkipped,
+      entity: {
+        entityType: 'CONVERSION_TRACKER',
+        entityId: tracker.id,
+        platform: tracker.platform,
+        mode: tracker.account.connection.mode as DbMode,
       },
-    });
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(tracker.account.connection);
+        const { received } = await adapter.sendConversionEvents({
+          accountExternalId: tracker.account.externalId,
+          trackerExternalId: tracker.externalId,
+          events: hashedPayload,
+        });
 
-    return { sent: received, deduplicatedSkipped };
+        await this.repo.createConversionEventLogs(
+          freshEvents.map((ev) => ({
+            trackerId: tracker.id,
+            platform: tracker.platform,
+            dedupeKey: `${tracker.id}:${ev.eventId}`,
+            eventName: ev.eventName,
+            eventTime: new Date(ev.eventTime),
+            valueMicros: parseMicros(ev.valueMicros),
+            currency: ev.currency,
+            clickId: ev.gclid ?? ev.fbclid ?? null,
+            orderId: ev.orderId ?? null,
+            status: 'SENT',
+          })),
+        );
+
+        return { sent: received, deduplicatedSkipped };
+      },
+      after: (res) => ({
+        trackerId: tracker.id,
+        sent: res.sent,
+        deduplicatedSkipped: res.deduplicatedSkipped,
+      }),
+    });
   }
 
   // ───────────────────────── 4. DISCOVERY & KEYWORD PLANNER ─────────────────────────
@@ -723,35 +744,41 @@ export class PlatformOpsService {
       campaignExternalId = campaign.externalId;
     }
 
-    const adapter = this.adapterResolver.forConnection(account.connection);
-    const ref = await adapter.createExtension({
-      accountExternalId: account.externalId,
-      campaignExternalId,
-      kind: body.kind,
-      name: body.name,
-      spec: body.spec,
-    });
-
-    const saved = await this.repo.createExtension({
-      accountId: account.id,
-      campaignId: body.campaignId ?? null,
-      platform: account.platform,
-      externalId: ref.externalId,
-      kind: body.kind,
-      name: body.name,
-      spec: body.spec as Prisma.InputJsonValue,
-    });
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    const saved = await this.writeExecutor.run({
       action: 'extension.create',
-      entityType: 'AD_EXTENSION',
-      entityId: saved.id,
-      platform: account.platform,
-      mode: account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: { id: saved.id, externalId: saved.externalId, kind: saved.kind, name: saved.name },
+      entity: {
+        entityType: 'AD_EXTENSION',
+        platform: account.platform,
+        mode: account.connection.mode as DbMode,
+      },
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(account.connection);
+        const ref = await adapter.createExtension({
+          accountExternalId: account.externalId,
+          campaignExternalId,
+          kind: body.kind,
+          name: body.name,
+          spec: body.spec,
+        });
+
+        return this.repo.createExtension({
+          accountId: account.id,
+          campaignId: body.campaignId ?? null,
+          platform: account.platform,
+          externalId: ref.externalId,
+          kind: body.kind,
+          name: body.name,
+          spec: body.spec as Prisma.InputJsonValue,
+        });
+      },
+      resolveSuccessEntity: (ext) => ({ entityId: ext.id }),
+      after: (ext) => ({
+        id: ext.id,
+        externalId: ext.externalId,
+        kind: ext.kind,
+        name: ext.name,
+      }),
     });
 
     return mapExtension(saved);
@@ -763,38 +790,39 @@ export class PlatformOpsService {
       throw new NotFoundError(`AdExtension ${extensionId} was not found.`);
     }
 
-    const adapter = this.adapterResolver.forConnection(ext.account.connection);
-    const remoteLeads = await adapter.fetchLeads(ext.account.externalId, ext.externalId);
-
-    const saved = await this.repo.upsertLeadItems(
-      ext.id,
-      ext.platform,
-      remoteLeads.map((l) => ({
-        externalId: l.externalId,
-        submittedAt: new Date(l.submittedAtIso),
-        fieldData: l.fieldData as unknown as Prisma.InputJsonValue,
-        campaignId: ext.campaignId,
-        adId: l.adExternalId ?? null,
-      })),
-    );
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    return this.writeExecutor.run({
       action: 'extension.sync_leads',
-      entityType: 'AD_EXTENSION',
-      entityId: ext.id,
-      platform: ext.platform,
-      mode: ext.account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: { extensionId: ext.id, syncedCount: saved.length },
-    });
+      entity: {
+        entityType: 'AD_EXTENSION',
+        entityId: ext.id,
+        platform: ext.platform,
+        mode: ext.account.connection.mode as DbMode,
+      },
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(ext.account.connection);
+        const remoteLeads = await adapter.fetchLeads(ext.account.externalId, ext.externalId);
 
-    return {
-      extensionId: ext.id,
-      synced: saved.length,
-      data: saved.map(mapLead),
-    };
+        const saved = await this.repo.upsertLeadItems(
+          ext.id,
+          ext.platform,
+          remoteLeads.map((l) => ({
+            externalId: l.externalId,
+            submittedAt: new Date(l.submittedAtIso),
+            fieldData: l.fieldData as unknown as Prisma.InputJsonValue,
+            campaignId: ext.campaignId,
+            adId: l.adExternalId ?? null,
+          })),
+        );
+
+        return {
+          extensionId: ext.id,
+          synced: saved.length,
+          data: saved.map(mapLead),
+        };
+      },
+      after: (res) => ({ extensionId: ext.id, syncedCount: res.synced }),
+    });
   }
 
   async listLeads(extensionId?: string): Promise<LeadsListResponse> {
@@ -859,46 +887,47 @@ export class PlatformOpsService {
       );
     }
 
-    const adapter = this.adapterResolver.forConnection(account.connection);
-    const ref = await adapter.createExperiment({
-      accountExternalId: account.externalId,
-      name: body.name,
-      controlCampaignExternalId: control.externalId,
-      treatmentCampaignExternalId: treatment.externalId,
-      trafficSplitPct: body.trafficSplitPct,
-      startDate: body.startDate,
-      endDate: body.endDate,
-      hypothesis: body.hypothesis,
-    });
-
-    const saved = await this.repo.createExperiment({
-      accountId: account.id,
-      platform: account.platform,
-      externalId: ref.externalId,
-      name: body.name,
-      controlCampaignId: control.id,
-      treatmentCampaignId: treatment.id,
-      trafficSplitPct: body.trafficSplitPct,
-      startDate: body.startDate ? new Date(body.startDate) : null,
-      endDate: body.endDate ? new Date(body.endDate) : null,
-      hypothesis: body.hypothesis ?? null,
-    });
-
-    await this.auditService.record({
-      requestId: ctx.requestId,
-      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
+    const saved = await this.writeExecutor.run({
       action: 'experiment.create',
-      entityType: 'EXPERIMENT',
-      entityId: saved.id,
-      platform: account.platform,
-      mode: account.connection.mode as DbMode,
-      outcome: 'SUCCESS',
-      after: {
-        id: saved.id,
-        externalId: saved.externalId,
-        status: saved.status,
-        trafficSplitPct: saved.trafficSplitPct,
+      entity: {
+        entityType: 'EXPERIMENT',
+        platform: account.platform,
+        mode: account.connection.mode as DbMode,
       },
+      ctx,
+      execute: async () => {
+        const adapter = this.adapterResolver.forConnection(account.connection);
+        const ref = await adapter.createExperiment({
+          accountExternalId: account.externalId,
+          name: body.name,
+          controlCampaignExternalId: control.externalId,
+          treatmentCampaignExternalId: treatment.externalId,
+          trafficSplitPct: body.trafficSplitPct,
+          startDate: body.startDate,
+          endDate: body.endDate,
+          hypothesis: body.hypothesis,
+        });
+
+        return this.repo.createExperiment({
+          accountId: account.id,
+          platform: account.platform,
+          externalId: ref.externalId,
+          name: body.name,
+          controlCampaignId: control.id,
+          treatmentCampaignId: treatment.id,
+          trafficSplitPct: body.trafficSplitPct,
+          startDate: body.startDate ? new Date(body.startDate) : null,
+          endDate: body.endDate ? new Date(body.endDate) : null,
+          hypothesis: body.hypothesis ?? null,
+        });
+      },
+      resolveSuccessEntity: (exp) => ({ entityId: exp.id }),
+      after: (exp) => ({
+        id: exp.id,
+        externalId: exp.externalId,
+        status: exp.status,
+        trafficSplitPct: exp.trafficSplitPct,
+      }),
     });
 
     return mapExperiment(saved);

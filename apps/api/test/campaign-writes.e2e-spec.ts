@@ -700,7 +700,20 @@ describe('CampaignsService Write Path Characterization (e2e)', () => {
     expect(ApiErrorResponseSchema.parse(res.body).code).toBe('NOT_SUPPORTED');
   });
 
-  it.todo(
-    'records a FAILED audit entry when an adapter write throws (to be implemented in Step 2 with GuardedWriteExecutor)',
-  );
+  it('records a FAILED audit entry when an adapter write throws', async () => {
+    const reqHeader = reqId('cmp-bidding-failed');
+    const res = await request(app.getHttpServer())
+      .patch(`/api/v1/campaigns/${googleCampaignId}/bidding`)
+      .set('Authorization', authHeader)
+      .set('x-request-id', reqHeader)
+      .send({ strategy: 'COST_CAP', currency: googleCurrency })
+      .expect(422);
+    expect(ApiErrorResponseSchema.parse(res.body).code).toBe('NOT_SUPPORTED');
+
+    const audit = await findAuditByRequestId(googleCampaignId, reqHeader);
+    expect(audit.action).toBe('bidding.update');
+    expect(audit.entityType).toBe('CAMPAIGN');
+    expect(audit.outcome).toBe('FAILED');
+    expect(audit.reason).toContain('Meta-only');
+  });
 });

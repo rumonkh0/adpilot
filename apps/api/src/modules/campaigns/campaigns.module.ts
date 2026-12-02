@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { WritePipelineModule } from '../../common/write-pipeline/write-pipeline.module';
 import { GuardrailsModule } from '../guardrails/guardrails.module';
 import { AdGroupsController } from './ad-groups.controller';
 import { AdsController } from './ads.controller';
@@ -10,7 +11,7 @@ import { DraftsController } from './drafts.controller';
 import { KeywordsController } from './keywords.controller';
 
 @Module({
-  imports: [GuardrailsModule],
+  imports: [GuardrailsModule, WritePipelineModule],
   controllers: [
     DraftsController,
     CampaignsController,
