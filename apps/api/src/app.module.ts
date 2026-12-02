@@ -3,11 +3,13 @@ import { APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AdaptersModule } from './adapters/adapters.module';
 import { ApiTokenGuard } from './common/auth/api-token.guard';
+import { RolesGuard } from './common/auth/roles.guard';
 import { APP_ENV_CONFIG, validateEnvConfig } from './common/config/env.config';
 import { AlertsModule } from './modules/alerts/alerts.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AnnotationsModule } from './modules/annotations/annotations.module';
 import { AuditModule } from './modules/audit/audit.module';
+import { AuthModule } from './modules/auth/auth.module';
 import { CampaignsModule } from './modules/campaigns/campaigns.module';
 import { ConnectionsModule } from './modules/connections/connections.module';
 import { GuardrailsModule } from './modules/guardrails/guardrails.module';
@@ -23,6 +25,7 @@ import { PrismaModule } from './prisma/prisma.module';
   imports: [
     ScheduleModule.forRoot(),
     PrismaModule,
+    AuthModule,
     AdaptersModule,
     AuditModule,
     ConnectionsModule,
@@ -45,6 +48,10 @@ import { PrismaModule } from './prisma/prisma.module';
     {
       provide: APP_GUARD,
       useClass: ApiTokenGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: RolesGuard,
     },
   ],
   exports: [APP_ENV_CONFIG],

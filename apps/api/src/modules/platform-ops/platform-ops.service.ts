@@ -234,7 +234,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'media.upload',
       entityType: 'MEDIA_ASSET',
       entityId: saved.id,
@@ -297,7 +297,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'creative.publish',
       entityType: 'CREATIVE',
       entityId: creative.id,
@@ -371,7 +371,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'audience.create',
       entityType: 'AUDIENCE',
       entityId: saved.id,
@@ -415,7 +415,7 @@ export class PlatformOpsService {
     // Zero raw PII in audit_log: record counts only!
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'audience.members_upload',
       entityType: 'AUDIENCE',
       entityId: audience.id,
@@ -474,7 +474,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'audience.lookalike_create',
       entityType: 'AUDIENCE',
       entityId: saved.id,
@@ -550,7 +550,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'conversion_tracker.create',
       entityType: 'CONVERSION_TRACKER',
       entityId: saved.id,
@@ -631,7 +631,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'conversion_events.send',
       entityType: 'CONVERSION_TRACKER',
       entityId: tracker.id,
@@ -752,7 +752,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'extension.create',
       entityType: 'AD_EXTENSION',
       entityId: saved.id,
@@ -788,7 +788,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'extension.sync_leads',
       entityType: 'AD_EXTENSION',
       entityId: ext.id,
@@ -894,7 +894,7 @@ export class PlatformOpsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'experiment.create',
       entityType: 'EXPERIMENT',
       entityId: saved.id,

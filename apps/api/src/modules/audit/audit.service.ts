@@ -14,6 +14,7 @@ import { AuditRepository } from './audit.repository';
 export interface RecordAuditParams {
   readonly requestId: string;
   readonly actor: string;
+  readonly actorUserId?: string | null;
   readonly action: string;
   readonly entityType: string;
   readonly entityId?: string | null;
@@ -32,6 +33,7 @@ function mapAudit(row: AuditLog): AuditLogItem {
     occurredAt: row.occurredAt.toISOString(),
     requestId: row.requestId,
     actor: row.actor,
+    actorUserId: row.actorUserId,
     action: row.action,
     entityType: row.entityType,
     entityId: row.entityId,
@@ -62,6 +64,7 @@ export class AuditService {
     const created = await this.repo.create({
       requestId: params.requestId,
       actor: params.actor,
+      actorUserId: params.actorUserId ?? null,
       action: params.action,
       entityType: params.entityType,
       entityId: params.entityId ?? null,

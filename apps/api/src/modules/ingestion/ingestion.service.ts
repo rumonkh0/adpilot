@@ -348,7 +348,7 @@ export class IngestionService {
     // Zero raw PII in audit_log: record counts and non-PII summary only
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'webhook.orders_ingest',
       entityType: 'ORDER',
       entityId: null,
@@ -482,7 +482,7 @@ export class IngestionService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'webhook.leads_ingest',
       entityType: 'WEBSITE_LEAD',
       entityId: null,

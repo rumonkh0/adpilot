@@ -1,4 +1,5 @@
-import { RuntimeModeSchema } from '@adpilot/shared';
+import { createHmac } from 'crypto';
+import { PasswordStringSchema, RuntimeModeSchema } from '@adpilot/shared';
 import { z } from 'zod';
 
 const RawEnvSchema = z.object({
@@ -37,6 +38,15 @@ const RawEnvSchema = z.object({
   GSC_REFRESH_TOKEN: z.string().optional(),
   ENABLE_PHASE2_CRON: z.enum(['true', 'false']).default('true'),
   WEBHOOK_SECRET: z.string().min(16).optional(),
+
+  // Authentication & Admin Bootstrap
+  JWT_SECRET: z.string().min(32).optional(),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  AUTH_ALLOW_STATIC_API_TOKEN: z.enum(['true', 'false']).default('true'),
+  ADMIN_EMAIL: z.string().trim().email().max(255).optional(),
+  ADMIN_PASSWORD: PasswordStringSchema.optional(),
+  ADMIN_NAME: z.string().trim().min(1).max(120).default('AdPilot Admin'),
 });
 
 export type AppEnvConfig = z.infer<typeof RawEnvSchema>;
@@ -52,6 +62,10 @@ export function validateEnvConfig(rawEnv: Record<string, string | undefined>): A
   }
 
   const parsed = RawEnvSchema.parse(normalized);
+
+  if (Boolean(parsed.ADMIN_EMAIL) !== Boolean(parsed.ADMIN_PASSWORD)) {
+    throw new Error('ADMIN_EMAIL and ADMIN_PASSWORD must both be provided together.');
+  }
 
   if (parsed.MODE === 'live') {
     if (!parsed.ENCRYPTION_KEY) {
@@ -79,4 +93,10 @@ export function validateEnvConfig(rawEnv: Record<string, string | undefined>): A
   }
 
   return parsed;
+}
+
+export function resolveJwtSigningSecret(config: AppEnvConfig): Buffer {
+  const baseKey = config.JWT_SECRET ?? config.ENCRYPTION_KEY ?? config.API_TOKEN;
+  const domain = config.JWT_SECRET ? 'adpilot:jwt-signing:v1' : 'adpilot:jwt-fallback:v1';
+  return createHmac('sha256', baseKey).update(domain).digest();
 }

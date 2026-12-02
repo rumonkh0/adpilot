@@ -26,11 +26,13 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { Roles } from '../../common/auth/roles.decorator';
 import { ReqContext, RequestContext } from '../../common/request-id/request-context.decorator';
 import { ConnectionsService } from './connections.service';
 
 @ApiTags('Connections')
 @ApiBearerAuth()
+@Roles('ADMIN')
 @Controller('connections')
 export class ConnectionsController {
   constructor(private readonly connectionsService: ConnectionsService) {}

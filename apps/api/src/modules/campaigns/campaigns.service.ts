@@ -52,7 +52,9 @@ function mapDraftSummary(d: Draft): DraftSummary {
     version: d.version,
     externalRef: d.externalRef,
     createdBy: d.createdBy,
+    createdByUserId: d.createdByUserId,
     approvedBy: d.approvedBy,
+    approvedByUserId: d.approvedByUserId,
     publishedAt: d.publishedAt ? d.publishedAt.toISOString() : null,
     createdAt: d.createdAt.toISOString(),
     updatedAt: d.updatedAt.toISOString(),
@@ -104,11 +106,12 @@ export class CampaignsService {
       kind: body.kind,
       payload: body.payload as Prisma.InputJsonValue,
       createdBy: ctx.actor,
+      createdByUserId: ctx.actorUserId ?? null,
     });
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'draft.create',
       entityType: 'DRAFT',
       entityId: created.id,
@@ -165,7 +168,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'draft.update',
       entityType: 'DRAFT',
       entityId: draft.id,
@@ -264,7 +267,7 @@ export class CampaignsService {
 
       await this.auditService.record({
         requestId: ctx.requestId,
-        actor: ctx.actor,
+        actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
         action: 'draft.validate',
         entityType: 'DRAFT',
         entityId: draft.id,
@@ -294,7 +297,7 @@ export class CampaignsService {
 
       await this.auditService.record({
         requestId: ctx.requestId,
-        actor: ctx.actor,
+        actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
         action: 'draft.validate',
         entityType: 'DRAFT',
         entityId: draft.id,
@@ -325,7 +328,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'draft.validate',
       entityType: 'DRAFT',
       entityId: draft.id,
@@ -370,11 +373,12 @@ export class CampaignsService {
     const updated = await this.repo.updateDraftWithVersion(draft.id, body.version, {
       status: 'APPROVED',
       approvedBy: ctx.actor,
+      approvedByUserId: ctx.actorUserId ?? null,
     });
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'draft.approve',
       entityType: 'DRAFT',
       entityId: draft.id,
@@ -417,7 +421,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'draft.reject',
       entityType: 'DRAFT',
       entityId: draft.id,
@@ -494,7 +498,7 @@ export class CampaignsService {
       if (!evalRes.passed) {
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'draft.publish',
           entityType: 'DRAFT',
           entityId: draft.id,
@@ -525,7 +529,7 @@ export class CampaignsService {
       if (!evalRes.passed) {
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'draft.publish',
           entityType: 'DRAFT',
           entityId: draft.id,
@@ -692,7 +696,7 @@ export class CampaignsService {
 
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'draft.publish',
           entityType: 'CAMPAIGN',
           entityId: campaign.id,
@@ -757,7 +761,7 @@ export class CampaignsService {
 
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'draft.publish',
           entityType: 'AD_GROUP',
           entityId: adGroup.id,
@@ -814,7 +818,7 @@ export class CampaignsService {
 
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'draft.publish',
           entityType: 'AD',
           entityId: ad.id,
@@ -845,7 +849,7 @@ export class CampaignsService {
       });
       await this.auditService.record({
         requestId: ctx.requestId,
-        actor: ctx.actor,
+        actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
         action: 'draft.publish',
         entityType: 'DRAFT',
         entityId: draft.id,
@@ -916,7 +920,7 @@ export class CampaignsService {
     if (!activationCheck.passed) {
       await this.auditService.record({
         requestId: ctx.requestId,
-        actor: ctx.actor,
+        actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
         action: 'campaign.activate',
         entityType: 'CAMPAIGN',
         entityId: campaign.id,
@@ -949,7 +953,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'campaign.activate',
       entityType: 'CAMPAIGN',
       entityId: campaign.id,
@@ -980,7 +984,7 @@ export class CampaignsService {
       if (!check.passed) {
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'status.update',
           entityType: 'CAMPAIGN',
           entityId: campaign.id,
@@ -1012,7 +1016,7 @@ export class CampaignsService {
     const updated = await this.repo.updateCampaignStatus(campaign.id, body.status);
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'status.update',
       entityType: 'CAMPAIGN',
       entityId: campaign.id,
@@ -1055,7 +1059,7 @@ export class CampaignsService {
     if (!evalRes.passed) {
       await this.auditService.record({
         requestId: ctx.requestId,
-        actor: ctx.actor,
+        actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
         action: 'budget.update',
         entityType: 'CAMPAIGN',
         entityId: campaign.id,
@@ -1098,7 +1102,7 @@ export class CampaignsService {
     );
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'budget.update',
       entityType: 'CAMPAIGN',
       entityId: campaign.id,
@@ -1147,7 +1151,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'schedule.update',
       entityType: 'CAMPAIGN',
       entityId: campaign.id,
@@ -1198,7 +1202,7 @@ export class CampaignsService {
     if (!evalRes.passed) {
       await this.auditService.record({
         requestId: ctx.requestId,
-        actor: ctx.actor,
+        actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
         action: 'bidding.update',
         entityType: 'CAMPAIGN',
         entityId: campaign.id,
@@ -1257,7 +1261,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'bidding.update',
       entityType: 'CAMPAIGN',
       entityId: campaign.id,
@@ -1328,7 +1332,7 @@ export class CampaignsService {
       if (!check.passed) {
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'status.update',
           entityType: 'AD_GROUP',
           entityId: ag.id,
@@ -1357,7 +1361,7 @@ export class CampaignsService {
     const updated = await this.repo.updateAdGroupStatus(ag.id, body.status);
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'status.update',
       entityType: 'AD_GROUP',
       entityId: ag.id,
@@ -1405,7 +1409,7 @@ export class CampaignsService {
       if (!evalRes.passed) {
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'budget.update',
           entityType: 'AD_GROUP',
           entityId: ag.id,
@@ -1442,7 +1446,7 @@ export class CampaignsService {
       if (!bidEval.passed) {
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'budget.update',
           entityType: 'AD_GROUP',
           entityId: ag.id,
@@ -1489,7 +1493,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'budget.update',
       entityType: 'AD_GROUP',
       entityId: ag.id,
@@ -1541,7 +1545,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'schedule.update',
       entityType: 'AD_GROUP',
       entityId: ag.id,
@@ -1584,7 +1588,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'targeting.update',
       entityType: 'AD_GROUP',
       entityId: ag.id,
@@ -1634,7 +1638,7 @@ export class CampaignsService {
       if (!check.passed) {
         await this.auditService.record({
           requestId: ctx.requestId,
-          actor: ctx.actor,
+          actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
           action: 'status.update',
           entityType: 'AD',
           entityId: ad.id,
@@ -1663,7 +1667,7 @@ export class CampaignsService {
     const updated = await this.repo.updateAdStatus(ad.id, body.status);
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'status.update',
       entityType: 'AD',
       entityId: ad.id,
@@ -1690,7 +1694,7 @@ export class CampaignsService {
     const created = await this.repo.createCreative(account.platform, body);
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'creative.create',
       entityType: 'CREATIVE',
       entityId: created.id,
@@ -1757,7 +1761,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'keyword.add',
       entityType: 'AD_GROUP',
       entityId: adGroupId,
@@ -1790,7 +1794,7 @@ export class CampaignsService {
     const updated = await this.repo.updateKeywordStatus(kw.id, body.status);
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'status.update',
       entityType: 'KEYWORD',
       entityId: kw.id,
@@ -1860,7 +1864,7 @@ export class CampaignsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'negative_keyword.add',
       entityType: 'CAMPAIGN',
       entityId: campaignId,
@@ -1909,7 +1913,7 @@ export class CampaignsService {
     await this.repo.deleteNegativeKeyword(negId);
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'negative_keyword.remove',
       entityType: 'CAMPAIGN',
       entityId: campaignId,

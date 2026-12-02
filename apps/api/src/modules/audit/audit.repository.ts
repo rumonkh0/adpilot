@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 export interface CreateAuditLogInput {
   readonly requestId: string;
   readonly actor: string;
+  readonly actorUserId?: string | null;
   readonly action: string;
   readonly entityType: string;
   readonly entityId?: string | null;
@@ -27,6 +28,7 @@ export class AuditRepository {
       data: {
         requestId: input.requestId,
         actor: input.actor,
+        actorUserId: input.actorUserId ?? null,
         action: input.action,
         entityType: input.entityType,
         entityId: input.entityId ?? null,

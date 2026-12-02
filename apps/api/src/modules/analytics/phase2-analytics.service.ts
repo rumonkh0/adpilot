@@ -215,7 +215,7 @@ export class Phase2AnalyticsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'funnel.ingest',
       entityType: 'FUNNEL_STEPS',
       entityId: null,
@@ -237,7 +237,7 @@ export class Phase2AnalyticsService {
       const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(demoRows);
       await this.auditService.record({
         requestId: ctx.requestId,
-        actor: ctx.actor,
+        actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
         action: 'funnel.sync',
         entityType: 'FUNNEL_STEPS',
         entityId: null,
@@ -270,7 +270,7 @@ export class Phase2AnalyticsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'funnel.sync',
       entityType: 'FUNNEL_STEPS',
       entityId: propertyId,
@@ -396,7 +396,7 @@ export class Phase2AnalyticsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'seo.ingest',
       entityType: 'ORGANIC_KEYWORDS',
       entityId: null,
@@ -420,7 +420,7 @@ export class Phase2AnalyticsService {
 
       await this.auditService.record({
         requestId: ctx.requestId,
-        actor: ctx.actor,
+        actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
         action: 'seo.sync',
         entityType: 'ORGANIC_KEYWORDS',
         entityId: null,
@@ -454,7 +454,7 @@ export class Phase2AnalyticsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'seo.sync',
       entityType: 'ORGANIC_KEYWORDS',
       entityId: siteUrl,

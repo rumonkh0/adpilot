@@ -96,7 +96,7 @@ export class GuardrailsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'guardrail.create',
       entityType: 'GUARDRAIL_POLICY',
       entityId: created.id,
@@ -130,7 +130,7 @@ export class GuardrailsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'guardrail.update',
       entityType: 'GUARDRAIL_POLICY',
       entityId: updated.id,

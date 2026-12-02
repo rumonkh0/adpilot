@@ -1,6 +1,247 @@
 {
   "openapi": "3.0.0",
   "paths": {
+    "/api/v1/auth/status": {
+      "get": {
+        "operationId": "AuthController_status",
+        "summary": "Check whether an initial Admin account has been initialized",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Auth initialization status and supported roles."
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/setup": {
+      "post": {
+        "operationId": "AuthController_setup",
+        "summary": "One-time initial Admin bootstrap (requires Authorization: Bearer <API_TOKEN> and 0 existing users)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Initial Admin created and JWT/refresh tokens issued."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "AuthController_login",
+        "summary": "Authenticate with email + password and obtain JWT access & refresh tokens",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "JWT access token, opaque refresh token, and user profile."
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "operationId": "AuthController_refresh",
+        "summary": "Rotate refresh token and obtain a new JWT access & refresh token pair",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "New access & refresh token pair."
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "AuthController_logout",
+        "summary": "Revoke the current session, supplied refresh token, or all user sessions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Revoked session count."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "AuthController_me",
+        "summary": "Inspect the currently authenticated identity and role",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Authenticated actor profile."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/sessions": {
+      "get": {
+        "operationId": "AuthController_listSessions",
+        "summary": "List active and historical sessions for the current user",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "User sessions list."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/sessions/{sessionId}": {
+      "delete": {
+        "operationId": "AuthController_revokeSession",
+        "summary": "Revoke a specific session owned by the current user",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session revoked."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/change-password": {
+      "post": {
+        "operationId": "AuthController_changePassword",
+        "summary": "Verify current password, set a new password, and revoke other sessions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Password updated."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/users": {
+      "get": {
+        "operationId": "AuthController_listUsers",
+        "summary": "List all admin user accounts (ADMIN role required)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Users list (password hashes strictly omitted)."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AuthController_createUser",
+        "summary": "Create a new ADMIN user account (ADMIN role required)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Admin user created."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/users/{id}": {
+      "patch": {
+        "operationId": "AuthController_updateUser",
+        "summary": "Update user name, active status, or role (ADMIN role required)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User updated."
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/audit-log": {
       "get": {
         "operationId": "AuditController_list",

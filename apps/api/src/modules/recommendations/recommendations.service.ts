@@ -400,7 +400,7 @@ export class RecommendationsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'recommendation.create_draft',
       entityType: 'DRAFT',
       entityId: draft.id,

@@ -147,7 +147,7 @@ export class ConnectionsService {
 
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'connection.create',
       entityType: 'CONNECTION',
       entityId: created.id,
@@ -199,7 +199,7 @@ export class ConnectionsService {
     const mapped = mapConnection(updated);
     await this.auditService.record({
       requestId: ctx.requestId,
-      actor: ctx.actor,
+      actor: ctx.actor, actorUserId: ctx.actorUserId ?? null,
       action: 'connection.update',
       entityType: 'CONNECTION',
       entityId: updated.id,

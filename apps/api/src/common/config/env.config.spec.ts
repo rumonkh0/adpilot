@@ -8,6 +8,36 @@ describe('validateEnvConfig', () => {
     expect(cfg.GUARDRAIL_MAX_DAILY_BUDGET_MICROS).toBe('50000000');
     expect(cfg.GUARDRAIL_MAX_CHANGE_PCT).toBe(20);
     expect(cfg.ENABLE_PHASE2_CRON).toBe('true');
+    expect(cfg.ACCESS_TOKEN_TTL_SECONDS).toBe(900);
+    expect(cfg.REFRESH_TOKEN_TTL_DAYS).toBe(30);
+    expect(cfg.AUTH_ALLOW_STATIC_API_TOKEN).toBe('true');
+  });
+
+  it('validates auth env config constraints cleanly', () => {
+    expect(() => validateEnvConfig({ JWT_SECRET: 'too-short' })).toThrow();
+    expect(() => validateEnvConfig({ ADMIN_EMAIL: 'admin@globalbrand.com.bd' })).toThrow(
+      'ADMIN_EMAIL and ADMIN_PASSWORD must both be provided together',
+    );
+    expect(() =>
+      validateEnvConfig({
+        ADMIN_EMAIL: 'admin@globalbrand.com.bd',
+        ADMIN_PASSWORD: 'weak',
+      }),
+    ).toThrow();
+
+    const cfg = validateEnvConfig({
+      JWT_SECRET: 'super-secret-jwt-key-32-chars-minimum-length',
+      ACCESS_TOKEN_TTL_SECONDS: '1800',
+      REFRESH_TOKEN_TTL_DAYS: '14',
+      AUTH_ALLOW_STATIC_API_TOKEN: 'false',
+      ADMIN_EMAIL: 'admin@globalbrand.com.bd',
+      ADMIN_PASSWORD: 'StrongAdminPassword123',
+      ADMIN_NAME: 'Global Brand Admin',
+    });
+    expect(cfg.ACCESS_TOKEN_TTL_SECONDS).toBe(1800);
+    expect(cfg.REFRESH_TOKEN_TTL_DAYS).toBe(14);
+    expect(cfg.AUTH_ALLOW_STATIC_API_TOKEN).toBe('false');
+    expect(cfg.ADMIN_NAME).toBe('Global Brand Admin');
   });
 
   it('validates WEBHOOK_SECRET minimum length and ENABLE_PHASE2_CRON toggle', () => {

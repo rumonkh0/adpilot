@@ -53,6 +53,7 @@ export class CampaignsRepository {
     kind: DraftKind;
     payload: Prisma.InputJsonValue;
     createdBy: string;
+    createdByUserId?: string | null;
   }): Promise<Draft> {
     return this.prisma.draft.create({
       data: {
@@ -62,6 +63,7 @@ export class CampaignsRepository {
         status: PrismaDraftStatus.DRAFT,
         payload: input.payload,
         createdBy: input.createdBy,
+        createdByUserId: input.createdByUserId ?? null,
         version: 1,
       },
     });
@@ -108,6 +110,7 @@ export class CampaignsRepository {
       externalRef?: string | null;
       errorMessage?: string | null;
       approvedBy?: string | null;
+      approvedByUserId?: string | null;
       publishedAt?: Date | null;
     },
   ): Promise<Draft> {
@@ -121,6 +124,7 @@ export class CampaignsRepository {
         ...(data.externalRef !== undefined ? { externalRef: data.externalRef } : {}),
         ...(data.errorMessage !== undefined ? { errorMessage: data.errorMessage } : {}),
         ...(data.approvedBy !== undefined ? { approvedBy: data.approvedBy } : {}),
+        ...(data.approvedByUserId !== undefined ? { approvedByUserId: data.approvedByUserId } : {}),
         ...(data.publishedAt !== undefined ? { publishedAt: data.publishedAt } : {}),
         version: { increment: 1 },
       },

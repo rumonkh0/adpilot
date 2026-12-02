@@ -169,6 +169,10 @@ enum TouchType {
   VIEW
 }
 
+enum UserRole {
+  ADMIN
+}
+
 // ───────────────────── CONNECTIONS & ACCOUNTS ─────────────────────
 
 model Connection {
@@ -608,15 +612,20 @@ model Draft {
   externalRef      String? // External platform ID after creation
   errorMessage     String?
   createdBy        String
+  createdByUserId  String?
   approvedBy       String?
+  approvedByUserId String?
   publishedAt      DateTime?   @db.Timestamptz(3)
   version          Int         @default(1) // optimistic locking
   createdAt        DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime    @updatedAt @db.Timestamptz(3)
 
-  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  account        AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  createdByUser  User?     @relation("DraftCreatedByUser", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  approvedByUser User?     @relation("DraftApprovedByUser", fields: [approvedByUserId], references: [id], onDelete: SetNull)
 
   @@index([accountId, status])
+  @@index([createdByUserId])
   @@map("drafts")
 }
 
@@ -641,24 +650,26 @@ model GuardrailPolicy {
 }
 
 model AuditLog {
-  id         String       @id @default(uuid())
-  occurredAt DateTime     @default(now()) @db.Timestamptz(3)
-  requestId  String
-  actor      String
-  action     String // draft.create, draft.publish, budget.update, campaign.activate...
-  entityType String
-  entityId   String?
-  platform   Platform?
-  mode       Mode
-  outcome    AuditOutcome
-  reason     String? // Guardrail rule name if BLOCKED
-  before     Json?
-  after      Json?
-  draftId    String?
+  id          String       @id @default(uuid())
+  occurredAt  DateTime     @default(now()) @db.Timestamptz(3)
+  requestId   String
+  actor       String
+  actorUserId String?
+  action      String // draft.create, draft.publish, budget.update, campaign.activate...
+  entityType  String
+  entityId    String?
+  platform    Platform?
+  mode        Mode
+  outcome     AuditOutcome
+  reason      String? // Guardrail rule name if BLOCKED
+  before      Json?
+  after       Json?
+  draftId     String?
 
   @@index([occurredAt])
   @@index([entityType, entityId])
   @@index([action, occurredAt])
+  @@index([actorUserId])
   @@map("audit_log")
 }
 
@@ -904,4 +915,45 @@ model Experiment {
 
   @@unique([accountId, externalId])
   @@map("experiments")
+}
+
+// ───────────────────── AUTHENTICATION & ADMIN USERS ─────────────────────
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         UserRole  @default(ADMIN)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  sessions       AuthSession[]
+  draftsCreated  Draft[]       @relation("DraftCreatedByUser")
+  draftsApproved Draft[]       @relation("DraftApprovedByUser")
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+model AuthSession {
+  id                    String    @id @default(uuid())
+  userId                String
+  refreshTokenHash      String    @unique
+  previousRefreshHashes String[]  @default([])
+  userAgent             String?
+  ipAddress             String?
+  expiresAt             DateTime  @db.Timestamptz(3)
+  revokedAt             DateTime? @db.Timestamptz(3)
+  lastUsedAt            DateTime? @db.Timestamptz(3)
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@index([previousRefreshHashes], map: "auth_sessions_previousRefreshHashes_gin_idx", type: Gin)
+  @@map("auth_sessions")
 }

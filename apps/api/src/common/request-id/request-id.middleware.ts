@@ -1,9 +1,11 @@
 import { randomUUID } from 'crypto';
 import { NextFunction, Request, Response } from 'express';
+import { AuthContext } from '../auth/auth.types';
 
 export interface RequestWithContext extends Request {
   requestId: string;
   actor: string;
+  auth?: AuthContext;
 }
 
 export function requestIdMiddleware(req: Request, res: Response, next: NextFunction): void {

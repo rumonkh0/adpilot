@@ -12,11 +12,13 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { Roles } from '../../common/auth/roles.decorator';
 import { ReqContext, RequestContext } from '../../common/request-id/request-context.decorator';
 import { GuardrailsService } from './guardrails.service';
 
 @ApiTags('Guardrails')
 @ApiBearerAuth()
+@Roles('ADMIN')
 @Controller('guardrails')
 export class GuardrailsController {
   constructor(private readonly guardrailsService: GuardrailsService) {}

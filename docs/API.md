@@ -14,10 +14,11 @@
 - OpenAPI/Swagger UI: `/docs`
 - Versioning: breaking changes go to `/api/v2`. Additive changes (new optional fields) are allowed in `v1`.
 
-### 1.2 Authentication (MVP)
-- `Authorization: Bearer <API_TOKEN>` — a single static token from env. **This is not real user auth**; it only keeps the demo API from being open.
-- `X-Actor: <name>` (optional) — recorded as `actor` in `audit_log`. Defaults to `demo-user`.
-- Missing/invalid token → `401 AUTH_REQUIRED`.
+### 1.2 Authentication & Roles
+- **Admin Login (`POST /auth/setup`, `/auth/login`, `/auth/refresh`, `/auth/logout`):** Email + scrypt-hashed password authentication issuing signed HS256 JWT access tokens (`Authorization: Bearer <accessToken>`) and revocable SHA-256 hashed refresh tokens backed by `auth_sessions`. Role model starts with `ADMIN` (`@Roles('ADMIN')`), ready for future multi-role expansion.
+- **Static API Token (`Authorization: Bearer <API_TOKEN>`):** Optional service/demo bearer token (`AUTH_ALLOW_STATIC_API_TOKEN=true` default). Set `AUTH_ALLOW_STATIC_API_TOKEN=false` in production to enforce user JWT login on all protected routes.
+- **`X-Actor: <name>`:** Used only for static `API_TOKEN` requests; authenticated `USER_JWT` requests automatically override `actor` with the verified user email and stamp `actorUserId` / `createdByUserId` / `approvedByUserId`.
+- Missing, expired, revoked, or invalid token → `401 AUTH_REQUIRED`; insufficient role → `403 PERMISSION_DENIED`.
 
 ### 1.3 Request ID
 Every response carries `x-request-id`. Send your own `x-request-id` to propagate it; otherwise one is generated. It appears in logs, `audit_log`, `api_call_log`, and error bodies.
@@ -898,6 +899,13 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 - **`PATCH /campaigns/:id/bidding` → `200`** & **`PATCH /ad-groups/:id/budget` (`bidAmountMicros`)**: Guarded (`maxBidCap`, `maxBidChangePct`, `targetRoasBounds`, `currencyMatch`) and audited live bidding strategy and CPC/CPM bid updates across `GoogleAdapter` and `MetaAdapter`.
 - **Google `DISPLAY` Banners & YouTube `VIDEO` Metrics**: `publishCampaignTree` supports `channelType: "DISPLAY"` (`DISPLAY_STANDARD` + `responsiveDisplayAd` in `PAUSED` state), and `GoogleAdapter.fetchMetrics` syncs `video_views` and `video_quartile_p25..p100_rate` into `videoFunnel`.
 
+### 7B.8 Admin Authentication, Sessions & User Management
+- **`GET /auth/status`** (`@Public()`): Reports whether at least one Admin user is initialized, whether `AUTH_ALLOW_STATIC_API_TOKEN` is enabled, and supported roles (`['ADMIN']`).
+- **`POST /auth/setup` → `201`** (`@Public()`, requires `Authorization: Bearer <API_TOKEN>`): Atomic advisory-locked one-time bootstrap creating the first `ADMIN` user when `users` is empty (`409 INVALID_STATE` once initialized). Can also be auto-provisioned on boot via `ADMIN_EMAIL` + `ADMIN_PASSWORD`.
+- **`POST /auth/login` → `200`** & **`POST /auth/refresh` → `200`** (`@Public()`): Verify scrypt password hash (with 10-attempt sliding-window `429 RATE_LIMITED` brute-force protection), create/rotate DB-backed `auth_sessions` (revoking all sessions on stale refresh token reuse), and return HS256 JWT + opaque refresh token.
+- **`POST /auth/logout`**, **`GET /auth/me`**, **`GET /auth/sessions`**, **`DELETE /auth/sessions/:sessionId`**, **`POST /auth/change-password`**: Authenticated session inspection, revocation, and self-service password rotation.
+- **`GET /auth/users`**, **`POST /auth/users` → `201`**, **`PATCH /auth/users/:id`** (`@Roles('ADMIN')`): Manage admin accounts (`email`, `name`, `role`, `isActive`), blocking self-deactivation and last-admin deactivation while atomically revoking sessions upon deactivation.
+
 ---
 
 ## 8. Endpoint Index
@@ -947,6 +955,9 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | POST | `/webhooks/orders`, `/webhooks/leads` | 7B.7 |
 | GET | `/webhooks/leads` | 7B.7 |
 | PATCH | `/campaigns/:id/bidding` | 7B.7 |
+| GET, POST | `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/refresh`, `/auth/logout` | 7B.8 |
+| GET, POST, DELETE | `/auth/me`, `/auth/sessions`, `/auth/sessions/:sessionId`, `/auth/change-password` | 7B.8 |
+| GET, POST, PATCH | `/auth/users`, `/auth/users/:id` | 7B.8 |
 
 ---
 

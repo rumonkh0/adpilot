@@ -69,6 +69,7 @@ Standalone tables (no FKs by design): `audit_log`, `api_call_log`, `alerts`, `an
 │ sync_runs · sync_cursors · api_call_log · alerts · annotations        │
 └───────────────────────────────────────────────────────────────────────┘
 Phase 2: funnel_steps_daily · organic_keywords_daily
+Auth: users · auth_sessions (UserRole: ADMIN)
 ```
 
 ## 4. Table reference
@@ -174,6 +175,7 @@ Why it exists: platforms over-claim conversions. Blended ROAS, new-customer CAC 
 ### 4.5 Write path
 
 **`drafts`**
+- `createdByUserId`, `approvedByUserId` (nullable FK → `users`) alongside `createdBy`/`approvedBy` strings.
 - `kind`: `CAMPAIGN` · `AD_GROUP` · `AD` · `BUDGET_CHANGE` · `STATUS_CHANGE`.
 - `payload` jsonb: validated by a zod schema in `packages/shared`. `validationResult`, `guardrailResult` jsonb hold the outcomes.
 - `version` int: optimistic locking (`UPDATE ... WHERE id = ? AND version = ?`).
@@ -194,6 +196,7 @@ Allowed transitions are enforced in `CampaignsService`, never ad hoc elsewhere. 
 - Unique `(scope, platform, accountId)`. Note: Postgres treats NULLs as distinct in unique indexes, so the service must also prevent duplicate GLOBAL rows (or add a partial unique index in a raw migration).
 
 **`audit_log`** — append-only.
+- `actor` string + `actorUserId` (indexed nullable uuid, no FK cascade by design).
 - `action` naming: `draft.create`, `draft.validate`, `draft.publish`, `campaign.activate`, `budget.update`, `status.update`, `negative_keyword.add`.
 - `outcome`: `SUCCESS` · `BLOCKED` (guardrail refused, `reason` says which) · `FAILED`.
 - `before` / `after` jsonb snapshots, plus `requestId` and `mode`.
@@ -347,6 +350,8 @@ The generator (`adapters/mock/generator`) writes through the **same sync pipelin
 | `0002_constraints` | Raw SQL: `CHECK` constraints (I3, I4, I11), partial unique index for GLOBAL guardrail policy, revoke `UPDATE/DELETE` on `audit_log` | M1 |
 | `0003_advanced_ads` | `lifetimeBudgetMicros`, `adSchedule`, `platformConfig`, `maxLifetimeBudgetMicros`, plus `media_assets`, `audiences`, `conversion_trackers`, `conversion_event_logs`, `ad_extensions`, `leads`, `product_catalogs`, `experiments` & SQL `CHECK` constraints | M7.5 |
 | `0004_ingestion_and_phase_b` | `CreativeType.RESPONSIVE_DISPLAY`, `Customer` hash fields, `Order` attribution fields, and `website_leads` table | Phase A/B |
+| `0005_auth_admin_foundation` | `UserRole` (`ADMIN`), `users`, `auth_sessions`, and optional user ID attribution on `drafts` & `audit_log` | Auth |
+| `0006_refresh_token_reuse_history` | `previousRefreshHashes` + GIN index on `auth_sessions` for refresh token replay detection | Auth |
 
 Rules: migrations are additive and reviewed; never edit an applied migration; every migration runs in CI against a fresh database.
 
