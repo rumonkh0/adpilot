@@ -14,13 +14,13 @@ import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
 import { NotFoundError, ValidationError } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
-import { PrismaService } from '../../prisma/prisma.service';
 import { computeRoas, roundTo } from '../analytics/analytics.math';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { Phase2AnalyticsRepository } from '../analytics/phase2-analytics.repository';
 import { Phase2AnalyticsService } from '../analytics/phase2-analytics.service';
 import { AuditService } from '../audit/audit.service';
 import { CampaignsService } from '../campaigns/campaigns.service';
+import { RecommendationsRepository } from './recommendations.repository';
 
 function makeRecommendationId(category: RecommendationCategory, targetKey: string): string {
   const hash = createHash('sha256').update(`${category}:${targetKey}`).digest('hex').slice(0, 16);
@@ -30,7 +30,7 @@ function makeRecommendationId(category: RecommendationCategory, targetKey: strin
 @Injectable()
 export class RecommendationsService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly repo: RecommendationsRepository,
     private readonly analyticsService: AnalyticsService,
     private readonly phase2Service: Phase2AnalyticsService,
     private readonly phase2Repo: Phase2AnalyticsRepository,
@@ -44,11 +44,8 @@ export class RecommendationsService {
       return { from: query.from, to: query.to };
     }
 
-    const latest = await this.prisma.metricDaily.findFirst({
-      orderBy: { date: 'desc' },
-      select: { date: true },
-    });
-    const to = query.to ?? (latest ? formatIsoDateUtc(latest.date) : addDaysUtc(formatIsoDateUtc(new Date()), -1));
+    const latest = await this.repo.findLatestMetricDate();
+    const to = query.to ?? (latest ? formatIsoDateUtc(latest) : addDaysUtc(formatIsoDateUtc(new Date()), -1));
     const from = query.from ?? addDaysUtc(to, -29);
     return { from, to };
   }
@@ -58,27 +55,14 @@ export class RecommendationsService {
     const items: RecommendationItem[] = [];
 
     // 1. BUDGET_REALLOCATION: Budget-limited campaigns with strong ROAS (>= 2.0x)
-    const campaigns = await this.prisma.campaign.findMany({
-      where: {
-        status: 'ACTIVE',
-        ...(query.platform ? { platform: query.platform } : {}),
-        ...(query.accountId ? { accountId: query.accountId } : {}),
-      },
-      include: { account: { select: { id: true, currency: true } } },
+    const campaigns = await this.repo.findActiveCampaignsWithAccount({
+      platform: query.platform,
+      accountId: query.accountId,
     });
 
     if (campaigns.length > 0) {
       const cmpIds = campaigns.map((c) => c.id);
-      const metrics = await this.prisma.metricDaily.findMany({
-        where: {
-          entityType: 'CAMPAIGN',
-          entityId: { in: cmpIds },
-          date: {
-            gte: new Date(`${from}T00:00:00.000Z`),
-            lte: new Date(`${to}T00:00:00.000Z`),
-          },
-        },
-      });
+      const metrics = await this.repo.findCampaignMetricsDaily(cmpIds, from, to);
 
       const aggByCmp = new Map<
         string,
@@ -175,10 +159,7 @@ export class RecommendationsService {
       }
 
       if (wasteByCmp.size > 0) {
-        const cmpMeta = await this.prisma.campaign.findMany({
-          where: { id: { in: Array.from(wasteByCmp.keys()) } },
-          select: { id: true, name: true, accountId: true, account: { select: { currency: true } } },
-        });
+        const cmpMeta = await this.repo.findCampaignMetadataByIds(Array.from(wasteByCmp.keys()));
         const metaMap = new Map(cmpMeta.map((c) => [c.id, c]));
 
         for (const [campaignId, info] of wasteByCmp.entries()) {
@@ -226,12 +207,7 @@ export class RecommendationsService {
 
       if (fatigueRes.data.length > 0) {
         const creativeIds = fatigueRes.data.map((f) => f.creativeId);
-        const ads = await this.prisma.ad.findMany({
-          where: { creativeId: { in: creativeIds }, status: 'ACTIVE' },
-          include: {
-            adGroup: { include: { campaign: { select: { accountId: true } } } },
-          },
-        });
+        const ads = await this.repo.findActiveAdsByCreativeIds(creativeIds);
         const adByCreative = new Map(ads.map((a) => [a.creativeId!, a]));
 
         for (const f of fatigueRes.data) {

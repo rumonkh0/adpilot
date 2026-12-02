@@ -15,16 +15,13 @@ import {
   SyncGscRequest,
 } from '@adpilot/shared';
 import { Inject, Injectable } from '@nestjs/common';
-import { Ga4DataClient } from '../../adapters/google-marketing/ga4.client';
-import { SearchConsoleClient } from '../../adapters/google-marketing/gsc.client';
 import {
-  generateDemoFunnelSteps,
-  generateDemoSeoKeywords,
-} from '../../adapters/mock/generator/phase2-mock.generator';
+  MARKETING_SOURCE_FACTORY,
+  MarketingSourceFactory,
+} from '../../adapters/google-marketing/marketing-sources';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { ConnectionUnavailableError } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
-import { ApiCallLogService } from '../../common/resilience/api-call-log.service';
 import { AuditService } from '../audit/audit.service';
 import { roundTo } from './analytics.math';
 import { Phase2AnalyticsRepository } from './phase2-analytics.repository';
@@ -51,7 +48,7 @@ export class Phase2AnalyticsService {
   constructor(
     private readonly repo: Phase2AnalyticsRepository,
     private readonly auditService: AuditService,
-    private readonly apiCallLogService: ApiCallLogService,
+    @Inject(MARKETING_SOURCE_FACTORY) private readonly marketingSources: MarketingSourceFactory,
     @Inject(APP_ENV_CONFIG) private readonly envConfig: AppEnvConfig,
   ) {}
 
@@ -212,7 +209,7 @@ export class Phase2AnalyticsService {
     ctx: RequestContext,
   ): Promise<IngestOrSyncCountResponse> {
     if (this.envConfig.MODE === 'demo') {
-      const demoRows = generateDemoFunnelSteps(body.from, body.to);
+      const demoRows = this.marketingSources.generateDemoFunnelSteps(body.from, body.to);
       const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(demoRows);
       await this.auditService.record({
         requestId: ctx.requestId,
@@ -239,11 +236,10 @@ export class Phase2AnalyticsService {
       );
     }
 
-    const client = new Ga4DataClient({
-      credentials: { clientId, clientSecret, refreshToken, propertyId },
-      mode: this.dbMode,
-      apiCallLogger: this.apiCallLogService.createWriter(),
-    });
+    const client = this.marketingSources.createGa4Source(
+      { clientId, clientSecret, refreshToken, propertyId },
+      this.dbMode,
+    );
     const rows = await client.fetchFunnelSteps(body.from, body.to, propertyId);
     const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(rows);
 
@@ -394,7 +390,11 @@ export class Phase2AnalyticsService {
   ): Promise<IngestOrSyncCountResponse> {
     if (this.envConfig.MODE === 'demo') {
       const paidKeywords = await this.repo.listDistinctPaidKeywordTexts();
-      const demoRows = generateDemoSeoKeywords(body.from, body.to, paidKeywords);
+      const demoRows = this.marketingSources.generateDemoSeoKeywords(
+        body.from,
+        body.to,
+        paidKeywords,
+      );
       const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(demoRows);
 
       await this.auditService.record({
@@ -423,11 +423,10 @@ export class Phase2AnalyticsService {
       );
     }
 
-    const client = new SearchConsoleClient({
-      credentials: { clientId, clientSecret, refreshToken, siteUrl },
-      mode: this.dbMode,
-      apiCallLogger: this.apiCallLogService.createWriter(),
-    });
+    const client = this.marketingSources.createGscSource(
+      { clientId, clientSecret, refreshToken, siteUrl },
+      this.dbMode,
+    );
     const rows = await client.fetchSearchAnalytics(body.from, body.to, siteUrl);
     const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(rows);
 
