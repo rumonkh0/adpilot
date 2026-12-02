@@ -1,0 +1,31 @@
+import { Injectable, Optional } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ApiCallLogEntry, ApiCallLogWriter } from './http-client';
+
+@Injectable()
+export class ApiCallLogService {
+  constructor(@Optional() private readonly prisma?: PrismaService) {}
+
+  createWriter(): ApiCallLogWriter | undefined {
+    if (!this.prisma) return undefined;
+    const prisma = this.prisma;
+    return async (entry: ApiCallLogEntry) => {
+      try {
+        await prisma.apiCallLog.create({
+          data: {
+            platform: entry.platform,
+            mode: entry.mode,
+            endpoint: entry.endpoint,
+            statusCode: entry.statusCode,
+            latencyMs: entry.latencyMs,
+            retryCount: entry.retryCount,
+            error: entry.error,
+            requestId: entry.requestId ?? null,
+          },
+        });
+      } catch {
+        // Logging failure must never break platform operations
+      }
+    };
+  }
+}

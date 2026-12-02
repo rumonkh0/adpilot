@@ -1,15 +1,13 @@
 import { Module } from '@nestjs/common';
 import { GuardrailsModule } from '../guardrails/guardrails.module';
-import {
-  AdGroupsController,
-  AdsController,
-  CampaignsController,
-  CreativesController,
-  DraftsController,
-  KeywordsController,
-} from './campaigns.controller';
+import { AdGroupsController } from './ad-groups.controller';
+import { AdsController } from './ads.controller';
+import { CampaignsController } from './campaigns.controller';
 import { CampaignsRepository } from './campaigns.repository';
 import { CampaignsService } from './campaigns.service';
+import { CreativesController } from './creatives.controller';
+import { DraftsController } from './drafts.controller';
+import { KeywordsController } from './keywords.controller';
 
 @Module({
   imports: [GuardrailsModule],

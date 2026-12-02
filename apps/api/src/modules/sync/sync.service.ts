@@ -15,7 +15,7 @@ import { AdapterFactory } from '../../adapters/adapter.factory';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { addDaysUtc, formatIsoDateUtc, splitDateChunks } from '../../common/dates/date.utils';
 import { NotFoundError, NotSupportedError } from '../../common/errors/adpilot.error';
-import { ConnectionsService } from '../connections/connections.service';
+import { ConnectionAdapterResolver } from '../connections/connection-adapter.resolver';
 import { SyncRepository } from './sync.repository';
 
 const DEFAULT_GOOGLE_JOBS: readonly SyncJobType[] = [
@@ -71,7 +71,7 @@ export class SyncService {
   constructor(
     private readonly syncRepo: SyncRepository,
     private readonly adapterFactory: AdapterFactory,
-    private readonly connectionsService: ConnectionsService,
+    private readonly adapterResolver: ConnectionAdapterResolver,
     @Inject(APP_ENV_CONFIG) private readonly envConfig: AppEnvConfig,
   ) {}
 
@@ -176,8 +176,7 @@ export class SyncService {
     let chunksSucceeded = 0;
 
     try {
-      const creds = this.connectionsService.resolveCredentials(connection);
-      const adapter = this.adapterFactory.getAdapter(connection.platform, connection.mode, creds);
+      const adapter = this.adapterResolver.forConnection(connection);
 
       if (job === 'ACCOUNTS') {
         const accounts = await adapter.listAccounts();

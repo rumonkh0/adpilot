@@ -5,8 +5,10 @@ import {
   ConnectionsListResponse,
   CreateConnectionRequest,
   DbMode,
+  GoogleCredentialsInput,
   GoogleCredentialsInputSchema,
   HealthConnectionsResponse,
+  MetaCredentialsInput,
   MetaCredentialsInputSchema,
   Platform,
   TestConnectionRequest,
@@ -14,8 +16,13 @@ import {
 } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
 import { Connection } from '@prisma/client';
+import { z } from 'zod';
 import { AdapterFactory, PlatformCredentialsOverride } from '../../adapters/adapter.factory';
-import { NotFoundError, ValidationError } from '../../common/errors/adpilot.error';
+import {
+  ConnectionUnavailableError,
+  NotFoundError,
+  ValidationError,
+} from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
 import { AuditService } from '../audit/audit.service';
 import {
@@ -64,6 +71,13 @@ function mapLastSync(c: ConnectionWithAccountsAndRuns): ConnectionDiagnostic['la
   };
 }
 
+const PLATFORM_CREDENTIAL_SCHEMAS: Readonly<
+  Record<Platform, z.ZodType<GoogleCredentialsInput | MetaCredentialsInput>>
+> = {
+  GOOGLE: GoogleCredentialsInputSchema,
+  META: MetaCredentialsInputSchema,
+};
+
 @Injectable()
 export class ConnectionsService {
   constructor(
@@ -76,20 +90,32 @@ export class ConnectionsService {
   private validatePlatformCredentials(
     platform: Platform,
     credentials: Record<string, unknown>,
-  ): Record<string, unknown> {
-    if (platform === 'GOOGLE') {
-      return GoogleCredentialsInputSchema.parse(credentials);
-    }
-    return MetaCredentialsInputSchema.parse(credentials);
+  ): GoogleCredentialsInput | MetaCredentialsInput {
+    return PLATFORM_CREDENTIAL_SCHEMAS[platform].parse(credentials);
   }
 
   resolveCredentials(connection: Connection): PlatformCredentialsOverride | undefined {
     if (connection.mode === 'DEMO' || !connection.encryptedCredentials) {
       return undefined;
     }
-    return this.tokenVault.decryptJson<Record<string, unknown>>(
+    const decrypted = this.tokenVault.decryptJson<Record<string, unknown>>(
       connection.encryptedCredentials,
-    ) as unknown as PlatformCredentialsOverride;
+    );
+    const parsed = PLATFORM_CREDENTIAL_SCHEMAS[connection.platform].safeParse(decrypted);
+    if (!parsed.success) {
+      throw new ConnectionUnavailableError(
+        `Stored credentials for ${connection.platform} connection "${connection.label}" are invalid or corrupted.`,
+        {
+          connectionId: connection.id,
+          platform: connection.platform,
+          issues: parsed.error.issues.map((i) => ({
+            path: i.path.join('.'),
+            message: i.message,
+          })),
+        },
+      );
+    }
+    return parsed.data;
   }
 
   async listConnections(): Promise<ConnectionsListResponse> {

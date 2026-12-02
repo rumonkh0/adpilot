@@ -24,8 +24,7 @@ import {
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { ConnectionUnavailableError } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
-import { ApiCallLogEntry } from '../../common/resilience/http-client';
-import { PrismaService } from '../../prisma/prisma.service';
+import { ApiCallLogService } from '../../common/resilience/api-call-log.service';
 import { AuditService } from '../audit/audit.service';
 import { roundTo } from './analytics.math';
 import { Phase2AnalyticsRepository } from './phase2-analytics.repository';
@@ -52,7 +51,7 @@ export class Phase2AnalyticsService {
   constructor(
     private readonly repo: Phase2AnalyticsRepository,
     private readonly auditService: AuditService,
-    private readonly prisma: PrismaService,
+    private readonly apiCallLogService: ApiCallLogService,
     @Inject(APP_ENV_CONFIG) private readonly envConfig: AppEnvConfig,
   ) {}
 
@@ -82,26 +81,6 @@ export class Phase2AnalyticsService {
         this.envConfig.GOOGLE_ADS_CLIENT_SECRET &&
         refreshToken,
     );
-  }
-
-  private createApiCallLogger() {
-    return async (entry: ApiCallLogEntry) => {
-      try {
-        await this.prisma.apiCallLog.create({
-          data: {
-            platform: entry.platform,
-            mode: entry.mode,
-            endpoint: entry.endpoint,
-            statusCode: entry.statusCode,
-            latencyMs: entry.latencyMs,
-            retryCount: entry.retryCount,
-            error: entry.error,
-          },
-        });
-      } catch {
-        // Never fail sync due to call log failure
-      }
-    };
   }
 
   // ───────────────────────── 1. WEBSITE FUNNEL (GA4) ─────────────────────────
@@ -263,7 +242,7 @@ export class Phase2AnalyticsService {
     const client = new Ga4DataClient({
       credentials: { clientId, clientSecret, refreshToken, propertyId },
       mode: this.dbMode,
-      apiCallLogger: this.createApiCallLogger(),
+      apiCallLogger: this.apiCallLogService.createWriter(),
     });
     const rows = await client.fetchFunnelSteps(body.from, body.to, propertyId);
     const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(rows);
@@ -447,7 +426,7 @@ export class Phase2AnalyticsService {
     const client = new SearchConsoleClient({
       credentials: { clientId, clientSecret, refreshToken, siteUrl },
       mode: this.dbMode,
-      apiCallLogger: this.createApiCallLogger(),
+      apiCallLogger: this.apiCallLogService.createWriter(),
     });
     const rows = await client.fetchSearchAnalytics(body.from, body.to, siteUrl);
     const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(rows);

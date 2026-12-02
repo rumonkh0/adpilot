@@ -35,7 +35,6 @@ import { Injectable } from '@nestjs/common';
 import {
   AdExtension,
   Audience,
-  Connection,
   ConversionTracker,
   Experiment,
   LeadItem,
@@ -43,7 +42,6 @@ import {
   Prisma,
   ProductCatalog,
 } from '@prisma/client';
-import { AdapterFactory } from '../../adapters/adapter.factory';
 import {
   normalizeAndHashEmail,
   normalizeAndHashPhone,
@@ -53,7 +51,7 @@ import { NotFoundError, ValidationError } from '../../common/errors/adpilot.erro
 import { RequestContext } from '../../common/request-id/request-context.decorator';
 import { CreativeTypeDomain, HashedServerConversionEvent } from '../../domain';
 import { AuditService } from '../audit/audit.service';
-import { ConnectionsService } from '../connections/connections.service';
+import { ConnectionAdapterResolver } from '../connections/connection-adapter.resolver';
 import { PlatformOpsRepository } from './platform-ops.repository';
 
 function mapMediaAsset(m: MediaAsset): MediaAssetItem {
@@ -182,15 +180,9 @@ function mapExperiment(e: Experiment): ExperimentItem {
 export class PlatformOpsService {
   constructor(
     private readonly repo: PlatformOpsRepository,
-    private readonly adapterFactory: AdapterFactory,
-    private readonly connectionsService: ConnectionsService,
+    private readonly adapterResolver: ConnectionAdapterResolver,
     private readonly auditService: AuditService,
   ) {}
-
-  private adapterFor(connection: Connection) {
-    const creds = this.connectionsService.resolveCredentials(connection);
-    return this.adapterFactory.getAdapter(connection.platform, connection.mode, creds);
-  }
 
   // ───────────────────────── 1. MEDIA & CREATIVE PUBLISHING ─────────────────────────
 
@@ -209,7 +201,7 @@ export class PlatformOpsService {
     const sizeBytes = rawBytes ? rawBytes.byteLength : 0;
     const sha256 = rawBytes ? sha256Hex(rawBytes) : sha256Hex(body.sourceUrl ?? body.name);
 
-    const adapter = this.adapterFor(account.connection);
+    const adapter = this.adapterResolver.forConnection(account.connection);
     const uploaded = await adapter.uploadMediaAsset({
       accountExternalId: account.externalId,
       kind: body.kind,
@@ -275,7 +267,7 @@ export class PlatformOpsService {
       if (mediaAsset.url) mediaUrl = mediaAsset.url;
     }
 
-    const adapter = this.adapterFor(creative.account.connection);
+    const adapter = this.adapterResolver.forConnection(creative.account.connection);
     const ref = await adapter.publishCreative({
       accountExternalId: creative.account.externalId,
       type: creative.type as CreativeTypeDomain,
@@ -321,7 +313,7 @@ export class PlatformOpsService {
     if (syncFromPlatform && accountId) {
       const account = await this.repo.findAccountWithConnection(accountId);
       if (account) {
-        const adapter = this.adapterFor(account.connection);
+        const adapter = this.adapterResolver.forConnection(account.connection);
         const remote = await adapter.listAudiences(account.externalId);
         for (const a of remote) {
           await this.repo.upsertAudience({
@@ -350,7 +342,7 @@ export class PlatformOpsService {
       throw new NotFoundError(`AdAccount ${body.accountId} was not found.`);
     }
 
-    const adapter = this.adapterFor(account.connection);
+    const adapter = this.adapterResolver.forConnection(account.connection);
     const createdRemote = await adapter.createCustomAudience({
       accountExternalId: account.externalId,
       name: body.name,
@@ -401,7 +393,7 @@ export class PlatformOpsService {
     const sha256Emails = body.emails.map(normalizeAndHashEmail);
     const sha256Phones = body.phones.map(normalizeAndHashPhone);
 
-    const adapter = this.adapterFor(audience.account.connection);
+    const adapter = this.adapterResolver.forConnection(audience.account.connection);
     const { uploaded } = await adapter.uploadAudienceMembers({
       accountExternalId: audience.account.externalId,
       audienceExternalId: audience.externalId,
@@ -450,7 +442,7 @@ export class PlatformOpsService {
       throw new NotFoundError(`Source audience ${body.sourceAudienceId} not found on this account.`);
     }
 
-    const adapter = this.adapterFor(account.connection);
+    const adapter = this.adapterResolver.forConnection(account.connection);
     const createdRemote = await adapter.createLookalikeAudience({
       accountExternalId: account.externalId,
       sourceAudienceExternalId: source.externalId,
@@ -501,7 +493,7 @@ export class PlatformOpsService {
     if (syncFromPlatform && accountId) {
       const account = await this.repo.findAccountWithConnection(accountId);
       if (account) {
-        const adapter = this.adapterFor(account.connection);
+        const adapter = this.adapterResolver.forConnection(account.connection);
         const remote = await adapter.listConversionTrackers(account.externalId);
         for (const t of remote) {
           await this.repo.upsertConversionTracker({
@@ -529,7 +521,7 @@ export class PlatformOpsService {
       throw new NotFoundError(`AdAccount ${body.accountId} was not found.`);
     }
 
-    const adapter = this.adapterFor(account.connection);
+    const adapter = this.adapterResolver.forConnection(account.connection);
     const createdRemote = await adapter.createConversionTracker({
       accountExternalId: account.externalId,
       name: body.name,
@@ -607,7 +599,7 @@ export class PlatformOpsService {
       consent: ev.consent,
     }));
 
-    const adapter = this.adapterFor(tracker.account.connection);
+    const adapter = this.adapterResolver.forConnection(tracker.account.connection);
     const { received } = await adapter.sendConversionEvents({
       accountExternalId: tracker.account.externalId,
       trackerExternalId: tracker.externalId,
@@ -656,7 +648,7 @@ export class PlatformOpsService {
       throw new NotFoundError(`AdAccount ${query.accountId} was not found.`);
     }
 
-    const adapter = this.adapterFor(account.connection);
+    const adapter = this.adapterResolver.forConnection(account.connection);
     const items = await adapter.searchTargetingOptions({
       accountExternalId: account.externalId,
       query: query.q,
@@ -681,7 +673,7 @@ export class PlatformOpsService {
       throw new NotFoundError(`AdAccount ${body.accountId} was not found.`);
     }
 
-    const adapter = this.adapterFor(account.connection);
+    const adapter = this.adapterResolver.forConnection(account.connection);
     const ideas = await adapter.generateKeywordIdeas({
       accountExternalId: account.externalId,
       currency: account.currency,
@@ -731,7 +723,7 @@ export class PlatformOpsService {
       campaignExternalId = campaign.externalId;
     }
 
-    const adapter = this.adapterFor(account.connection);
+    const adapter = this.adapterResolver.forConnection(account.connection);
     const ref = await adapter.createExtension({
       accountExternalId: account.externalId,
       campaignExternalId,
@@ -771,7 +763,7 @@ export class PlatformOpsService {
       throw new NotFoundError(`AdExtension ${extensionId} was not found.`);
     }
 
-    const adapter = this.adapterFor(ext.account.connection);
+    const adapter = this.adapterResolver.forConnection(ext.account.connection);
     const remoteLeads = await adapter.fetchLeads(ext.account.externalId, ext.externalId);
 
     const saved = await this.repo.upsertLeadItems(
@@ -817,7 +809,7 @@ export class PlatformOpsService {
     if (syncFromPlatform && accountId) {
       const account = await this.repo.findAccountWithConnection(accountId);
       if (account) {
-        const adapter = this.adapterFor(account.connection);
+        const adapter = this.adapterResolver.forConnection(account.connection);
         const remote = await adapter.listProductCatalogs(account.externalId);
         for (const c of remote) {
           await this.repo.upsertCatalog({
@@ -867,7 +859,7 @@ export class PlatformOpsService {
       );
     }
 
-    const adapter = this.adapterFor(account.connection);
+    const adapter = this.adapterResolver.forConnection(account.connection);
     const ref = await adapter.createExperiment({
       accountExternalId: account.externalId,
       name: body.name,

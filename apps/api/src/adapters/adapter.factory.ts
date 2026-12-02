@@ -2,10 +2,9 @@ import { DbMode, Platform, RuntimeMode } from '@adpilot/shared';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../common/config/env.config';
 import { ConnectionUnavailableError } from '../common/errors/adpilot.error';
+import { ApiCallLogService } from '../common/resilience/api-call-log.service';
 import { CircuitBreaker } from '../common/resilience/circuit-breaker';
-import { ApiCallLogEntry, ApiCallLogWriter } from '../common/resilience/http-client';
 import { TokenBucketRateLimiter } from '../common/resilience/rate-limiter';
-import { PrismaService } from '../prisma/prisma.service';
 import { GoogleAdapter } from './google/google.adapter';
 import { GoogleAdsCredentials } from './google/google.types';
 import { MetaAdapter } from './meta/meta.adapter';
@@ -35,7 +34,7 @@ export class AdapterFactory {
   constructor(
     @Inject(APP_ENV_CONFIG) private readonly envConfig: AppEnvConfig,
     @Inject(PLATFORM_ADAPTERS) defaultAdapters: PlatformAdapterMap,
-    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly apiCallLogService?: ApiCallLogService,
   ) {
     this.mockAdapters = defaultAdapters;
     this.rateLimiters = {
@@ -45,29 +44,6 @@ export class AdapterFactory {
     this.circuitBreakers = {
       GOOGLE: new CircuitBreaker({ platform: 'GOOGLE', failureThreshold: 5 }),
       META: new CircuitBreaker({ platform: 'META', failureThreshold: 5 }),
-    };
-  }
-
-  private createApiCallLogger(): ApiCallLogWriter | undefined {
-    if (!this.prisma) return undefined;
-    const prisma = this.prisma;
-    return async (entry: ApiCallLogEntry) => {
-      try {
-        await prisma.apiCallLog.create({
-          data: {
-            platform: entry.platform,
-            mode: entry.mode,
-            endpoint: entry.endpoint,
-            statusCode: entry.statusCode,
-            latencyMs: entry.latencyMs,
-            retryCount: entry.retryCount,
-            error: entry.error,
-            requestId: entry.requestId ?? null,
-          },
-        });
-      } catch {
-        // Logging failure must never break platform operations
-      }
     };
   }
 
@@ -143,7 +119,7 @@ export class AdapterFactory {
     }
 
     const dbMode = toDbMode(resolvedMode);
-    const apiCallLogger = this.createApiCallLogger();
+    const apiCallLogger = this.apiCallLogService?.createWriter();
 
     if (platform === 'GOOGLE') {
       return new GoogleAdapter({
