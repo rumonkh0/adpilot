@@ -50,6 +50,7 @@ import {
   SendConversionEventsInput,
   TargetingOptionDomain,
   TargetingSearchInput,
+  UpdateCampaignBiddingInput,
   UploadMediaAssetInput,
   ValidationIssue,
   ValidationResult,
@@ -354,6 +355,51 @@ export class MockAdapter implements PlatformAdapter {
           ads.forEach((rawAd: unknown, adIdx: number) => {
             if (typeof rawAd !== 'object' || rawAd === null) return;
             const ad = rawAd as Record<string, unknown>;
+            if (channelType === 'DISPLAY' || ad['type'] === 'RESPONSIVE_DISPLAY') {
+              const headlines = Array.isArray(ad['headlines']) ? ad['headlines'] : [];
+              const descriptions = Array.isArray(ad['descriptions']) ? ad['descriptions'] : [];
+              const mktImages = Array.isArray(ad['marketingImageAssetIds'])
+                ? ad['marketingImageAssetIds']
+                : [];
+              const sqImages = Array.isArray(ad['squareMarketingImageAssetIds'])
+                ? ad['squareMarketingImageAssetIds']
+                : [];
+              if (headlines.length < 1 || headlines.length > 5) {
+                errors.push({
+                  path: `adGroups[${agIdx}].ads[${adIdx}].headlines`,
+                  code: 'DISPLAY_HEADLINE_COUNT',
+                  message: 'Google Responsive Display Ads require 1 to 5 short headlines.',
+                });
+              }
+              if (typeof ad['longHeadline'] !== 'string' || ad['longHeadline'].trim().length === 0) {
+                errors.push({
+                  path: `adGroups[${agIdx}].ads[${adIdx}].longHeadline`,
+                  code: 'DISPLAY_LONG_HEADLINE_REQUIRED',
+                  message: 'Google Responsive Display Ads require a longHeadline.',
+                });
+              }
+              if (descriptions.length < 1 || descriptions.length > 5) {
+                errors.push({
+                  path: `adGroups[${agIdx}].ads[${adIdx}].descriptions`,
+                  code: 'DISPLAY_DESCRIPTION_COUNT',
+                  message: 'Google Responsive Display Ads require 1 to 5 descriptions.',
+                });
+              }
+              if (typeof ad['businessName'] !== 'string' || ad['businessName'].trim().length === 0) {
+                errors.push({
+                  path: `adGroups[${agIdx}].ads[${adIdx}].businessName`,
+                  code: 'DISPLAY_BUSINESS_NAME_REQUIRED',
+                  message: 'Google Responsive Display Ads require a businessName.',
+                });
+              }
+              if (mktImages.length === 0 || sqImages.length === 0) {
+                errors.push({
+                  path: `adGroups[${agIdx}].ads[${adIdx}].marketingImageAssetIds`,
+                  code: 'DISPLAY_IMAGES_REQUIRED',
+                  message: 'Google Responsive Display Ads require marketingImageAssetIds and squareMarketingImageAssetIds.',
+                });
+              }
+            }
             if (ad['type'] === 'RSA') {
               const headlines = Array.isArray(ad['headlines']) ? ad['headlines'] : [];
               const descriptions = Array.isArray(ad['descriptions']) ? ad['descriptions'] : [];
@@ -572,7 +618,13 @@ export class MockAdapter implements PlatformAdapter {
           null;
         let creativeExtId: string | null = null;
 
-        if (adObj['type'] === 'RSA' || adObj['type'] === 'YOUTUBE_VIDEO' || adObj['type'] === 'SHOPPING_PRODUCT') {
+        if (
+          adObj['type'] === 'RSA' ||
+          adObj['type'] === 'YOUTUBE_VIDEO' ||
+          adObj['type'] === 'SHOPPING_PRODUCT' ||
+          adObj['type'] === 'RESPONSIVE_DISPLAY' ||
+          (this.platform === 'GOOGLE' && createdCampaign.channelType === 'DISPLAY')
+        ) {
           creativeExtId = this.nextExternalId('cr');
           const headlines = Array.isArray(adObj['headlines'])
             ? (adObj['headlines'] as string[])
@@ -585,7 +637,12 @@ export class MockAdapter implements PlatformAdapter {
             pinned: null,
             performanceLabel: 'GOOD',
           }));
-          const crType = (adObj['type'] as CreativeTypeDomain) ?? 'RSA';
+          const crType: CreativeTypeDomain =
+            typeof adObj['type'] === 'string'
+              ? (adObj['type'] as CreativeTypeDomain)
+              : createdCampaign.channelType === 'DISPLAY'
+                ? 'RESPONSIVE_DISPLAY'
+                : 'RSA';
 
           creativeSummary = {
             externalId: creativeExtId,
@@ -844,6 +901,59 @@ export class MockAdapter implements PlatformAdapter {
     }
 
     throw new NotSupportedError(`updateBudget is not supported for entityType ${ref.entityType}.`);
+  }
+
+  async updateCampaignBidding(ref: ExternalRef, input: UpdateCampaignBiddingInput): Promise<void> {
+    this.assertAccountMatches(ref.accountExternalId);
+    if (ref.entityType !== 'CAMPAIGN') {
+      throw new NotSupportedError(`updateCampaignBidding not supported for ${ref.entityType}.`);
+    }
+
+    const metaStrategies = new Set(['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_BID_CAP', 'COST_CAP']);
+    if (this.platform === 'GOOGLE' && metaStrategies.has(input.strategy)) {
+      throw new NotSupportedError(`Bidding strategy ${input.strategy} is Meta-only.`);
+    }
+    if (this.platform === 'META' && !metaStrategies.has(input.strategy)) {
+      throw new NotSupportedError(`Bidding strategy ${input.strategy} is not supported on META.`);
+    }
+
+    const idx = this.state.campaigns.findIndex((c) => c.externalId === ref.externalId);
+    if (idx === -1) throw new NotFoundError(`Campaign ${ref.externalId} not found.`);
+    const existing = this.state.campaigns[idx]!;
+    const existingCfg = existing.platformConfig ?? {};
+
+    this.state.campaigns[idx] = {
+      ...existing,
+      biddingStrategy: input.strategy,
+      platformConfig: {
+        ...existingCfg,
+        bidding: {
+          strategy: input.strategy,
+          ...(input.targetCpaMicros !== undefined
+            ? { targetCpaMicros: input.targetCpaMicros.toString() }
+            : {}),
+          ...(input.targetRoas !== undefined ? { targetRoas: input.targetRoas } : {}),
+        },
+      },
+    };
+  }
+
+  async updateAdGroupBid(ref: ExternalRef, bid: Money): Promise<void> {
+    this.assertAccountMatches(ref.accountExternalId);
+    if (ref.entityType !== 'AD_GROUP') {
+      throw new NotSupportedError(`updateAdGroupBid not supported for ${ref.entityType}.`);
+    }
+    if (bid.currency !== this.state.account.currency) {
+      throw new ValidationError(
+        `Bid currency ${bid.currency} does not match account currency ${this.state.account.currency}.`,
+      );
+    }
+    const idx = this.state.adGroups.findIndex((g) => g.externalId === ref.externalId);
+    if (idx === -1) throw new NotFoundError(`Ad Group ${ref.externalId} not found.`);
+    this.state.adGroups[idx] = {
+      ...this.state.adGroups[idx]!,
+      bidAmountMicros: bid.amountMicros,
+    };
   }
 
   async updateSchedule(

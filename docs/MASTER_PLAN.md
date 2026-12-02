@@ -2,6 +2,7 @@
 
 > **A Centralized Marketing Operating System**
 > Internal-first Marketing Operations, Analytics, Campaign Execution, and Future AI Automation Platform.
+> **Target Business Website:** https://www.globalbrand.com.bd/
 
 ---
 
@@ -48,13 +49,13 @@ Continuously analyzes cross-channel performance, detects anomalies/opportunities
 
 A critical architectural distinction exists between two separate web applications:
 
-| Aspect | Business Website | AdPilot Dashboard (`apps/web`) |
+| Aspect | Business Website (`https://www.globalbrand.com.bd/`) | AdPilot Dashboard (`apps/web`) |
 | :--- | :--- | :--- |
 | **Audience** | External visitors, leads, and customers | Internal marketing team & leadership |
 | **Purpose** | Product/service pages, landing pages, lead forms, checkout/purchase flow | Marketing control panel for analytics, campaign execution, and diagnostics |
 | **Role in Data Flow** | Generates visitor events, leads, orders, and conversion data | Consumes normalized analytics and executes marketing operations via `apps/api` |
 
-AdPilot is **not** a public storefront; it integrates with the business website's tracking and backend order/customer data to close the attribution loop.
+AdPilot is **not** a public storefront; it integrates with the business website (`https://www.globalbrand.com.bd/`) tracking and backend order/customer data to close the attribution loop.
 
 ---
 

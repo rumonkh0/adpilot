@@ -79,6 +79,11 @@ function clampShare(val?: number): string | null {
   return Math.max(0, Math.min(1, val)).toFixed(4);
 }
 
+function clampRate(val?: number): number {
+  if (val === undefined || val === null || !Number.isFinite(val)) return 0;
+  return Math.max(0, Math.min(1, val));
+}
+
 export function normalizeGoogleAccount(
   row: GoogleGaqlRow,
   managerId?: string | null,
@@ -147,6 +152,8 @@ export function normalizeGoogleAdAndCreative(
 
   const creativeExternalId = `google-cr-${adObj.id}`;
   const rsa = adObj.responsiveSearchAd;
+  const rda = adObj.responsiveDisplayAd;
+  const vra = adObj.videoResponsiveAd;
   const assets: CreativeAssetDomain[] = [];
 
   if (rsa?.headlines) {
@@ -162,16 +169,43 @@ export function normalizeGoogleAdAndCreative(
         performanceLabel: label,
       });
     }
+  } else if (rda?.headlines) {
+    for (const h of rda.headlines) {
+      if (!h.text) continue;
+      assets.push({ text: h.text, pinned: null, performanceLabel: 'GOOD' });
+    }
+  } else if (vra?.headlines) {
+    for (const h of vra.headlines) {
+      if (!h.text) continue;
+      assets.push({ text: h.text, pinned: null, performanceLabel: 'GOOD' });
+    }
   }
+
+  const creativeType =
+    adObj.type === 'PERFORMANCE_MAX_AD'
+      ? 'PMAX_ASSET_GROUP'
+      : adObj.type === 'RESPONSIVE_DISPLAY_AD' || Boolean(rda)
+        ? 'RESPONSIVE_DISPLAY'
+        : adObj.type === 'VIDEO_RESPONSIVE_AD' || Boolean(vra)
+          ? 'YOUTUBE_VIDEO'
+          : 'RSA';
 
   const creative: CreativeDomain = {
     accountExternalId,
     platform: 'GOOGLE',
     externalId: creativeExternalId,
-    type: adObj.type === 'PERFORMANCE_MAX_AD' ? 'PMAX_ASSET_GROUP' : 'RSA',
-    name: adObj.name ?? `RSA ${adObj.id}`,
-    headline: rsa?.headlines?.[0]?.text ?? null,
-    body: rsa?.descriptions?.[0]?.text ?? null,
+    type: creativeType,
+    name: adObj.name ?? `${creativeType} ${adObj.id}`,
+    headline:
+      rsa?.headlines?.[0]?.text ??
+      rda?.headlines?.[0]?.text ??
+      vra?.headlines?.[0]?.text ??
+      null,
+    body:
+      rsa?.descriptions?.[0]?.text ??
+      rda?.descriptions?.[0]?.text ??
+      vra?.descriptions?.[0]?.text ??
+      null,
     callToAction: null,
     landingUrl: adObj.finalUrls?.[0] ?? null,
     mediaUrl: null,
@@ -256,6 +290,25 @@ export function normalizeGoogleMetricRow(
   const convValStr = String(m.conversionsValue ?? '0');
   const conversionValueMicros = decimalStringToMicros(convValStr);
 
+  const rawVideoViews = Math.max(0, Number.parseInt(m.videoViews ?? '0', 10) || 0);
+  const hasVideoMetrics = rawVideoViews > 0 || m.videoQuartileP25Rate !== undefined;
+  const videoP25 = hasVideoMetrics ? Math.round(impressions * clampRate(m.videoQuartileP25Rate)) : null;
+  const videoP50 =
+    hasVideoMetrics && videoP25 !== null
+      ? Math.min(videoP25, Math.round(impressions * clampRate(m.videoQuartileP50Rate)))
+      : null;
+  const videoP75 =
+    hasVideoMetrics && videoP50 !== null
+      ? Math.min(videoP50, Math.round(impressions * clampRate(m.videoQuartileP75Rate)))
+      : null;
+  const videoP100 =
+    hasVideoMetrics && videoP75 !== null
+      ? Math.min(videoP75, Math.round(impressions * clampRate(m.videoQuartileP100Rate)))
+      : null;
+  const thruPlays = hasVideoMetrics ? rawVideoViews : null;
+  const videoViews3s =
+    hasVideoMetrics && videoP25 !== null ? Math.max(rawVideoViews, videoP25) : null;
+
   return {
     accountExternalId,
     platform: 'GOOGLE',
@@ -269,6 +322,12 @@ export function normalizeGoogleMetricRow(
     costMicros: costMicros >= 0n ? costMicros : 0n,
     conversions: Math.max(0, conversionsNum).toFixed(4),
     conversionValueMicros: conversionValueMicros >= 0n ? conversionValueMicros : 0n,
+    videoViews3s,
+    thruPlays,
+    videoP25,
+    videoP50,
+    videoP75,
+    videoP100,
     impressionShare: clampShare(m.searchImpressionShare),
     lostIsBudget: clampShare(m.searchBudgetLostImpressionShare),
     lostIsRank: clampShare(m.searchRankLostImpressionShare),

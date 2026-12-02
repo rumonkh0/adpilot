@@ -163,13 +163,44 @@ export const UpdateCampaignBudgetRequestSchema = z
   );
 export type UpdateCampaignBudgetRequest = z.infer<typeof UpdateCampaignBudgetRequestSchema>;
 
-export const UpdateAdGroupBudgetRequestSchema = z.object({
-  dailyBudgetMicros: MicrosStringSchema.optional(),
-  lifetimeBudgetMicros: MicrosStringSchema.optional(),
-  bidAmountMicros: MicrosStringSchema.optional(),
-  currency: CurrencyCodeSchema,
+export const BiddingStrategySchema = z.enum([
+  'MAXIMIZE_CONVERSIONS',
+  'TARGET_CPA',
+  'MAXIMIZE_CONVERSION_VALUE',
+  'TARGET_ROAS',
+  'MANUAL_CPC',
+  'MAXIMIZE_CLICKS',
+  'LOWEST_COST_WITHOUT_CAP',
+  'LOWEST_COST_WITH_BID_CAP',
+  'COST_CAP',
+]);
+export type BiddingStrategyType = z.infer<typeof BiddingStrategySchema>;
+
+export const UpdateCampaignBiddingRequestSchema = z.object({
+  strategy: BiddingStrategySchema,
+  targetCpaMicros: MicrosStringSchema.optional(),
+  targetRoas: z.number().min(0.1).max(100).optional(),
+  currency: CurrencyCodeSchema.optional(),
   reason: z.string().min(1).max(500).optional(),
 });
+export type UpdateCampaignBiddingRequest = z.infer<typeof UpdateCampaignBiddingRequestSchema>;
+
+export const UpdateAdGroupBudgetRequestSchema = z
+  .object({
+    dailyBudgetMicros: MicrosStringSchema.optional(),
+    lifetimeBudgetMicros: MicrosStringSchema.optional(),
+    bidAmountMicros: MicrosStringSchema.optional(),
+    bidStrategy: z.enum(['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_BID_CAP', 'COST_CAP']).optional(),
+    currency: CurrencyCodeSchema,
+    reason: z.string().min(1).max(500).optional(),
+  })
+  .refine(
+    (d) =>
+      d.dailyBudgetMicros !== undefined ||
+      d.lifetimeBudgetMicros !== undefined ||
+      d.bidAmountMicros !== undefined,
+    { message: 'At least one of dailyBudgetMicros, lifetimeBudgetMicros, or bidAmountMicros is required.' },
+  );
 export type UpdateAdGroupBudgetRequest = z.infer<typeof UpdateAdGroupBudgetRequestSchema>;
 
 export const UpdateAdGroupTargetingRequestSchema = z.object({
@@ -189,6 +220,7 @@ export const CreateCreativeRequestSchema = z.object({
     'YOUTUBE_VIDEO',
     'SHOPPING_PRODUCT',
     'DYNAMIC_CATALOG',
+    'RESPONSIVE_DISPLAY',
   ]),
   name: z.string().min(1).max(200),
   headline: z.string().nullable().optional(),
@@ -214,6 +246,7 @@ export const CreativesListQuerySchema = z.object({
       'YOUTUBE_VIDEO',
       'SHOPPING_PRODUCT',
       'DYNAMIC_CATALOG',
+      'RESPONSIVE_DISPLAY',
     ])
     .optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),

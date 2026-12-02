@@ -1196,6 +1196,35 @@
         ]
       }
     },
+    "/api/v1/campaigns/{id}/bidding": {
+      "patch": {
+        "operationId": "CampaignsController_updateBidding",
+        "summary": "Update campaign bidding strategy and target CPA / target ROAS (guarded + audited)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Campaigns"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/campaigns/{id}/negative-keywords": {
       "get": {
         "operationId": "CampaignsController_listNegativeKeywords",
@@ -2109,6 +2138,74 @@
         },
         "tags": [
           "Extensions, Leads, Catalogs & Experiments"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/webhooks/orders": {
+      "post": {
+        "operationId": "IngestionController_ingestOrders",
+        "summary": "Idempotently ingest first-party orders, customers (SHA-256 hashed PII), and touchpoints from the business storefront, with optional CAPI/Enhanced Conversions forwarding",
+        "parameters": [
+          {
+            "name": "X-Webhook-Signature",
+            "in": "header",
+            "description": "HMAC-SHA256 signature (`sha256=<hex>`) signed with WEBHOOK_SECRET (or use Bearer token)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Orders, customers, and touchpoints upserted."
+          }
+        },
+        "tags": [
+          "Webhooks & First-Party Ingestion"
+        ]
+      }
+    },
+    "/api/v1/webhooks/leads": {
+      "post": {
+        "operationId": "IngestionController_ingestLeads",
+        "summary": "Idempotently ingest first-party website lead form submissions (SHA-256 hashed PII), with optional CAPI/Enhanced Conversions forwarding",
+        "parameters": [
+          {
+            "name": "X-Webhook-Signature",
+            "in": "header",
+            "description": "HMAC-SHA256 signature (`sha256=<hex>`) signed with WEBHOOK_SECRET (or use Bearer token)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Website leads upserted."
+          }
+        },
+        "tags": [
+          "Webhooks & First-Party Ingestion"
+        ]
+      },
+      "get": {
+        "operationId": "IngestionController_listLeads",
+        "summary": "List ingested first-party website leads (strictly omits raw PII)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Paginated website leads list."
+          }
+        },
+        "tags": [
+          "Webhooks & First-Party Ingestion"
         ],
         "security": [
           {

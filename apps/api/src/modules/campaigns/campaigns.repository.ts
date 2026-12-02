@@ -236,6 +236,17 @@ export class CampaignsRepository {
     });
   }
 
+  async updateCampaignBidding(
+    id: string,
+    biddingStrategy: string,
+    platformConfig: Prisma.InputJsonValue,
+  ): Promise<Campaign> {
+    return this.prisma.campaign.update({
+      where: { id },
+      data: { biddingStrategy, platformConfig },
+    });
+  }
+
   // ─── Ad Groups / Ad Sets ───
 
   async findAdGroupById(

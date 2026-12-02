@@ -71,6 +71,7 @@ enum CreativeType {
   YOUTUBE_VIDEO
   SHOPPING_PRODUCT
   DYNAMIC_CATALOG
+  RESPONSIVE_DISPLAY
 }
 
 enum MediaKind {
@@ -486,9 +487,12 @@ model Customer {
   firstOrderAt       DateTime? @db.Timestamptz(3)
   acquisitionChannel String? // google_ads | meta_ads | organic | direct | ...
   country            String?
+  sha256Email        String?
+  sha256Phone        String?
 
   orders Order[]
 
+  @@index([sha256Email])
   @@map("customers")
 }
 
@@ -501,13 +505,46 @@ model Order {
   currency      String
   isNewCustomer Boolean  @default(false)
   utmSource     String?
+  utmMedium     String?
   utmCampaign   String?
+  utmContent    String?
+  utmTerm       String?
+  gclid         String?
+  fbclid        String?
+  landingPage   String?
 
   customer    Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
   touchpoints TouchPoint[]
 
   @@index([orderedAt])
   @@map("orders")
+}
+
+model WebsiteLead {
+  id                   String    @id @default(uuid())
+  externalId           String    @unique
+  submittedAt          DateTime  @db.Timestamptz(3)
+  formName             String
+  source               String
+  platform             Platform?
+  campaignId           String?
+  estimatedValueMicros BigInt    @default(0)
+  currency             String    @default("USD")
+  utmSource            String?
+  utmMedium            String?
+  utmCampaign          String?
+  gclid                String?
+  fbclid               String?
+  landingPage          String?
+  sha256Email          String?
+  sha256Phone          String?
+  attributes           Json?
+  createdAt            DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([submittedAt])
+  @@index([platform, submittedAt])
+  @@index([campaignId])
+  @@map("website_leads")
 }
 
 model TouchPoint {

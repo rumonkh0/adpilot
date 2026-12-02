@@ -35,6 +35,8 @@ const RawEnvSchema = z.object({
   GA4_REFRESH_TOKEN: z.string().optional(),
   GSC_SITE_URL: z.string().optional(),
   GSC_REFRESH_TOKEN: z.string().optional(),
+  ENABLE_PHASE2_CRON: z.enum(['true', 'false']).default('true'),
+  WEBHOOK_SECRET: z.string().min(16).optional(),
 });
 
 export type AppEnvConfig = z.infer<typeof RawEnvSchema>;

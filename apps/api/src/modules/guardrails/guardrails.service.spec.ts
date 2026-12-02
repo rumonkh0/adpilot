@@ -203,4 +203,51 @@ describe('GuardrailsService (boundary & scope precedence unit tests)', () => {
       ),
     ).rejects.toThrow(GuardrailBlockedError);
   });
+
+  it('enforces evaluateBidChange currency match, maxBidCap, and maxBidChangePct boundaries', async () => {
+    const service = createService([
+      makePolicy({ maxDailyBudgetMicros: 50_000_000n, maxChangePct: 20 }),
+    ]);
+
+    const okBid = await service.evaluateBidChange({
+      accountId: 'acc-1',
+      accountCurrency: 'USD',
+      platform: 'GOOGLE',
+      proposedCurrency: 'USD',
+      currentBidMicros: 1_000_000n,
+      proposedBidMicros: 1_200_000n, // +20%
+    });
+    expect(okBid.passed).toBe(true);
+
+    const jumpBlocked = await service.evaluateBidChange({
+      accountId: 'acc-1',
+      accountCurrency: 'USD',
+      platform: 'GOOGLE',
+      proposedCurrency: 'USD',
+      currentBidMicros: 1_000_000n,
+      proposedBidMicros: 1_200_001n,
+    });
+    expect(jumpBlocked.passed).toBe(false);
+    expect(jumpBlocked.blockingDetails?.['rule']).toBe('maxBidChangePct');
+
+    const capBlocked = await service.evaluateBidChange({
+      accountId: 'acc-1',
+      accountCurrency: 'USD',
+      platform: 'META',
+      proposedCurrency: 'USD',
+      proposedBidMicros: 50_000_001n,
+    });
+    expect(capBlocked.passed).toBe(false);
+    expect(capBlocked.blockingDetails?.['rule']).toBe('maxBidCap');
+
+    const currencyBlocked = await service.evaluateBidChange({
+      accountId: 'acc-1',
+      accountCurrency: 'USD',
+      platform: 'GOOGLE',
+      proposedCurrency: 'BDT',
+      proposedBidMicros: 1_000_000n,
+    });
+    expect(currencyBlocked.passed).toBe(false);
+    expect(currencyBlocked.blockingDetails?.['rule']).toBe('currencyMatch');
+  });
 });

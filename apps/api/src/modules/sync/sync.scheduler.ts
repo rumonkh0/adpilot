@@ -1,15 +1,22 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
+import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
+import { Phase2AnalyticsService } from '../analytics/phase2-analytics.service';
 import { SyncRepository } from './sync.repository';
 import { SyncService } from './sync.service';
 
 @Injectable()
 export class SyncScheduler {
   private readonly logger = new Logger(SyncScheduler.name);
+  private isPhase2Running = false;
 
   constructor(
     private readonly syncRepo: SyncRepository,
     private readonly syncService: SyncService,
+    private readonly phase2Service: Phase2AnalyticsService,
+    @Inject(APP_ENV_CONFIG) private readonly envConfig: AppEnvConfig,
   ) {}
 
   private isDisabledInTests(): boolean {
@@ -55,6 +62,48 @@ export class SyncScheduler {
           `Scheduled incremental sync skipped/failed for connection ${conn.id}: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+  }
+
+  @Cron(CronExpression.EVERY_6_HOURS)
+  async scheduledPhase2Ga4AndGscSync(forceInTest = false): Promise<void> {
+    if (!forceInTest && this.isDisabledInTests()) return;
+    if (this.envConfig.ENABLE_PHASE2_CRON === 'false') return;
+    if (this.isPhase2Running) return;
+
+    this.isPhase2Running = true;
+    try {
+      const yesterday = addDaysUtc(formatIsoDateUtc(new Date()), -1);
+      const ga4From = addDaysUtc(yesterday, -2); // 3-day rolling lookback
+      const gscFrom = addDaysUtc(yesterday, -4); // 5-day rolling lookback for Search Console lag
+
+      if (this.phase2Service.canAutoSyncGa4()) {
+        try {
+          await this.phase2Service.syncFunnelFromGa4(
+            { from: ga4From, to: yesterday },
+            { requestId: randomUUID(), actor: 'system:scheduler' },
+          );
+        } catch (err) {
+          this.logger.warn(
+            `Scheduled GA4 funnel sync failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      if (this.phase2Service.canAutoSyncGsc()) {
+        try {
+          await this.phase2Service.syncSeoFromGsc(
+            { from: gscFrom, to: yesterday },
+            { requestId: randomUUID(), actor: 'system:scheduler' },
+          );
+        } catch (err) {
+          this.logger.warn(
+            `Scheduled GSC SEO sync failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    } finally {
+      this.isPhase2Running = false;
     }
   }
 }

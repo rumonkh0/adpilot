@@ -67,6 +67,17 @@ export interface GoogleGaqlRow {
           readonly assetPerformanceLabel?: string;
         }>;
       };
+      readonly responsiveDisplayAd?: {
+        readonly headlines?: Array<{ readonly text?: string }>;
+        readonly longHeadline?: { readonly text?: string };
+        readonly descriptions?: Array<{ readonly text?: string }>;
+        readonly businessName?: string;
+      };
+      readonly videoResponsiveAd?: {
+        readonly headlines?: Array<{ readonly text?: string }>;
+        readonly longHeadlines?: Array<{ readonly text?: string }>;
+        readonly descriptions?: Array<{ readonly text?: string }>;
+      };
     };
   };
   readonly adGroupCriterion?: {
@@ -113,6 +124,11 @@ export interface GoogleGaqlRow {
     readonly searchImpressionShare?: number;
     readonly searchBudgetLostImpressionShare?: number;
     readonly searchRankLostImpressionShare?: number;
+    readonly videoViews?: string;
+    readonly videoQuartileP25Rate?: number;
+    readonly videoQuartileP50Rate?: number;
+    readonly videoQuartileP75Rate?: number;
+    readonly videoQuartileP100Rate?: number;
     readonly auctionInsightSearchImpressionShare?: number;
     readonly auctionInsightSearchOverlapRate?: number;
     readonly auctionInsightSearchOutrankingShare?: number;

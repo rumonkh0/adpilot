@@ -1,0 +1,371 @@
+import { randomUUID } from 'crypto';
+import { Platform, WebsiteLeadsQuery } from '@adpilot/shared';
+import { Injectable } from '@nestjs/common';
+import { Prisma, WebsiteLead } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+
+export interface CustomerUpsertRecord {
+  readonly externalId: string;
+  readonly firstOrderAt: Date;
+  readonly acquisitionChannel: string | null;
+  readonly country: string | null;
+  readonly sha256Email: string | null;
+  readonly sha256Phone: string | null;
+}
+
+export interface TouchpointInsertRecord {
+  readonly channel: string;
+  readonly platform: Platform | null;
+  readonly campaignId: string | null;
+  readonly touchType: 'CLICK' | 'VIEW';
+  readonly touchedAt: Date;
+  readonly position: number;
+}
+
+export interface OrderUpsertRecord {
+  readonly externalId: string;
+  readonly customerExternalId: string;
+  readonly orderedAt: Date;
+  readonly revenueMicros: bigint;
+  readonly currency: string;
+  readonly isNewCustomer: boolean;
+  readonly utmSource: string | null;
+  readonly utmMedium: string | null;
+  readonly utmCampaign: string | null;
+  readonly utmContent: string | null;
+  readonly utmTerm: string | null;
+  readonly gclid: string | null;
+  readonly fbclid: string | null;
+  readonly landingPage: string | null;
+  readonly touchpoints: readonly TouchpointInsertRecord[];
+}
+
+export interface WebsiteLeadUpsertRecord {
+  readonly externalId: string;
+  readonly submittedAt: Date;
+  readonly formName: string;
+  readonly source: string;
+  readonly platform: Platform | null;
+  readonly campaignId: string | null;
+  readonly estimatedValueMicros: bigint;
+  readonly currency: string;
+  readonly utmSource: string | null;
+  readonly utmMedium: string | null;
+  readonly utmCampaign: string | null;
+  readonly gclid: string | null;
+  readonly fbclid: string | null;
+  readonly landingPage: string | null;
+  readonly sha256Email: string | null;
+  readonly sha256Phone: string | null;
+  readonly attributes: Record<string, unknown> | null;
+}
+
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+
+@Injectable()
+export class IngestionRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findCustomersByHashesOrExternalIds(params: {
+    externalIds: readonly string[];
+    sha256Emails: readonly string[];
+    sha256Phones: readonly string[];
+  }): Promise<
+    Array<{
+      id: string;
+      externalId: string;
+      firstOrderAt: Date | null;
+      sha256Email: string | null;
+      sha256Phone: string | null;
+    }>
+  > {
+    const orFilters: Prisma.CustomerWhereInput[] = [];
+    if (params.externalIds.length > 0) {
+      orFilters.push({ externalId: { in: [...params.externalIds] } });
+    }
+    if (params.sha256Emails.length > 0) {
+      orFilters.push({ sha256Email: { in: [...params.sha256Emails] } });
+    }
+    if (params.sha256Phones.length > 0) {
+      orFilters.push({ sha256Phone: { in: [...params.sha256Phones] } });
+    }
+    if (orFilters.length === 0) return [];
+
+    return this.prisma.customer.findMany({
+      where: { OR: orFilters },
+      select: {
+        id: true,
+        externalId: true,
+        firstOrderAt: true,
+        sha256Email: true,
+        sha256Phone: true,
+      },
+    });
+  }
+
+  async findCampaignMaps(): Promise<{
+    byExternalId: Map<string, string>;
+    byNameLower: Map<string, string>;
+  }> {
+    const campaigns = await this.prisma.campaign.findMany({
+      select: { id: true, externalId: true, name: true },
+    });
+    const byExternalId = new Map<string, string>();
+    const byNameLower = new Map<string, string>();
+    for (const c of campaigns) {
+      byExternalId.set(c.externalId, c.id);
+      byNameLower.set(c.name.trim().toLowerCase(), c.id);
+    }
+    return { byExternalId, byNameLower };
+  }
+
+  async bulkUpsertOrdersWithTouchpoints(
+    customers: readonly CustomerUpsertRecord[],
+    orders: readonly OrderUpsertRecord[],
+  ): Promise<{ customersUpserted: number; ordersUpserted: number; touchpointsCreated: number }> {
+    let customersUpserted = 0;
+
+    for (const batch of chunkArray(customers, 250)) {
+      const values = batch.map(
+        (c) => Prisma.sql`(
+          ${randomUUID()},
+          ${c.externalId},
+          ${c.firstOrderAt.toISOString()}::timestamptz,
+          ${c.acquisitionChannel},
+          ${c.country},
+          ${c.sha256Email},
+          ${c.sha256Phone}
+        )`,
+      );
+
+      await this.prisma.$executeRaw`
+        INSERT INTO "customers" (
+          "id", "externalId", "firstOrderAt", "acquisitionChannel", "country", "sha256Email", "sha256Phone"
+        )
+        VALUES ${Prisma.join(values)}
+        ON CONFLICT ("externalId")
+        DO UPDATE SET
+          "firstOrderAt" = LEAST(COALESCE("customers"."firstOrderAt", EXCLUDED."firstOrderAt"), EXCLUDED."firstOrderAt"),
+          "acquisitionChannel" = COALESCE("customers"."acquisitionChannel", EXCLUDED."acquisitionChannel"),
+          "country" = COALESCE(EXCLUDED."country", "customers"."country"),
+          "sha256Email" = COALESCE(EXCLUDED."sha256Email", "customers"."sha256Email"),
+          "sha256Phone" = COALESCE(EXCLUDED."sha256Phone", "customers"."sha256Phone")
+      `;
+      customersUpserted += batch.length;
+    }
+
+    const dbCustomers = await this.prisma.customer.findMany({
+      where: { externalId: { in: customers.map((c) => c.externalId) } },
+      select: { id: true, externalId: true },
+    });
+    const customerIdByExt = new Map(dbCustomers.map((c) => [c.externalId, c.id]));
+
+    let ordersUpserted = 0;
+    let touchpointsCreated = 0;
+
+    for (const batch of chunkArray(orders, 250)) {
+      const orderValues: Prisma.Sql[] = [];
+      const batchExternalIds: string[] = [];
+
+      for (const o of batch) {
+        const customerId = customerIdByExt.get(o.customerExternalId);
+        if (!customerId) continue;
+        batchExternalIds.push(o.externalId);
+        orderValues.push(
+          Prisma.sql`(
+            ${randomUUID()},
+            ${o.externalId},
+            ${customerId},
+            ${o.orderedAt.toISOString()}::timestamptz,
+            ${o.revenueMicros}::int8,
+            ${o.currency},
+            ${o.isNewCustomer}::boolean,
+            ${o.utmSource},
+            ${o.utmMedium},
+            ${o.utmCampaign},
+            ${o.utmContent},
+            ${o.utmTerm},
+            ${o.gclid},
+            ${o.fbclid},
+            ${o.landingPage}
+          )`,
+        );
+      }
+
+      if (orderValues.length === 0) continue;
+
+      await this.prisma.$executeRaw`
+        INSERT INTO "orders" (
+          "id", "externalId", "customerId", "orderedAt",
+          "revenueMicros", "currency", "isNewCustomer",
+          "utmSource", "utmMedium", "utmCampaign", "utmContent", "utmTerm",
+          "gclid", "fbclid", "landingPage"
+        )
+        VALUES ${Prisma.join(orderValues)}
+        ON CONFLICT ("externalId")
+        DO UPDATE SET
+          "customerId" = EXCLUDED."customerId",
+          "orderedAt" = EXCLUDED."orderedAt",
+          "revenueMicros" = EXCLUDED."revenueMicros",
+          "currency" = EXCLUDED."currency",
+          "isNewCustomer" = EXCLUDED."isNewCustomer",
+          "utmSource" = EXCLUDED."utmSource",
+          "utmMedium" = EXCLUDED."utmMedium",
+          "utmCampaign" = EXCLUDED."utmCampaign",
+          "utmContent" = EXCLUDED."utmContent",
+          "utmTerm" = EXCLUDED."utmTerm",
+          "gclid" = EXCLUDED."gclid",
+          "fbclid" = EXCLUDED."fbclid",
+          "landingPage" = EXCLUDED."landingPage"
+      `;
+      ordersUpserted += orderValues.length;
+
+      const savedOrders = await this.prisma.order.findMany({
+        where: { externalId: { in: batchExternalIds } },
+        select: { id: true, externalId: true },
+      });
+      const orderIdByExt = new Map(savedOrders.map((o) => [o.externalId, o.id]));
+      const savedOrderIds = savedOrders.map((o) => o.id);
+
+      const tpValues: Prisma.Sql[] = [];
+      for (const o of batch) {
+        const orderId = orderIdByExt.get(o.externalId);
+        if (!orderId) continue;
+        for (const tp of o.touchpoints) {
+          tpValues.push(
+            Prisma.sql`(
+              ${randomUUID()},
+              ${orderId},
+              ${tp.channel},
+              ${tp.platform}::"Platform",
+              ${tp.campaignId},
+              ${tp.touchType}::"TouchType",
+              ${tp.touchedAt.toISOString()}::timestamptz,
+              ${tp.position}::int4
+            )`,
+          );
+        }
+      }
+
+      await this.prisma.$transaction(async (tx) => {
+        if (savedOrderIds.length > 0) {
+          await tx.touchPoint.deleteMany({
+            where: { orderId: { in: savedOrderIds } },
+          });
+        }
+        if (tpValues.length > 0) {
+          await tx.$executeRaw`
+            INSERT INTO "touchpoints" (
+              "id", "orderId", "channel", "platform", "campaignId",
+              "touchType", "touchedAt", "position"
+            )
+            VALUES ${Prisma.join(tpValues)}
+          `;
+        }
+      });
+      touchpointsCreated += tpValues.length;
+    }
+
+    return { customersUpserted, ordersUpserted, touchpointsCreated };
+  }
+
+  async bulkUpsertWebsiteLeads(leads: readonly WebsiteLeadUpsertRecord[]): Promise<number> {
+    if (leads.length === 0) return 0;
+
+    let total = 0;
+    for (const batch of chunkArray(leads, 250)) {
+      const values = batch.map((l) => {
+        const attrsJson = l.attributes ? JSON.stringify(l.attributes) : null;
+        return Prisma.sql`(
+          ${randomUUID()},
+          ${l.externalId},
+          ${l.submittedAt.toISOString()}::timestamptz,
+          ${l.formName},
+          ${l.source},
+          ${l.platform}::"Platform",
+          ${l.campaignId},
+          ${l.estimatedValueMicros}::int8,
+          ${l.currency},
+          ${l.utmSource},
+          ${l.utmMedium},
+          ${l.utmCampaign},
+          ${l.gclid},
+          ${l.fbclid},
+          ${l.landingPage},
+          ${l.sha256Email},
+          ${l.sha256Phone},
+          ${attrsJson}::jsonb
+        )`;
+      });
+
+      await this.prisma.$executeRaw`
+        INSERT INTO "website_leads" (
+          "id", "externalId", "submittedAt", "formName", "source",
+          "platform", "campaignId", "estimatedValueMicros", "currency",
+          "utmSource", "utmMedium", "utmCampaign", "gclid", "fbclid",
+          "landingPage", "sha256Email", "sha256Phone", "attributes"
+        )
+        VALUES ${Prisma.join(values)}
+        ON CONFLICT ("externalId")
+        DO UPDATE SET
+          "submittedAt" = EXCLUDED."submittedAt",
+          "formName" = EXCLUDED."formName",
+          "source" = EXCLUDED."source",
+          "platform" = EXCLUDED."platform",
+          "campaignId" = EXCLUDED."campaignId",
+          "estimatedValueMicros" = EXCLUDED."estimatedValueMicros",
+          "currency" = EXCLUDED."currency",
+          "utmSource" = EXCLUDED."utmSource",
+          "utmMedium" = EXCLUDED."utmMedium",
+          "utmCampaign" = EXCLUDED."utmCampaign",
+          "gclid" = EXCLUDED."gclid",
+          "fbclid" = EXCLUDED."fbclid",
+          "landingPage" = EXCLUDED."landingPage",
+          "sha256Email" = COALESCE(EXCLUDED."sha256Email", "website_leads"."sha256Email"),
+          "sha256Phone" = COALESCE(EXCLUDED."sha256Phone", "website_leads"."sha256Phone"),
+          "attributes" = EXCLUDED."attributes"
+      `;
+      total += batch.length;
+    }
+
+    return total;
+  }
+
+  async listWebsiteLeads(query: WebsiteLeadsQuery): Promise<{
+    items: WebsiteLead[];
+    nextCursor: string | null;
+  }> {
+    const where: Prisma.WebsiteLeadWhereInput = {
+      ...(query.platform ? { platform: query.platform } : {}),
+      ...(query.formName ? { formName: query.formName } : {}),
+      ...(query.from || query.to
+        ? {
+            submittedAt: {
+              ...(query.from ? { gte: new Date(`${query.from}T00:00:00.000Z`) } : {}),
+              ...(query.to ? { lte: new Date(`${query.to}T23:59:59.999Z`) } : {}),
+            },
+          }
+        : {}),
+    };
+
+    const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
+    const rows = await this.prisma.websiteLead.findMany({
+      where,
+      orderBy: [{ submittedAt: 'desc' }, { id: 'asc' }],
+      skip: offset,
+      take: query.limit + 1,
+    });
+
+    const hasMore = rows.length > query.limit;
+    const items = hasMore ? rows.slice(0, query.limit) : rows;
+    const nextCursor = hasMore ? String(offset + query.limit) : null;
+
+    return { items, nextCursor };
+  }
+}

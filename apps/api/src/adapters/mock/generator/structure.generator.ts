@@ -370,7 +370,14 @@ export function generateStructures(rng: SeededRng): GeneratedStructures {
 
       const creativeId = `google-cr-${String(googleCreativeIdx).padStart(2, '0')}`;
       googleCreativeIdx += 1;
-      const creativeType = seed.channelType === 'PERFORMANCE_MAX' ? 'PMAX_ASSET_GROUP' : 'RSA';
+      const creativeType =
+        seed.channelType === 'PERFORMANCE_MAX'
+          ? 'PMAX_ASSET_GROUP'
+          : seed.channelType === 'VIDEO'
+            ? 'YOUTUBE_VIDEO'
+            : seed.channelType === 'DISPLAY'
+              ? 'RESPONSIVE_DISPLAY'
+              : 'RSA';
 
       googleCreatives.push({
         accountExternalId: googleAccount.externalId,

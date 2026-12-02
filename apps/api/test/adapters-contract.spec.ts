@@ -538,6 +538,133 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         trafficSplitPct: 50,
       });
       expect(exp.externalId).toBe('910');
+
+      // Phase B.1: YouTube VIDEO metrics normalization (video_views + quartile rates)
+      const ytAdapter = new GoogleAdapter({
+        credentials,
+        mode: 'SANDBOX',
+        httpClient: {
+          async request(req) {
+            if (req.url.includes('oauth2.googleapis.com/token')) {
+              return jsonResp(googleFixtures.oauthToken);
+            }
+            return jsonResp([
+              {
+                results: [
+                  {
+                    customer: { currencyCode: 'USD' },
+                    campaign: { id: '9777' },
+                    segments: { date: '2026-11-29' },
+                    metrics: {
+                      impressions: '10000',
+                      clicks: '180',
+                      costMicros: '42000000',
+                      conversions: 6,
+                      conversionsValue: '240.00',
+                      videoViews: '3200',
+                      videoQuartileP25Rate: 0.45,
+                      videoQuartileP50Rate: 0.32,
+                      videoQuartileP75Rate: 0.21,
+                      videoQuartileP100Rate: 0.14,
+                    },
+                  },
+                ],
+              },
+            ]);
+          },
+        },
+        retryOptions: { sleep: async () => undefined },
+      });
+      const ytMetrics = await ytAdapter.fetchMetrics({
+        accountExternalId: '123-456-7890',
+        from: '2026-11-29',
+        to: '2026-11-29',
+        level: 'CAMPAIGN',
+      });
+      expect(ytMetrics[0]?.thruPlays).toBe(3200);
+      expect(ytMetrics[0]?.videoViews3s).toBe(4500);
+      expect(ytMetrics[0]?.videoP25).toBe(4500);
+      expect(ytMetrics[0]?.videoP50).toBe(3200);
+      expect(ytMetrics[0]?.videoP75).toBe(2100);
+      expect(ytMetrics[0]?.videoP100).toBe(1400);
+
+      // Phase B.2: Standalone DISPLAY campaign validation & responsiveDisplayAd PAUSED publish
+      const badDisplay = await adapter.validateDraft({
+        accountExternalId: '123-456-7890',
+        platform: 'GOOGLE',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Bad Display',
+          channelType: 'DISPLAY',
+          dailyBudgetMicros: '25000000',
+          adGroups: [{ name: 'Banner Group', ads: [{ headlines: ['Hi'] }] }],
+        },
+      });
+      expect(badDisplay.valid).toBe(false);
+      expect(badDisplay.errors.some((e) => e.code === 'DISPLAY_IMAGES_REQUIRED')).toBe(true);
+
+      const displayTree = await adapter.publishCampaignTree({
+        accountExternalId: '123-456-7890',
+        platform: 'GOOGLE',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Global Brand Display Retargeting',
+          channelType: 'DISPLAY',
+          dailyBudgetMicros: '30000000',
+          adGroups: [
+            {
+              name: 'Display Banners',
+              bidAmountMicros: '400000',
+              ads: [
+                {
+                  name: 'Winter Banner RDA',
+                  type: 'RESPONSIVE_DISPLAY',
+                  headlines: ['Winter Collection', 'Up to 30% Off'],
+                  longHeadline: 'Shop Global Brand Official Winter Collection Today',
+                  descriptions: ['Fast nationwide delivery.', 'Authentic warranty included.'],
+                  businessName: 'Global Brand',
+                  marketingImageAssetIds: ['1111'],
+                  squareMarketingImageAssetIds: ['2222'],
+                  finalUrl: 'https://www.globalbrand.com.bd/',
+                },
+              ],
+            },
+          ],
+        },
+      });
+      expect(displayTree.adGroups).toHaveLength(1);
+      const displayAdCreate = calls
+        .filter((c) => c.url.includes('adGroupAds:mutate'))
+        .pop();
+      const displayAdOp = (displayAdCreate?.body['operations'] as Array<{ create: Record<string, unknown> }>)[0];
+      expect(displayAdOp?.create['status']).toBe('PAUSED');
+      expect((displayAdOp?.create['ad'] as Record<string, unknown>)['responsiveDisplayAd']).toBeDefined();
+
+      // Phase B.3: Live bidding & ad group CPC bid updates
+      await adapter.updateCampaignBidding(
+        { platform: 'GOOGLE', accountExternalId: '123-456-7890', entityType: 'CAMPAIGN', externalId: '902' },
+        { strategy: 'TARGET_ROAS', targetRoas: 4.5 },
+      );
+      const bidCmpCall = calls.filter((c) => c.url.includes('campaigns:mutate')).pop();
+      expect((bidCmpCall?.body['operations'] as Array<{ updateMask: string }>)[0]?.updateMask).toBe(
+        'maximize_conversion_value.target_roas',
+      );
+
+      await adapter.updateAdGroupBid(
+        { platform: 'GOOGLE', accountExternalId: '123-456-7890', entityType: 'AD_GROUP', externalId: '903' },
+        createMoney(550_000n, 'USD'),
+      );
+      const bidAgCall = calls.filter((c) => c.url.includes('adGroups:mutate')).pop();
+      expect((bidAgCall?.body['operations'] as Array<{ updateMask: string }>)[0]?.updateMask).toBe(
+        'cpc_bid_micros',
+      );
+
+      await expect(
+        adapter.updateCampaignBidding(
+          { platform: 'GOOGLE', accountExternalId: '123-456-7890', entityType: 'CAMPAIGN', externalId: '902' },
+          { strategy: 'LOWEST_COST_WITH_BID_CAP' },
+        ),
+      ).rejects.toThrow(NotSupportedError);
     });
   });
 
@@ -975,6 +1102,30 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         trafficSplitPct: 50,
       });
       expect(study.externalId).toBe('study_1');
+
+      // Phase B.3: Meta campaign bidding & ad set bid_amount updates
+      await adapter.updateCampaignBidding(
+        { platform: 'META', accountExternalId: 'act_9876543210', entityType: 'CAMPAIGN', externalId: 'm_cmp_1' },
+        { strategy: 'COST_CAP' },
+      );
+      const metaBidCmpCall = sentCalls.filter((c) => c.url.includes('/m_cmp_1')).pop();
+      expect(metaBidCmpCall?.body?.['bid_strategy']).toBe('COST_CAP');
+
+      await adapter.updateAdGroupBid(
+        { platform: 'META', accountExternalId: 'act_9876543210', entityType: 'AD_GROUP', externalId: 'm_set_1' },
+        createMoney(1_500_000n, 'USD'),
+        'COST_CAP',
+      );
+      const metaBidSetCall = sentCalls.filter((c) => c.url.includes('/m_set_1')).pop();
+      expect(metaBidSetCall?.body?.['bid_amount']).toBe('150');
+      expect(metaBidSetCall?.body?.['bid_strategy']).toBe('COST_CAP');
+
+      await expect(
+        adapter.updateCampaignBidding(
+          { platform: 'META', accountExternalId: 'act_9876543210', entityType: 'CAMPAIGN', externalId: 'm_cmp_1' },
+          { strategy: 'MANUAL_CPC' },
+        ),
+      ).rejects.toThrow(NotSupportedError);
     });
   });
 });

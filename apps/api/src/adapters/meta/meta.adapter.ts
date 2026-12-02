@@ -49,6 +49,7 @@ import {
   SendConversionEventsInput,
   TargetingOptionDomain,
   TargetingSearchInput,
+  UpdateCampaignBiddingInput,
   UploadMediaAssetInput,
   ValidationIssue,
   ValidationResult,
@@ -809,6 +810,32 @@ export class MetaAdapter implements PlatformAdapter {
     const fieldName = budgetKind === 'LIFETIME' ? 'lifetime_budget' : 'daily_budget';
     await this.client.requestJson('POST', `/${ref.externalId}`, undefined, {
       [fieldName]: microsToMetaMinorUnits(budget.amountMicros),
+    });
+  }
+
+  async updateCampaignBidding(ref: ExternalRef, input: UpdateCampaignBiddingInput): Promise<void> {
+    if (ref.entityType !== 'CAMPAIGN') {
+      throw new NotSupportedError('Meta campaign bidding updates apply at CAMPAIGN level.');
+    }
+    if (
+      input.strategy !== 'LOWEST_COST_WITHOUT_CAP' &&
+      input.strategy !== 'LOWEST_COST_WITH_BID_CAP' &&
+      input.strategy !== 'COST_CAP'
+    ) {
+      throw new NotSupportedError(`Bidding strategy ${input.strategy} is not supported on platform META.`);
+    }
+    await this.client.requestJson('POST', `/${ref.externalId}`, undefined, {
+      bid_strategy: input.strategy,
+    });
+  }
+
+  async updateAdGroupBid(ref: ExternalRef, bid: Money, bidStrategy?: string): Promise<void> {
+    if (ref.entityType !== 'AD_GROUP') {
+      throw new NotSupportedError('Meta Ad Set bid updates apply at AD_GROUP level.');
+    }
+    await this.client.requestJson('POST', `/${ref.externalId}`, undefined, {
+      bid_amount: microsToMetaMinorUnits(bid.amountMicros),
+      bid_strategy: bidStrategy ?? 'LOWEST_COST_WITH_BID_CAP',
     });
   }
 

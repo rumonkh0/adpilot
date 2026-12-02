@@ -57,6 +57,7 @@ import {
   SendConversionEventsInput,
   TargetingOptionDomain,
   TargetingSearchInput,
+  UpdateCampaignBiddingInput,
   UploadMediaAssetInput,
   ValidationIssue,
   ValidationResult,
@@ -205,7 +206,7 @@ export class GoogleAdapter implements PlatformAdapter {
       ),
       this.client.searchStream(
         accountExternalId,
-        `SELECT ad_group.id, ad_group_ad.status, ad_group_ad.policy_summary.approval_status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions FROM ad_group_ad WHERE ad_group_ad.status != 'REMOVED'`,
+        `SELECT ad_group.id, ad_group_ad.status, ad_group_ad.policy_summary.approval_status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad.responsive_display_ad.headlines, ad_group_ad.ad.responsive_display_ad.long_headline, ad_group_ad.ad.responsive_display_ad.descriptions, ad_group_ad.ad.responsive_display_ad.business_name, ad_group_ad.ad.video_responsive_ad.headlines FROM ad_group_ad WHERE ad_group_ad.status != 'REMOVED'`,
       ),
       this.client.searchStream(
         accountExternalId,
@@ -289,7 +290,12 @@ export class GoogleAdapter implements PlatformAdapter {
         ? ', metrics.search_impression_share, metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share'
         : '';
 
-    const gaql = `SELECT customer.currency_code, ${selectEntity}, segments.date, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value${isFields} FROM ${resource} WHERE segments.date BETWEEN '${q.from}' AND '${q.to}'`;
+    const videoFields =
+      level !== 'KEYWORD'
+        ? ', metrics.video_views, metrics.video_quartile_p25_rate, metrics.video_quartile_p50_rate, metrics.video_quartile_p75_rate, metrics.video_quartile_p100_rate'
+        : '';
+
+    const gaql = `SELECT customer.currency_code, ${selectEntity}, segments.date, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value${isFields}${videoFields} FROM ${resource} WHERE segments.date BETWEEN '${q.from}' AND '${q.to}'`;
     const rows = await this.client.searchStream(q.accountExternalId, gaql);
 
     const normalized: MetricRow[] = [];
@@ -429,6 +435,63 @@ export class GoogleAdapter implements PlatformAdapter {
               'Performance Max asset groups require at least 1 landscape marketing image and 1 square marketing image.',
           });
         }
+      });
+    }
+
+    if (channelType === 'DISPLAY') {
+      const rawDisplayGroups = Array.isArray(payload['adGroups']) ? payload['adGroups'] : [];
+      rawDisplayGroups.forEach((rawAg: unknown, agIdx: number) => {
+        if (typeof rawAg !== 'object' || rawAg === null) return;
+        const ag = rawAg as Record<string, unknown>;
+        const ads = Array.isArray(ag['ads']) ? ag['ads'] : [];
+        ads.forEach((rawAd: unknown, adIdx: number) => {
+          if (typeof rawAd !== 'object' || rawAd === null) return;
+          const ad = rawAd as Record<string, unknown>;
+          const headlines = Array.isArray(ad['headlines']) ? ad['headlines'] : [];
+          const descriptions = Array.isArray(ad['descriptions']) ? ad['descriptions'] : [];
+          const mktImages = Array.isArray(ad['marketingImageAssetIds'])
+            ? ad['marketingImageAssetIds']
+            : [];
+          const sqImages = Array.isArray(ad['squareMarketingImageAssetIds'])
+            ? ad['squareMarketingImageAssetIds']
+            : [];
+          if (headlines.length < 1 || headlines.length > 5) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].headlines`,
+              code: 'DISPLAY_HEADLINE_COUNT',
+              message: 'Google Responsive Display Ads require 1 to 5 short headlines (<=30 chars).',
+            });
+          }
+          if (typeof ad['longHeadline'] !== 'string' || ad['longHeadline'].trim().length === 0) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].longHeadline`,
+              code: 'DISPLAY_LONG_HEADLINE_REQUIRED',
+              message: 'Google Responsive Display Ads require a longHeadline (<=90 chars).',
+            });
+          }
+          if (descriptions.length < 1 || descriptions.length > 5) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].descriptions`,
+              code: 'DISPLAY_DESCRIPTION_COUNT',
+              message: 'Google Responsive Display Ads require 1 to 5 descriptions (<=90 chars).',
+            });
+          }
+          if (typeof ad['businessName'] !== 'string' || ad['businessName'].trim().length === 0) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].businessName`,
+              code: 'DISPLAY_BUSINESS_NAME_REQUIRED',
+              message: 'Google Responsive Display Ads require a businessName (<=25 chars).',
+            });
+          }
+          if (mktImages.length === 0 || sqImages.length === 0) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].marketingImageAssetIds`,
+              code: 'DISPLAY_IMAGES_REQUIRED',
+              message:
+                'Google Responsive Display Ads require at least 1 marketingImageAssetId and 1 squareMarketingImageAssetId.',
+            });
+          }
+        });
       });
     }
 
@@ -797,7 +860,9 @@ export class GoogleAdapter implements PlatformAdapter {
           ? 'SHOPPING_PRODUCT_ADS'
           : channelType === 'VIDEO'
             ? 'VIDEO_TRUE_VIEW_IN_STREAM'
-            : 'SEARCH_STANDARD';
+            : channelType === 'DISPLAY'
+              ? 'DISPLAY_STANDARD'
+              : 'SEARCH_STANDARD';
 
       const agRes = await this.client.mutate(draft.accountExternalId, 'adGroups', [
         {
@@ -843,6 +908,35 @@ export class GoogleAdapter implements PlatformAdapter {
               headlines: [{ text: String(adObj['headline'] ?? 'Watch Now') }],
               longHeadlines: [{ text: String(adObj['longHeadline'] ?? adObj['headline'] ?? 'Watch Now') }],
               descriptions: [{ text: String(adObj['description'] ?? 'Learn more') }],
+            },
+          };
+        } else if (adType === 'RESPONSIVE_DISPLAY' || channelType === 'DISPLAY') {
+          headlines = Array.isArray(adObj['headlines']) ? (adObj['headlines'] as string[]) : [];
+          descriptions = Array.isArray(adObj['descriptions'])
+            ? (adObj['descriptions'] as string[])
+            : [];
+          const mktImages = Array.isArray(adObj['marketingImageAssetIds'])
+            ? (adObj['marketingImageAssetIds'] as string[])
+            : [];
+          const sqImages = Array.isArray(adObj['squareMarketingImageAssetIds'])
+            ? (adObj['squareMarketingImageAssetIds'] as string[])
+            : [];
+          const logoImages = Array.isArray(adObj['logoAssetIds'])
+            ? (adObj['logoAssetIds'] as string[])
+            : [];
+          const toAssetObj = (id: string) => ({
+            asset: id.startsWith('customers/') ? id : `customers/${cleanCustomer}/assets/${id.trim()}`,
+          });
+          adCreatePayload = {
+            finalUrls: [finalUrl],
+            responsiveDisplayAd: {
+              headlines: headlines.map((text) => ({ text })),
+              longHeadline: { text: String(adObj['longHeadline'] ?? headlines[0] ?? 'Shop Now') },
+              descriptions: descriptions.map((text) => ({ text })),
+              businessName: String(adObj['businessName'] ?? 'Global Brand'),
+              marketingImages: mktImages.map(toAssetObj),
+              squareMarketingImages: sqImages.map(toAssetObj),
+              ...(logoImages.length > 0 ? { logoImages: logoImages.map(toAssetObj) } : {}),
             },
           };
         } else {
@@ -1110,6 +1204,71 @@ export class GoogleAdapter implements PlatformAdapter {
           [fieldName]: budget.amountMicros.toString(),
         },
         updateMask: mask,
+      },
+    ]);
+  }
+
+  async updateCampaignBidding(ref: ExternalRef, input: UpdateCampaignBiddingInput): Promise<void> {
+    if (ref.entityType !== 'CAMPAIGN') {
+      throw new NotSupportedError('Google Ads campaign bidding strategies apply at CAMPAIGN level.');
+    }
+    if (
+      input.strategy === 'LOWEST_COST_WITHOUT_CAP' ||
+      input.strategy === 'LOWEST_COST_WITH_BID_CAP' ||
+      input.strategy === 'COST_CAP'
+    ) {
+      throw new NotSupportedError(`Bidding strategy ${input.strategy} is Meta-only.`);
+    }
+
+    const cleanCustomer = stripGoogleCustomerId(ref.accountExternalId);
+    const resourceName = `customers/${cleanCustomer}/campaigns/${ref.externalId}`;
+    const updateBody: Record<string, unknown> = { resourceName };
+    let updateMask: string;
+
+    if (input.strategy === 'MAXIMIZE_CONVERSION_VALUE' || input.strategy === 'TARGET_ROAS') {
+      updateBody['maximizeConversionValue'] =
+        input.targetRoas !== undefined ? { targetRoas: input.targetRoas } : {};
+      updateMask =
+        input.targetRoas !== undefined
+          ? 'maximize_conversion_value.target_roas'
+          : 'maximize_conversion_value';
+    } else if (input.strategy === 'MANUAL_CPC') {
+      updateBody['manualCpc'] = { enhancedCpcEnabled: false };
+      updateMask = 'manual_cpc.enhanced_cpc_enabled';
+    } else if (input.strategy === 'MAXIMIZE_CLICKS') {
+      updateBody['targetSpend'] = {};
+      updateMask = 'target_spend';
+    } else {
+      updateBody['maximizeConversions'] =
+        input.targetCpaMicros !== undefined
+          ? { targetCpaMicros: input.targetCpaMicros.toString() }
+          : {};
+      updateMask =
+        input.targetCpaMicros !== undefined
+          ? 'maximize_conversions.target_cpa_micros'
+          : 'maximize_conversions';
+    }
+
+    await this.client.mutate(ref.accountExternalId, 'campaigns', [
+      {
+        update: updateBody,
+        updateMask,
+      },
+    ]);
+  }
+
+  async updateAdGroupBid(ref: ExternalRef, bid: Money): Promise<void> {
+    if (ref.entityType !== 'AD_GROUP') {
+      throw new NotSupportedError('Google Ads CPC bid updates apply at AD_GROUP level.');
+    }
+    const cleanCustomer = stripGoogleCustomerId(ref.accountExternalId);
+    await this.client.mutate(ref.accountExternalId, 'adGroups', [
+      {
+        update: {
+          resourceName: `customers/${cleanCustomer}/adGroups/${ref.externalId}`,
+          cpcBidMicros: bid.amountMicros.toString(),
+        },
+        updateMask: 'cpc_bid_micros',
       },
     ]);
   }

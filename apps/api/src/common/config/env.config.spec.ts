@@ -7,6 +7,17 @@ describe('validateEnvConfig', () => {
     expect(cfg.APP_PORT).toBe(4000);
     expect(cfg.GUARDRAIL_MAX_DAILY_BUDGET_MICROS).toBe('50000000');
     expect(cfg.GUARDRAIL_MAX_CHANGE_PCT).toBe(20);
+    expect(cfg.ENABLE_PHASE2_CRON).toBe('true');
+  });
+
+  it('validates WEBHOOK_SECRET minimum length and ENABLE_PHASE2_CRON toggle', () => {
+    expect(() => validateEnvConfig({ WEBHOOK_SECRET: 'short' })).toThrow();
+    const cfg = validateEnvConfig({
+      WEBHOOK_SECRET: 'super-secret-webhook-key-1234',
+      ENABLE_PHASE2_CRON: 'false',
+    });
+    expect(cfg.WEBHOOK_SECRET).toBe('super-secret-webhook-key-1234');
+    expect(cfg.ENABLE_PHASE2_CRON).toBe('false');
   });
 
   it('refuses to start in MODE=live without encryption key or platform credentials', () => {

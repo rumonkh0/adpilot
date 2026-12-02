@@ -60,6 +60,30 @@ export class Phase2AnalyticsService {
     return this.envConfig.MODE.toUpperCase() as DbMode;
   }
 
+  canAutoSyncGa4(): boolean {
+    if (this.envConfig.MODE === 'demo') return true;
+    const refreshToken =
+      this.envConfig.GA4_REFRESH_TOKEN ?? this.envConfig.GOOGLE_ADS_REFRESH_TOKEN;
+    return Boolean(
+      this.envConfig.GA4_PROPERTY_ID &&
+        this.envConfig.GOOGLE_ADS_CLIENT_ID &&
+        this.envConfig.GOOGLE_ADS_CLIENT_SECRET &&
+        refreshToken,
+    );
+  }
+
+  canAutoSyncGsc(): boolean {
+    if (this.envConfig.MODE === 'demo') return true;
+    const refreshToken =
+      this.envConfig.GSC_REFRESH_TOKEN ?? this.envConfig.GOOGLE_ADS_REFRESH_TOKEN;
+    return Boolean(
+      this.envConfig.GSC_SITE_URL &&
+        this.envConfig.GOOGLE_ADS_CLIENT_ID &&
+        this.envConfig.GOOGLE_ADS_CLIENT_SECRET &&
+        refreshToken,
+    );
+  }
+
   private createApiCallLogger() {
     return async (entry: ApiCallLogEntry) => {
       try {

@@ -5,3 +5,4 @@ export * from './write.schemas';
 export * from './connections.schemas';
 export * from './advanced.schemas';
 export * from './phase2.schemas';
+export * from './ingestion.schemas';

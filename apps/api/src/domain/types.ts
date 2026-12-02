@@ -16,7 +16,8 @@ export type CreativeTypeDomain =
   | 'CAROUSEL'
   | 'YOUTUBE_VIDEO'
   | 'SHOPPING_PRODUCT'
-  | 'DYNAMIC_CATALOG';
+  | 'DYNAMIC_CATALOG'
+  | 'RESPONSIVE_DISPLAY';
 export type TouchTypeDomain = 'CLICK' | 'VIEW';
 
 export interface AdAccountDomain {
@@ -567,4 +568,19 @@ export interface CreateExperimentInput {
   readonly startDate?: string;
   readonly endDate?: string;
   readonly hypothesis?: string;
+}
+
+export interface UpdateCampaignBiddingInput {
+  readonly strategy:
+    | 'MAXIMIZE_CONVERSIONS'
+    | 'TARGET_CPA'
+    | 'MAXIMIZE_CONVERSION_VALUE'
+    | 'TARGET_ROAS'
+    | 'MANUAL_CPC'
+    | 'MAXIMIZE_CLICKS'
+    | 'LOWEST_COST_WITHOUT_CAP'
+    | 'LOWEST_COST_WITH_BID_CAP'
+    | 'COST_CAP';
+  readonly targetCpaMicros?: bigint;
+  readonly targetRoas?: number;
 }

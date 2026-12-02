@@ -19,6 +19,7 @@ import {
   RejectDraftRequest,
   UpdateAdGroupBudgetRequest,
   UpdateAdGroupTargetingRequest,
+  UpdateCampaignBiddingRequest,
   UpdateCampaignBudgetRequest,
   UpdateDraftRequest,
   UpdateEntityStatusRequest,
@@ -1161,6 +1162,127 @@ export class CampaignsService {
     return { id: updated.id, adSchedule: updated.adSchedule };
   }
 
+  async updateCampaignBidding(id: string, body: UpdateCampaignBiddingRequest, ctx: RequestContext) {
+    const campaign = await this.repo.findCampaignById(id);
+    if (!campaign) {
+      throw new NotFoundError(`Campaign ${id} was not found.`);
+    }
+
+    const mode = campaign.account.connection.mode as DbMode;
+    const existingCfg =
+      typeof campaign.platformConfig === 'object' &&
+      campaign.platformConfig !== null &&
+      !Array.isArray(campaign.platformConfig)
+        ? (campaign.platformConfig as Record<string, unknown>)
+        : {};
+    const existingBidding =
+      typeof existingCfg['bidding'] === 'object' && existingCfg['bidding'] !== null
+        ? (existingCfg['bidding'] as Record<string, unknown>)
+        : {};
+    const currentCpaMicros =
+      typeof existingBidding['targetCpaMicros'] === 'string'
+        ? parseMicros(existingBidding['targetCpaMicros'])
+        : null;
+    const proposedCpaMicros = body.targetCpaMicros ? parseMicros(body.targetCpaMicros) : undefined;
+
+    const evalRes = await this.guardrailsService.evaluateBidChange({
+      accountId: campaign.accountId,
+      accountCurrency: campaign.account.currency,
+      platform: campaign.platform,
+      proposedCurrency: body.currency,
+      currentBidMicros: currentCpaMicros,
+      proposedBidMicros: proposedCpaMicros,
+      targetRoas: body.targetRoas,
+    });
+
+    if (!evalRes.passed) {
+      await this.auditService.record({
+        requestId: ctx.requestId,
+        actor: ctx.actor,
+        action: 'bidding.update',
+        entityType: 'CAMPAIGN',
+        entityId: campaign.id,
+        platform: campaign.platform,
+        mode,
+        outcome: 'BLOCKED',
+        reason: evalRes.blockingReason ?? 'Bidding change blocked by guardrail.',
+        before: {
+          biddingStrategy: campaign.biddingStrategy,
+          bidding: existingBidding,
+        },
+        after: {
+          biddingStrategy: body.strategy,
+          targetCpaMicros: body.targetCpaMicros ?? null,
+          targetRoas: body.targetRoas ?? null,
+        },
+      });
+
+      throw new GuardrailBlockedError(
+        evalRes.blockingReason ?? 'Bidding change blocked by guardrail.',
+        evalRes.blockingDetails,
+      );
+    }
+
+    const adapter = this.adapterFor(campaign.account.connection);
+    await adapter.updateCampaignBidding(
+      {
+        platform: campaign.platform,
+        accountExternalId: campaign.account.externalId,
+        entityType: 'CAMPAIGN',
+        externalId: campaign.externalId,
+      },
+      {
+        strategy: body.strategy,
+        targetCpaMicros: proposedCpaMicros,
+        targetRoas: body.targetRoas,
+      },
+    );
+
+    const nextPlatformConfig: Record<string, unknown> = {
+      ...existingCfg,
+      bidding: {
+        strategy: body.strategy,
+        ...(proposedCpaMicros !== undefined
+          ? { targetCpaMicros: proposedCpaMicros.toString() }
+          : {}),
+        ...(body.targetRoas !== undefined ? { targetRoas: body.targetRoas } : {}),
+      },
+    };
+
+    const updated = await this.repo.updateCampaignBidding(
+      campaign.id,
+      body.strategy,
+      nextPlatformConfig as Prisma.InputJsonValue,
+    );
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      action: 'bidding.update',
+      entityType: 'CAMPAIGN',
+      entityId: campaign.id,
+      platform: campaign.platform,
+      mode,
+      outcome: 'SUCCESS',
+      reason: body.reason ?? null,
+      before: {
+        biddingStrategy: campaign.biddingStrategy,
+        bidding: existingBidding,
+      },
+      after: {
+        biddingStrategy: updated.biddingStrategy,
+        bidding: nextPlatformConfig['bidding'],
+      },
+    });
+
+    return {
+      id: updated.id,
+      biddingStrategy: updated.biddingStrategy,
+      platformConfig: updated.platformConfig,
+      currency: campaign.account.currency,
+    };
+  }
+
   // ───────────────────────── AD GROUP / AD SET OPERATIONS ─────────────────────────
 
   async getAdGroup(id: string) {
@@ -1261,19 +1383,21 @@ export class CampaignsService {
       : undefined;
     const proposedBid = body.bidAmountMicros ? parseMicros(body.bidAmountMicros) : undefined;
 
-    if (proposedDaily !== undefined || proposedLifetime !== undefined) {
-      const budgetKind: 'DAILY' | 'LIFETIME' =
-        proposedLifetime !== undefined ? 'LIFETIME' : 'DAILY';
-      const proposedVal = proposedLifetime ?? proposedDaily!;
+    const hasBudgetChange = proposedDaily !== undefined || proposedLifetime !== undefined;
+    const budgetKind: 'DAILY' | 'LIFETIME' =
+      proposedLifetime !== undefined ? 'LIFETIME' : 'DAILY';
+    const proposedBudgetVal = proposedLifetime ?? proposedDaily;
+
+    // 1. Evaluate ALL guardrails (budget + bid) before executing any platform mutation
+    if (hasBudgetChange && proposedBudgetVal !== undefined) {
       const currentVal =
         budgetKind === 'LIFETIME' ? ag.lifetimeBudgetMicros : ag.dailyBudgetMicros;
-
       const evalRes = await this.guardrailsService.evaluateBudget({
         accountId: ag.campaign.accountId,
         accountCurrency: ag.campaign.account.currency,
         platform: ag.platform,
         currentBudgetMicros: currentVal,
-        proposedBudgetMicros: proposedVal,
+        proposedBudgetMicros: proposedBudgetVal,
         proposedCurrency: body.currency,
         budgetKind,
       });
@@ -1303,17 +1427,57 @@ export class CampaignsService {
           evalRes.blockingDetails,
         );
       }
+    }
 
-      const adapter = this.adapterFor(ag.campaign.account.connection);
-      await adapter.updateBudget(
-        {
-          platform: ag.platform,
-          accountExternalId: ag.campaign.account.externalId,
+    if (proposedBid !== undefined) {
+      const bidEval = await this.guardrailsService.evaluateBidChange({
+        accountId: ag.campaign.accountId,
+        accountCurrency: ag.campaign.account.currency,
+        platform: ag.platform,
+        proposedCurrency: body.currency,
+        currentBidMicros: ag.bidAmountMicros,
+        proposedBidMicros: proposedBid,
+      });
+
+      if (!bidEval.passed) {
+        await this.auditService.record({
+          requestId: ctx.requestId,
+          actor: ctx.actor,
+          action: 'budget.update',
           entityType: 'AD_GROUP',
-          externalId: ag.externalId,
-        },
-        createMoney(proposedVal, body.currency),
-        budgetKind,
+          entityId: ag.id,
+          platform: ag.platform,
+          mode,
+          outcome: 'BLOCKED',
+          reason: bidEval.blockingReason ?? 'Ad group bid blocked by guardrail.',
+          before: { bidAmountMicros: ag.bidAmountMicros },
+          after: { bidAmountMicros: proposedBid },
+        });
+        throw new GuardrailBlockedError(
+          bidEval.blockingReason ?? 'Ad group bid blocked by guardrail.',
+          bidEval.blockingDetails,
+        );
+      }
+    }
+
+    // 2. Execute validated platform mutations
+    const adapter = this.adapterFor(ag.campaign.account.connection);
+    const agRef = {
+      platform: ag.platform,
+      accountExternalId: ag.campaign.account.externalId,
+      entityType: 'AD_GROUP' as const,
+      externalId: ag.externalId,
+    };
+
+    if (hasBudgetChange && proposedBudgetVal !== undefined) {
+      await adapter.updateBudget(agRef, createMoney(proposedBudgetVal, body.currency), budgetKind);
+    }
+
+    if (proposedBid !== undefined) {
+      await adapter.updateAdGroupBid(
+        agRef,
+        createMoney(proposedBid, body.currency),
+        body.bidStrategy,
       );
     }
 

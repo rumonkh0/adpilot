@@ -1,5 +1,6 @@
 # AdPilot
 Backend-focused marketing control platform for Google Ads and Meta Ads (internal use).
+Target business website: https://www.globalbrand.com.bd/
 Read docs/ARCHITECTURE.md and docs/DATA_MODEL.md before any task.
 
 ## Stack

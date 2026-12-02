@@ -100,6 +100,13 @@ function accumulateMetric(agg: AggregatedMetric, row: MetricDaily): void {
   agg.conversions += Number(row.conversions);
   agg.conversionValueMicros += row.conversionValueMicros;
 
+  agg.videoViews3s += row.videoViews3s ?? 0;
+  agg.thruPlays += row.thruPlays ?? 0;
+  agg.videoP25 += row.videoP25 ?? 0;
+  agg.videoP50 += row.videoP50 ?? 0;
+  agg.videoP75 += row.videoP75 ?? 0;
+  agg.videoP100 += row.videoP100 ?? 0;
+
   if (row.platform === 'META') {
     agg.hasMeta = true;
     agg.reach += row.reach ?? 0;
@@ -107,12 +114,6 @@ function accumulateMetric(agg: AggregatedMetric, row: MetricDaily): void {
       agg.freqWeightedSum += Number(row.frequency) * row.impressions;
       agg.freqWeight += row.impressions;
     }
-    agg.videoViews3s += row.videoViews3s ?? 0;
-    agg.thruPlays += row.thruPlays ?? 0;
-    agg.videoP25 += row.videoP25 ?? 0;
-    agg.videoP50 += row.videoP50 ?? 0;
-    agg.videoP75 += row.videoP75 ?? 0;
-    agg.videoP100 += row.videoP100 ?? 0;
   } else if (row.platform === 'GOOGLE') {
     agg.hasGoogle = true;
     if (row.impressionShare !== null && row.impressions > 0) {
@@ -446,16 +447,16 @@ export class AnalyticsService {
         ? {
             reach: agg.reach,
             frequency: agg.freqWeight > 0 ? roundTo(agg.freqWeightedSum / agg.freqWeight, 2) : null,
-            ...(agg.videoViews3s > 0
-              ? {
-                  videoViews3s: agg.videoViews3s,
-                  thruPlays: agg.thruPlays,
-                  videoP25: agg.videoP25,
-                  videoP50: agg.videoP50,
-                  videoP75: agg.videoP75,
-                  videoP100: agg.videoP100,
-                }
-              : {}),
+          }
+        : {}),
+      ...(agg.videoViews3s > 0
+        ? {
+            videoViews3s: agg.videoViews3s,
+            thruPlays: agg.thruPlays,
+            videoP25: agg.videoP25,
+            videoP50: agg.videoP50,
+            videoP75: agg.videoP75,
+            videoP100: agg.videoP100,
           }
         : {}),
     });
@@ -943,7 +944,8 @@ export class AnalyticsService {
         agg.videoP100 += adAgg.videoP100;
       }
 
-      const hasVideo = cr.type === 'VIDEO' && agg.videoViews3s > 0;
+      const hasVideo =
+        (cr.type === 'VIDEO' || cr.type === 'YOUTUBE_VIDEO') && agg.videoViews3s > 0;
       return {
         creativeId: cr.id,
         platform: cr.platform,

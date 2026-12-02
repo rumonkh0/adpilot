@@ -375,6 +375,19 @@ export function generateMetrics(
                 videoP75 = Math.round(videoViews3s * 0.3);
                 videoP100 = Math.round(videoViews3s * 0.18);
               }
+            } else if (platform === 'GOOGLE') {
+              const creative = ad.creativeExternalId
+                ? creativeById.get(ad.creativeExternalId)
+                : undefined;
+              if (creative?.type === 'YOUTUBE_VIDEO') {
+                // Deterministic ratios preserve shared SeededRng sequence for Meta & orders
+                videoP25 = Math.round(impressions * 0.44);
+                videoP50 = Math.round(impressions * 0.31);
+                videoP75 = Math.round(impressions * 0.21);
+                videoP100 = Math.round(impressions * 0.13);
+                thruPlays = Math.round(impressions * 0.28);
+                videoViews3s = Math.max(thruPlays, videoP25);
+              }
             }
 
             targetMetrics.push({
@@ -434,12 +447,12 @@ export function generateMetrics(
             conversionValueMicros: agValueMicros,
             reach: platform === 'META' ? agReach : null,
             frequency: agFreq !== null ? formatDec(agFreq, 4) : null,
-            videoViews3s: platform === 'META' && agVideo3s > 0 ? agVideo3s : null,
-            thruPlays: platform === 'META' && agThruPlays > 0 ? agThruPlays : null,
-            videoP25: platform === 'META' && agP25 > 0 ? agP25 : null,
-            videoP50: platform === 'META' && agP50 > 0 ? agP50 : null,
-            videoP75: platform === 'META' && agP75 > 0 ? agP75 : null,
-            videoP100: platform === 'META' && agP100 > 0 ? agP100 : null,
+            videoViews3s: agVideo3s > 0 ? agVideo3s : null,
+            thruPlays: agThruPlays > 0 ? agThruPlays : null,
+            videoP25: agP25 > 0 ? agP25 : null,
+            videoP50: agP50 > 0 ? agP50 : null,
+            videoP75: agP75 > 0 ? agP75 : null,
+            videoP100: agP100 > 0 ? agP100 : null,
             impressionShare: null,
             lostIsBudget: null,
             lostIsRank: null,
@@ -527,12 +540,12 @@ export function generateMetrics(
           conversionValueMicros: cmpValueMicros,
           reach: platform === 'META' ? cmpReach : null,
           frequency: cmpFreq !== null ? formatDec(cmpFreq, 4) : null,
-          videoViews3s: platform === 'META' && cmpVideo3s > 0 ? cmpVideo3s : null,
-          thruPlays: platform === 'META' && cmpThruPlays > 0 ? cmpThruPlays : null,
-          videoP25: platform === 'META' && cmpP25 > 0 ? cmpP25 : null,
-          videoP50: platform === 'META' && cmpP50 > 0 ? cmpP50 : null,
-          videoP75: platform === 'META' && cmpP75 > 0 ? cmpP75 : null,
-          videoP100: platform === 'META' && cmpP100 > 0 ? cmpP100 : null,
+          videoViews3s: cmpVideo3s > 0 ? cmpVideo3s : null,
+          thruPlays: cmpThruPlays > 0 ? cmpThruPlays : null,
+          videoP25: cmpP25 > 0 ? cmpP25 : null,
+          videoP50: cmpP50 > 0 ? cmpP50 : null,
+          videoP75: cmpP75 > 0 ? cmpP75 : null,
+          videoP100: cmpP100 > 0 ? cmpP100 : null,
           impressionShare,
           lostIsBudget,
           lostIsRank,

@@ -101,6 +101,7 @@ export const CreativesAnalyticsQuerySchema = BaseAnalyticsFilterSchema.extend({
       'YOUTUBE_VIDEO',
       'SHOPPING_PRODUCT',
       'DYNAMIC_CATALOG',
+      'RESPONSIVE_DISPLAY',
     ])
     .optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),

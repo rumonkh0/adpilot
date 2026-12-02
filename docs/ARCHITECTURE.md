@@ -176,6 +176,8 @@ export interface PlatformAdapter {
   createCampaign(draft: DraftPayload): Promise<ExternalRef>;     // ALWAYS created PAUSED
   setStatus(ref: ExternalRef, status: EntityStatus): Promise<void>;
   updateBudget(ref: ExternalRef, budget: Money): Promise<void>;
+  updateCampaignBidding(ref: ExternalRef, input: UpdateCampaignBiddingInput): Promise<void>;
+  updateAdGroupBid(ref: ExternalRef, bid: Money, bidStrategy?: string): Promise<void>;
   addNegativeKeywords(ref: ExternalRef, kws: NegativeKeywordInput[]): Promise<void>; // Google
 
   // --- Health ---
@@ -206,7 +208,7 @@ Authoritative definition: `apps/api/prisma/schema.prisma`. Summary:
 | Connections | `connections`, `ad_accounts` |
 | Structure | `campaigns`, `ad_groups`, `ads`, `creatives`, `keywords`, `negative_keywords` |
 | Facts | `metrics_daily`, `metrics_breakdown`, `search_terms`, `auction_insights` |
-| Business data | `customers`, `orders`, `touchpoints` |
+| Business data | `customers`, `orders`, `touchpoints`, `website_leads` |
 | Write path | `drafts`, `guardrail_policies`, `audit_log` |
 | Platform ops (M7.5) | `media_assets`, `audiences`, `conversion_trackers`, `conversion_event_logs`, `ad_extensions`, `leads`, `product_catalogs`, `experiments` |
 | Sync / ops | `sync_runs`, `sync_cursors`, `api_call_log`, `alerts`, `annotations` |
@@ -228,6 +230,7 @@ Flow: `Scheduler → SyncJob → Adapter → Normalizer → Bulk upsert → Sync
 |---|---|---|
 | `ACCOUNTS`, `STRUCTURE` | every 6h + on connect | full |
 | `METRICS_DAILY`, `BREAKDOWNS`, `SEARCH_TERMS`, `QUALITY` | hourly (incremental) | **re-pull the last 3 days** every run (late conversions / attribution) |
+| `GA4_FUNNEL`, `GSC_SEO` (`Phase2AnalyticsService`) | every 6h (`ENABLE_PHASE2_CRON`) | GA4 3-day & GSC 5-day rolling lookback |
 | Nightly refresh | 02:00 account TZ | last 30 days |
 | Backfill | on first connect / on demand | full history, in 7–14 day chunks |
 

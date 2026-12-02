@@ -892,6 +892,12 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 - **`GET /catalogs?accountId=&sync=true`**: Lists Meta Dynamic Product Catalogs (`product_catalogs` + `product_sets`) and Google Merchant Center links.
 - **`GET /experiments`** & **`POST /experiments` → `201`**: Creates Google `experiments` + `experimentArms` or Meta `ad_studies` (`SPLIT_TEST`) in `PAUSED`/`SETUP` state.
 
+### 7B.7 First-Party Order & Lead Webhooks, Bidding Updates & Display Banners (Phase A/B)
+- **`POST /webhooks/orders` → `200`** & **`POST /webhooks/leads` → `200`**: Authenticated via `X-Webhook-Signature` (`sha256=<hex>` HMAC with `WEBHOOK_SECRET`) or Bearer `API_TOKEN`. Hashes PII (`email`, `phone`) via SHA-256 in memory, resolves/upserts `customers`, `orders`, auto-synthesized `touchpoints`, and `website_leads` idempotently (`ON CONFLICT`), and optionally auto-forwards deduplicated `Purchase` / `Lead` events to Meta CAPI & Google Enhanced Click Conversions.
+- **`GET /webhooks/leads`**: Lists ingested first-party website leads (`from`, `to`, `platform`, `formName`) without exposing raw PII.
+- **`PATCH /campaigns/:id/bidding` → `200`** & **`PATCH /ad-groups/:id/budget` (`bidAmountMicros`)**: Guarded (`maxBidCap`, `maxBidChangePct`, `targetRoasBounds`, `currencyMatch`) and audited live bidding strategy and CPC/CPM bid updates across `GoogleAdapter` and `MetaAdapter`.
+- **Google `DISPLAY` Banners & YouTube `VIDEO` Metrics**: `publishCampaignTree` supports `channelType: "DISPLAY"` (`DISPLAY_STANDARD` + `responsiveDisplayAd` in `PAUSED` state), and `GoogleAdapter.fetchMetrics` syncs `video_views` and `video_quartile_p25..p100_rate` into `videoFunnel`.
+
 ---
 
 ## 8. Endpoint Index
@@ -938,6 +944,9 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | GET | `/analytics/attribution` | 7.1 |
 | GET | `/analytics/funnel`, `/analytics/seo/keywords` | 7.2 |
 | GET, POST | `/ai/recommendations`, `/ai/recommendations/:id/create-draft` | 7.3 |
+| POST | `/webhooks/orders`, `/webhooks/leads` | 7B.7 |
+| GET | `/webhooks/leads` | 7B.7 |
+| PATCH | `/campaigns/:id/bidding` | 7B.7 |
 
 ---
 

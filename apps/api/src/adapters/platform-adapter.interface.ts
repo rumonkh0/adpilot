@@ -36,6 +36,7 @@ import {
   SendConversionEventsInput,
   TargetingOptionDomain,
   TargetingSearchInput,
+  UpdateCampaignBiddingInput,
   UploadMediaAssetInput,
   ValidationResult,
 } from '../domain';
@@ -62,6 +63,8 @@ export interface PlatformAdapter {
   createAd(draft: DraftPayload): Promise<ExternalRef>; // ALWAYS created PAUSED
   setStatus(ref: ExternalRef, status: EntityStatus): Promise<void>;
   updateBudget(ref: ExternalRef, budget: Money, budgetKind?: 'DAILY' | 'LIFETIME'): Promise<void>;
+  updateCampaignBidding(ref: ExternalRef, input: UpdateCampaignBiddingInput): Promise<void>;
+  updateAdGroupBid(ref: ExternalRef, bid: Money, bidStrategy?: string): Promise<void>;
   updateSchedule(ref: ExternalRef, schedule: readonly AdScheduleWindowDomain[]): Promise<void>;
   updateTargeting(ref: ExternalRef, targeting: Record<string, unknown>): Promise<void>;
   addKeywords(ref: ExternalRef, keywords: KeywordInput[]): Promise<ExternalRef[]>; // Google only

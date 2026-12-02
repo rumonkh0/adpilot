@@ -11,6 +11,7 @@ import {
   RejectDraftRequestSchema,
   UpdateAdGroupBudgetRequestSchema,
   UpdateAdGroupTargetingRequestSchema,
+  UpdateCampaignBiddingRequestSchema,
   UpdateCampaignBudgetRequestSchema,
   UpdateDraftRequestSchema,
   UpdateEntityStatusRequestSchema,
@@ -183,6 +184,17 @@ export class CampaignsController {
   ) {
     const parsed = UpdateScheduleRequestSchema.parse(body);
     return this.campaignsService.updateCampaignSchedule(id, parsed, ctx);
+  }
+
+  @Patch(':id/bidding')
+  @ApiOperation({ summary: 'Update campaign bidding strategy and target CPA / target ROAS (guarded + audited)' })
+  async updateBidding(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @ReqContext() ctx: RequestContext,
+  ) {
+    const parsed = UpdateCampaignBiddingRequestSchema.parse(body);
+    return this.campaignsService.updateCampaignBidding(id, parsed, ctx);
   }
 
   @Get(':id/negative-keywords')

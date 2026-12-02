@@ -358,4 +358,135 @@ export class GuardrailsService {
     }
     return { passed: true };
   }
+
+  async evaluateBidChange(params: {
+    accountId: string;
+    accountCurrency: string;
+    platform: Platform;
+    proposedCurrency?: string;
+    currentBidMicros?: bigint | null;
+    proposedBidMicros?: bigint;
+    targetRoas?: number;
+  }): Promise<BudgetGuardrailEvaluation> {
+    const policy = await this.resolvePolicy(params.accountId, params.platform);
+    const checks: GuardrailCheckItem[] = [];
+    const proposedCurrency = params.proposedCurrency ?? params.accountCurrency;
+
+    const currencyMatchesAccount = proposedCurrency === params.accountCurrency;
+    checks.push({
+      rule: 'currencyMatch',
+      passed: currencyMatchesAccount,
+      ...(currencyMatchesAccount
+        ? {}
+        : {
+            message: `Currency ${proposedCurrency} does not match account currency ${params.accountCurrency}.`,
+          }),
+    });
+    if (!currencyMatchesAccount) {
+      return {
+        passed: false,
+        policy,
+        checks,
+        blockingReason: `Currency mismatch: ${proposedCurrency} != ${params.accountCurrency}`,
+        blockingDetails: {
+          rule: 'currencyMatch',
+          expectedCurrency: params.accountCurrency,
+          actualCurrency: proposedCurrency,
+        },
+      };
+    }
+
+    if (!policy.enabled) {
+      checks.push({
+        rule: 'policyDisabled',
+        passed: true,
+        note: 'Guardrail policy is disabled for this scope.',
+      });
+      return { passed: true, policy, checks };
+    }
+
+    if (params.targetRoas !== undefined) {
+      const roasOk = params.targetRoas >= 0.1 && params.targetRoas <= 100;
+      checks.push({
+        rule: 'targetRoasBounds',
+        passed: roasOk,
+        ...(roasOk ? {} : { message: `targetRoas ${params.targetRoas} must be between 0.1 and 100.` }),
+      });
+      if (!roasOk) {
+        return {
+          passed: false,
+          policy,
+          checks,
+          blockingReason: `targetRoas ${params.targetRoas} is outside safe bounds [0.1, 100].`,
+          blockingDetails: { rule: 'targetRoasBounds', targetRoas: params.targetRoas },
+        };
+      }
+    }
+
+    if (params.proposedBidMicros !== undefined) {
+      const withinBidCap =
+        params.proposedBidMicros > 0n && params.proposedBidMicros <= policy.maxDailyBudgetMicros;
+      checks.push({
+        rule: 'maxBidCap',
+        passed: withinBidCap,
+        limitMicros: policy.maxDailyBudgetMicros.toString(),
+        actualMicros: params.proposedBidMicros.toString(),
+        ...(withinBidCap
+          ? {}
+          : {
+              message: `Bid ${formatMoney(params.proposedBidMicros, params.accountCurrency)} exceeds max daily budget cap ${formatMoney(policy.maxDailyBudgetMicros, params.accountCurrency)}.`,
+            }),
+      });
+      if (!withinBidCap) {
+        return {
+          passed: false,
+          policy,
+          checks,
+          blockingReason: `Bid ${formatMoney(params.proposedBidMicros, params.accountCurrency)} exceeds max cap ${formatMoney(policy.maxDailyBudgetMicros, params.accountCurrency)}.`,
+          blockingDetails: {
+            rule: 'maxBidCap',
+            limitMicros: policy.maxDailyBudgetMicros.toString(),
+            actualMicros: params.proposedBidMicros.toString(),
+          },
+        };
+      }
+
+      if (params.currentBidMicros !== undefined && params.currentBidMicros !== null && params.currentBidMicros > 0n) {
+        const diff = params.proposedBidMicros - params.currentBidMicros;
+        const absDiff = diff < 0n ? -diff : diff;
+        const maxAllowedDiffX100 = params.currentBidMicros * BigInt(policy.maxChangePct);
+        const actualDiffX100 = absDiff * 100n;
+        const actualPctSigned =
+          Math.round(Number((diff * 10_000n) / params.currentBidMicros)) / 100;
+
+        const withinChangePct = actualDiffX100 <= maxAllowedDiffX100;
+        checks.push({
+          rule: 'maxBidChangePct',
+          passed: withinChangePct,
+          limitPct: policy.maxChangePct,
+          actualPct: actualPctSigned,
+          ...(withinChangePct
+            ? {}
+            : {
+                message: `Bid change of ${actualPctSigned >= 0 ? '+' : ''}${actualPctSigned}% exceeds the maximum ±${policy.maxChangePct}% per change.`,
+              }),
+        });
+        if (!withinChangePct) {
+          return {
+            passed: false,
+            policy,
+            checks,
+            blockingReason: `Bid change of ${actualPctSigned >= 0 ? '+' : ''}${actualPctSigned}% exceeds the maximum ±${policy.maxChangePct}% per change.`,
+            blockingDetails: {
+              rule: 'maxBidChangePct',
+              limitPct: policy.maxChangePct,
+              actualPct: actualPctSigned,
+            },
+          };
+        }
+      }
+    }
+
+    return { passed: true, policy, checks };
+  }
 }
