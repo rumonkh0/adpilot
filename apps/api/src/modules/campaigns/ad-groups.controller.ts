@@ -17,18 +17,22 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ReqContext, RequestContext } from '../../common/request-id/request-context.decorator';
-import { CampaignsService } from './campaigns.service';
+import { AdGroupWritesService } from './ad-group-writes.service';
+import { KeywordsService } from './keywords.service';
 
 @ApiTags('Ad Groups / Ad Sets')
 @ApiBearerAuth()
 @Controller('ad-groups')
 export class AdGroupsController {
-  constructor(private readonly campaignsService: CampaignsService) {}
+  constructor(
+    private readonly adGroupWritesService: AdGroupWritesService,
+    private readonly keywordsService: KeywordsService,
+  ) {}
 
   @Get(':id')
   @ApiOperation({ summary: 'Get Google Ad Group or Meta Ad Set detail' })
   async get(@Param('id') id: string) {
-    return this.campaignsService.getAdGroup(id);
+    return this.adGroupWritesService.getAdGroup(id);
   }
 
   @Patch(':id/status')
@@ -39,7 +43,7 @@ export class AdGroupsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateEntityStatusRequestSchema.parse(body);
-    return this.campaignsService.updateAdGroupStatus(id, parsed, ctx);
+    return this.adGroupWritesService.updateAdGroupStatus(id, parsed, ctx);
   }
 
   @Patch(':id/budget')
@@ -50,7 +54,7 @@ export class AdGroupsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateAdGroupBudgetRequestSchema.parse(body);
-    return this.campaignsService.updateAdGroupBudget(id, parsed, ctx);
+    return this.adGroupWritesService.updateAdGroupBudget(id, parsed, ctx);
   }
 
   @Patch(':id/schedule')
@@ -61,7 +65,7 @@ export class AdGroupsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateScheduleRequestSchema.parse(body);
-    return this.campaignsService.updateAdGroupSchedule(id, parsed, ctx);
+    return this.adGroupWritesService.updateAdGroupSchedule(id, parsed, ctx);
   }
 
   @Patch(':id/targeting')
@@ -72,13 +76,13 @@ export class AdGroupsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateAdGroupTargetingRequestSchema.parse(body);
-    return this.campaignsService.updateAdGroupTargeting(id, parsed, ctx);
+    return this.adGroupWritesService.updateAdGroupTargeting(id, parsed, ctx);
   }
 
   @Get(':id/keywords')
   @ApiOperation({ summary: 'List keywords in a Google Ad Group' })
   async listKeywords(@Param('id') id: string) {
-    return this.campaignsService.listKeywords(id);
+    return this.keywordsService.listKeywords(id);
   }
 
   @Post(':id/keywords')
@@ -90,6 +94,6 @@ export class AdGroupsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = AddKeywordsRequestSchema.parse(body);
-    return this.campaignsService.addKeywords(id, parsed, ctx);
+    return this.keywordsService.addKeywords(id, parsed, ctx);
   }
 }

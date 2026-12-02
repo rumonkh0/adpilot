@@ -2,18 +2,18 @@ import { UpdateEntityStatusRequestSchema } from '@adpilot/shared';
 import { Body, Controller, Get, Param, Patch } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ReqContext, RequestContext } from '../../common/request-id/request-context.decorator';
-import { CampaignsService } from './campaigns.service';
+import { AdWritesService } from './ad-writes.service';
 
 @ApiTags('Ads & Creatives')
 @ApiBearerAuth()
 @Controller('ads')
 export class AdsController {
-  constructor(private readonly campaignsService: CampaignsService) {}
+  constructor(private readonly adWritesService: AdWritesService) {}
 
   @Get(':id')
   @ApiOperation({ summary: 'Get Ad detail, linked Creative, and Meta quality rankings' })
   async get(@Param('id') id: string) {
-    return this.campaignsService.getAd(id);
+    return this.adWritesService.getAd(id);
   }
 
   @Patch(':id/status')
@@ -24,6 +24,6 @@ export class AdsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateEntityStatusRequestSchema.parse(body);
-    return this.campaignsService.updateAdStatus(id, parsed, ctx);
+    return this.adWritesService.updateAdStatus(id, parsed, ctx);
   }
 }

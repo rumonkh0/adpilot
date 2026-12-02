@@ -20,7 +20,7 @@ import { AnalyticsService } from '../analytics/analytics.service';
 import { Phase2AnalyticsRepository } from '../analytics/phase2-analytics.repository';
 import { Phase2AnalyticsService } from '../analytics/phase2-analytics.service';
 import { AuditService } from '../audit/audit.service';
-import { CampaignsService } from '../campaigns/campaigns.service';
+import { DraftsService } from '../campaigns/drafts.service';
 import { RecommendationsRepository } from './recommendations.repository';
 
 function makeRecommendationId(category: RecommendationCategory, targetKey: string): string {
@@ -35,7 +35,7 @@ export class RecommendationsService {
     private readonly analyticsService: AnalyticsService,
     private readonly phase2Service: Phase2AnalyticsService,
     private readonly phase2Repo: Phase2AnalyticsRepository,
-    private readonly campaignsService: CampaignsService,
+    private readonly draftsService: DraftsService,
     private readonly auditService: AuditService,
     @Inject(APP_ENV_CONFIG) private readonly envConfig: AppEnvConfig,
   ) {}
@@ -362,7 +362,7 @@ export class RecommendationsService {
       );
     }
 
-    const draft = await this.campaignsService.createDraft(
+    const draft = await this.draftsService.createDraft(
       {
         accountId: rec.accountId,
         kind: rec.suggestedDraftKind,

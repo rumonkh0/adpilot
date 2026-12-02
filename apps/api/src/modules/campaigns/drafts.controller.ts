@@ -25,13 +25,17 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { ReqContext, RequestContext } from '../../common/request-id/request-context.decorator';
-import { CampaignsService } from './campaigns.service';
+import { DraftPublisherService } from './draft-publisher.service';
+import { DraftsService } from './drafts.service';
 
 @ApiTags('Drafts')
 @ApiBearerAuth()
 @Controller('drafts')
 export class DraftsController {
-  constructor(private readonly campaignsService: CampaignsService) {}
+  constructor(
+    private readonly draftsService: DraftsService,
+    private readonly draftPublisherService: DraftPublisherService,
+  ) {}
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -39,7 +43,7 @@ export class DraftsController {
   @ApiCreatedResponse({ description: 'Draft created in DRAFT state.' })
   async create(@Body() body: unknown, @ReqContext() ctx: RequestContext) {
     const parsed = CreateDraftRequestSchema.parse(body);
-    return this.campaignsService.createDraft(parsed, ctx);
+    return this.draftsService.createDraft(parsed, ctx);
   }
 
   @Get()
@@ -47,14 +51,14 @@ export class DraftsController {
   @ApiOkResponse({ description: 'Paginated drafts list.' })
   async list(@Query() query: Record<string, unknown>) {
     const parsed = DraftsQuerySchema.parse(query);
-    return this.campaignsService.listDrafts(parsed);
+    return this.draftsService.listDrafts(parsed);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get full draft detail including validation & guardrail results' })
   @ApiOkResponse({ description: 'Full draft detail.' })
   async get(@Param('id') id: string) {
-    return this.campaignsService.getDraft(id);
+    return this.draftsService.getDraft(id);
   }
 
   @Patch(':id')
@@ -66,7 +70,7 @@ export class DraftsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateDraftRequestSchema.parse(body);
-    return this.campaignsService.updateDraft(id, parsed, ctx);
+    return this.draftsService.updateDraft(id, parsed, ctx);
   }
 
   @Post(':id/validate')
@@ -74,7 +78,7 @@ export class DraftsController {
   @ApiOperation({ summary: 'Run platform validate-only and guardrail checks on a draft' })
   @ApiOkResponse({ description: 'Validation & guardrail report.' })
   async validate(@Param('id') id: string, @ReqContext() ctx: RequestContext) {
-    return this.campaignsService.validateDraft(id, ctx);
+    return this.draftsService.validateDraft(id, ctx);
   }
 
   @Post(':id/approve')
@@ -87,7 +91,7 @@ export class DraftsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = ApproveDraftRequestSchema.parse(body);
-    return this.campaignsService.approveDraft(id, parsed, ctx);
+    return this.draftsService.approveDraft(id, parsed, ctx);
   }
 
   @Post(':id/reject')
@@ -100,7 +104,7 @@ export class DraftsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = RejectDraftRequestSchema.parse(body);
-    return this.campaignsService.rejectDraft(id, parsed, ctx);
+    return this.draftsService.rejectDraft(id, parsed, ctx);
   }
 
   @Post(':id/publish')
@@ -113,6 +117,6 @@ export class DraftsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = PublishDraftRequestSchema.parse(body);
-    return this.campaignsService.publishDraft(id, parsed, ctx);
+    return this.draftPublisherService.publishDraft(id, parsed, ctx);
   }
 }

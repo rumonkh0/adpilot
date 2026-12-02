@@ -19,18 +19,22 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ReqContext, RequestContext } from '../../common/request-id/request-context.decorator';
-import { CampaignsService } from './campaigns.service';
+import { CampaignWritesService } from './campaign-writes.service';
+import { KeywordsService } from './keywords.service';
 
 @ApiTags('Campaigns')
 @ApiBearerAuth()
 @Controller('campaigns')
 export class CampaignsController {
-  constructor(private readonly campaignsService: CampaignsService) {}
+  constructor(
+    private readonly campaignWritesService: CampaignWritesService,
+    private readonly keywordsService: KeywordsService,
+  ) {}
 
   @Get(':id')
   @ApiOperation({ summary: 'Get campaign detail, ad groups/ad sets, and negative keywords' })
   async get(@Param('id') id: string) {
-    return this.campaignsService.getCampaign(id);
+    return this.campaignWritesService.getCampaign(id);
   }
 
   @Post(':id/activate')
@@ -42,7 +46,7 @@ export class CampaignsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = ActivateCampaignRequestSchema.parse(body);
-    return this.campaignsService.activateCampaign(id, parsed, ctx);
+    return this.campaignWritesService.activateCampaign(id, parsed, ctx);
   }
 
   @Patch(':id/status')
@@ -53,7 +57,7 @@ export class CampaignsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateEntityStatusRequestSchema.parse(body);
-    return this.campaignsService.updateCampaignStatus(id, parsed, ctx);
+    return this.campaignWritesService.updateCampaignStatus(id, parsed, ctx);
   }
 
   @Patch(':id/budget')
@@ -64,7 +68,7 @@ export class CampaignsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateCampaignBudgetRequestSchema.parse(body);
-    return this.campaignsService.updateCampaignBudget(id, parsed, ctx);
+    return this.campaignWritesService.updateCampaignBudget(id, parsed, ctx);
   }
 
   @Patch(':id/schedule')
@@ -75,7 +79,7 @@ export class CampaignsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateScheduleRequestSchema.parse(body);
-    return this.campaignsService.updateCampaignSchedule(id, parsed, ctx);
+    return this.campaignWritesService.updateCampaignSchedule(id, parsed, ctx);
   }
 
   @Patch(':id/bidding')
@@ -86,13 +90,13 @@ export class CampaignsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = UpdateCampaignBiddingRequestSchema.parse(body);
-    return this.campaignsService.updateCampaignBidding(id, parsed, ctx);
+    return this.campaignWritesService.updateCampaignBidding(id, parsed, ctx);
   }
 
   @Get(':id/negative-keywords')
   @ApiOperation({ summary: 'List negative keywords on a Google Ads campaign' })
   async listNegativeKeywords(@Param('id') id: string) {
-    return this.campaignsService.listNegativeKeywords(id);
+    return this.keywordsService.listNegativeKeywords(id);
   }
 
   @Post(':id/negative-keywords')
@@ -104,7 +108,7 @@ export class CampaignsController {
     @ReqContext() ctx: RequestContext,
   ) {
     const parsed = AddNegativeKeywordsRequestSchema.parse(body);
-    return this.campaignsService.addNegativeKeywords(id, parsed, ctx);
+    return this.keywordsService.addNegativeKeywords(id, parsed, ctx);
   }
 
   @Delete(':id/negative-keywords/:negId')
@@ -114,6 +118,6 @@ export class CampaignsController {
     @Param('negId') negId: string,
     @ReqContext() ctx: RequestContext,
   ) {
-    return this.campaignsService.removeNegativeKeyword(id, negId, ctx);
+    return this.keywordsService.removeNegativeKeyword(id, negId, ctx);
   }
 }
