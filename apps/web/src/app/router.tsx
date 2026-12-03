@@ -6,7 +6,6 @@ import { GlobalFilterProvider, RightPanelProvider } from '@/core/workspace';
 import { Skeleton } from '@/shared/ui';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { WebsiteSeoPlaceholderPage } from './pages/Phase2Pages';
 import { SetupAdminPage } from './pages/SetupAdminPage';
 
 const OverviewView = lazy(() =>
@@ -16,6 +15,9 @@ const ChannelRoutePage = lazy(() => import('./pages/ChannelRoutePage'));
 const CampaignRoutePage = lazy(() => import('./pages/CampaignRoutePage'));
 const CrossChannelView = lazy(() =>
   import('@/features/intelligence').then((m) => ({ default: m.CrossChannelView })),
+);
+const WebsiteIntelligenceView = lazy(() =>
+  import('@/features/intelligence').then((m) => ({ default: m.WebsiteIntelligenceView })),
 );
 const ApprovalsInboxView = lazy(() =>
   import('@/features/approvals').then((m) => ({ default: m.ApprovalsInboxView })),
@@ -90,7 +92,7 @@ export const router = createBrowserRouter([
       { path: 'builder/new', element: <BuilderWizardRoutePage /> },
       { path: 'builder/:id/edit', element: <BuilderWizardRoutePage /> },
       { path: 'intelligence/alerts', element: <AlertsInboxView /> },
-      { path: 'intelligence/website', element: <WebsiteSeoPlaceholderPage /> },
+      { path: 'intelligence/website', element: <WebsiteIntelligenceView /> },
       { path: 'ops/connections', element: <ConnectionsView /> },
       { path: 'ops/sync', element: <SyncView /> },
       { path: 'ops/audit', element: <AuditLogView /> },
