@@ -1,4 +1,5 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import type { CreateAnnotationRequest } from '@adpilot/shared';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { GlobalFilters } from '@/core/workspace';
 import { overviewApi } from './api';
 
@@ -22,5 +23,29 @@ export function useOverviewTimeseries(filters: GlobalFilters, groupBy: 'none' | 
     queryKey: overviewKeys.timeseries(filters, groupBy),
     queryFn: ({ signal }) => overviewApi.getTimeseries(filters, groupBy, signal),
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useCreateAnnotationMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateAnnotationRequest) => overviewApi.createAnnotation(body),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['overview'] });
+      await queryClient.invalidateQueries({ queryKey: ['channels'] });
+      await queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+    },
+  });
+}
+
+export function useDeleteAnnotationMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => overviewApi.deleteAnnotation(id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['overview'] });
+      await queryClient.invalidateQueries({ queryKey: ['channels'] });
+      await queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+    },
   });
 }

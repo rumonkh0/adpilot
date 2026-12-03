@@ -1,7 +1,30 @@
-import { TimeseriesResponseSchema, type TimeseriesResponse } from '@adpilot/shared';
+import {
+  TimeseriesResponseSchema,
+  type ActivateCampaignRequest,
+  type AddNegativeKeywordsRequest,
+  type TimeseriesResponse,
+  type UpdateAdGroupBudgetRequest,
+  type UpdateCampaignBiddingRequest,
+  type UpdateCampaignBudgetRequest,
+  type UpdateEntityStatusRequest,
+} from '@adpilot/shared';
 import { apiClient } from '@/core/api';
 import type { GlobalFilters } from '@/core/workspace';
-import { CampaignDetailResponseSchema, type CampaignDetailResponse } from './model';
+import {
+  AddNegativeKeywordsResponseSchema,
+  CampaignDetailResponseSchema,
+  DeleteResponseSchema,
+  UpdateAdGroupBudgetResponseSchema,
+  UpdateCampaignBiddingResponseSchema,
+  UpdateCampaignBudgetResponseSchema,
+  UpdateStatusResponseSchema,
+  type AddNegativeKeywordsResponse,
+  type CampaignDetailResponse,
+  type UpdateAdGroupBudgetResponse,
+  type UpdateCampaignBiddingResponse,
+  type UpdateCampaignBudgetResponse,
+  type UpdateStatusResponse,
+} from './model';
 
 export const campaignsApi = {
   getDetail(campaignId: string, signal?: AbortSignal): Promise<CampaignDetailResponse> {
@@ -29,6 +52,90 @@ export const campaignsApi = {
         entityId: campaignId,
       },
       signal,
+    );
+  },
+
+  activateCampaign(
+    campaignId: string,
+    body: ActivateCampaignRequest,
+  ): Promise<UpdateStatusResponse> {
+    return apiClient.post(
+      `/campaigns/${campaignId}/activate`,
+      body,
+      UpdateStatusResponseSchema,
+    );
+  },
+
+  updateCampaignStatus(
+    campaignId: string,
+    body: UpdateEntityStatusRequest,
+  ): Promise<UpdateStatusResponse> {
+    return apiClient.patch(
+      `/campaigns/${campaignId}/status`,
+      body,
+      UpdateStatusResponseSchema,
+    );
+  },
+
+  updateCampaignBudget(
+    campaignId: string,
+    body: UpdateCampaignBudgetRequest,
+  ): Promise<UpdateCampaignBudgetResponse> {
+    return apiClient.patch(
+      `/campaigns/${campaignId}/budget`,
+      body,
+      UpdateCampaignBudgetResponseSchema,
+    );
+  },
+
+  updateCampaignBidding(
+    campaignId: string,
+    body: UpdateCampaignBiddingRequest,
+  ): Promise<UpdateCampaignBiddingResponse> {
+    return apiClient.patch(
+      `/campaigns/${campaignId}/bidding`,
+      body,
+      UpdateCampaignBiddingResponseSchema,
+    );
+  },
+
+  addNegativeKeywords(
+    campaignId: string,
+    body: AddNegativeKeywordsRequest,
+  ): Promise<AddNegativeKeywordsResponse> {
+    return apiClient.post(
+      `/campaigns/${campaignId}/negative-keywords`,
+      body,
+      AddNegativeKeywordsResponseSchema,
+    );
+  },
+
+  removeNegativeKeyword(campaignId: string, negId: string): Promise<{ deleted: true }> {
+    return apiClient.delete(
+      `/campaigns/${campaignId}/negative-keywords/${negId}`,
+      DeleteResponseSchema,
+    );
+  },
+
+  updateAdGroupStatus(
+    adGroupId: string,
+    body: UpdateEntityStatusRequest,
+  ): Promise<UpdateStatusResponse> {
+    return apiClient.patch(
+      `/ad-groups/${adGroupId}/status`,
+      body,
+      UpdateStatusResponseSchema,
+    );
+  },
+
+  updateAdGroupBudget(
+    adGroupId: string,
+    body: UpdateAdGroupBudgetRequest,
+  ): Promise<UpdateAdGroupBudgetResponse> {
+    return apiClient.patch(
+      `/ad-groups/${adGroupId}/budget`,
+      body,
+      UpdateAdGroupBudgetResponseSchema,
     );
   },
 };

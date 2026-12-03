@@ -1,27 +1,73 @@
 import type { Platform, SearchTermsResponse } from '@adpilot/shared';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Ban } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { useGlobalFilters } from '@/core/workspace';
+import { useAddNegativeKeywordsMutation } from '@/features/campaigns';
 import {
   DataTable,
   ErrorState,
   MoneyCell,
   type DataTableColumn,
 } from '@/shared/patterns';
-import { Badge, Switch } from '@/shared/ui';
+import {
+  Badge,
+  Button,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+} from '@/shared/ui';
 import { fmtDecimal, fmtInt, fmtMoney, fmtPctDirect } from '@/shared/utils/format';
+import { ConfirmWriteDialog } from '@/shared/writes';
 import { useSearchTerms } from '../queries';
 
 type SearchTermRow = SearchTermsResponse['data'][number];
+type MatchType = 'EXACT' | 'PHRASE' | 'BROAD';
+
+function rowKey(row: SearchTermRow): string {
+  return `${row.campaignId}::${row.term}`;
+}
 
 export function SearchTermsTab({ platform }: { platform: Platform }): React.ReactElement {
   const { filters } = useGlobalFilters();
   const [wasteOnly, setWasteOnly] = useState(false);
   const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkMatchType, setBulkMatchType] = useState<MatchType | 'SUGGESTED'>('SUGGESTED');
+  const [bulkDialogOpen, setBulkDialogOpen] = useState(false);
 
   const query = useSearchTerms(platform, filters, wasteOnly, search.trim() || undefined);
+  const addNegativesMutation = useAddNegativeKeywordsMutation();
+
   const rows = useMemo(() => query.data?.pages.flatMap((p) => p.data) ?? [], [query.data]);
   const summary = query.data?.pages[0]?.summary;
+
+  const selectedRows = useMemo(
+    () => rows.filter((r) => selectedIds.has(rowKey(r))),
+    [rows, selectedIds],
+  );
+
+  const groupedByCampaign = useMemo(() => {
+    const map = new Map<string, Array<{ text: string; matchType: MatchType }>>();
+    for (const row of selectedRows) {
+      const list = map.get(row.campaignId) ?? [];
+      const text =
+        bulkMatchType === 'SUGGESTED' && row.suggestedNegative
+          ? row.suggestedNegative.text
+          : row.term;
+      const matchType =
+        bulkMatchType === 'SUGGESTED'
+          ? (row.suggestedNegative?.matchType ?? 'PHRASE')
+          : bulkMatchType;
+      if (!list.some((item) => item.text === text && item.matchType === matchType)) {
+        list.push({ text, matchType });
+      }
+      map.set(row.campaignId, list);
+    }
+    return map;
+  }, [selectedRows, bulkMatchType]);
 
   const columns = useMemo<DataTableColumn<SearchTermRow>[]>(
     () => [
@@ -104,7 +150,7 @@ export function SearchTermsTab({ platform }: { platform: Platform }): React.Reac
             </span>
           </div>
           <span className="text-[11px] text-muted-foreground">
-            Bulk negative keyword actions unlock in Phase 2
+            Select rows below to exclude via negative keywords
           </span>
         </div>
       )}
@@ -119,13 +165,82 @@ export function SearchTermsTab({ platform }: { platform: Platform }): React.Reac
         hasMore={Boolean(query.hasNextPage)}
         onLoadMore={() => void query.fetchNextPage()}
         isLoadingMore={query.isFetchingNextPage}
+        enableRowSelection
+        getRowId={(r) => rowKey(r)}
+        selectedRowIds={selectedIds}
+        onSelectionChange={setSelectedIds}
         toolbarExtra={
-          <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs">
-            <Switch checked={wasteOnly} onCheckedChange={setWasteOnly} />
-            <span>Waste only</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs">
+              <Switch checked={wasteOnly} onCheckedChange={setWasteOnly} />
+              <span>Waste only</span>
+            </label>
+
+            {selectedRows.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                className="h-8 text-xs"
+                onClick={() => setBulkDialogOpen(true)}
+              >
+                <Ban className="h-3.5 w-3.5" />
+                Add {selectedRows.length} as Negative
+              </Button>
+            )}
+          </div>
         }
       />
+
+      <ConfirmWriteDialog
+        open={bulkDialogOpen}
+        onOpenChange={setBulkDialogOpen}
+        title="Add Selected Search Terms as Negative Keywords"
+        description={`Excludes selected terms across ${groupedByCampaign.size} campaign(s) with source=search_term_report.`}
+        requireReason={false}
+        diffRows={[
+          {
+            label: 'Selected Terms',
+            before: 'Active matching',
+            after: `${selectedRows.length} excluded`,
+          },
+          {
+            label: 'Target Campaigns',
+            before: '—',
+            after: `${groupedByCampaign.size} campaign(s)`,
+          },
+        ]}
+        confirmLabel="Add Negative Keywords"
+        confirmVariant="destructive"
+        successToastMessage={`Added negative keywords to ${groupedByCampaign.size} campaign(s).`}
+        onConfirm={async () => {
+          for (const [campaignId, keywords] of groupedByCampaign.entries()) {
+            await addNegativesMutation.mutateAsync({
+              campaignId,
+              body: { keywords, source: 'search_term_report' },
+            });
+          }
+          setSelectedIds(new Set());
+        }}
+      >
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-foreground">Match Type Strategy</div>
+          <Select
+            value={bulkMatchType}
+            onValueChange={(v) => setBulkMatchType(v as MatchType | 'SUGGESTED')}
+          >
+            <SelectTrigger className="h-9 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="SUGGESTED">Use Suggested Negative (fallback PHRASE)</SelectItem>
+              <SelectItem value="PHRASE">Force PHRASE match on full term</SelectItem>
+              <SelectItem value="EXACT">Force EXACT match on full term</SelectItem>
+              <SelectItem value="BROAD">Force BROAD match on full term</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </ConfirmWriteDialog>
     </div>
   );
 }

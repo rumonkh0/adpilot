@@ -89,7 +89,7 @@ features/<domain>/
 
 ## 5. Phased Delivery Roadmap
 
-### Phase 1 (Core Read/Analytics Workspace)
+### Phase 1 (Core Read/Analytics Workspace) — COMPLETED (React 18 + Vite 6 + React Router 6)
 - **F0 Foundation:** Dependencies, dark/light theme tokens, ESLint boundaries, BigInt money & date formatters, `PLATFORM_REGISTRY`, `ApiClient` with `x-request-id` + single-flight JWT refresh + zod validation.
 - **F1 Shell & Auth:** `AuthProvider`, `AuthGate`, `/login` & `/setup` (plus demo token fallback), collapsible `Sidebar`, `Topbar`, `ModeBadge`, `LiveModeBanner`, `CommandPalette` (`⌘K`), URL-synced `GlobalFilterContext`, `RightPanelContext`.
 - **F2 Shared Patterns & Charts:** Radix UI primitives, `PageShell`, `KpiCard`, `DataTable`, `FilterBar`, `ChartCard`, `EmptyState`, `ErrorState`, `TimeseriesChart`, `ComparisonBarChart`, `BreakdownBarChart`, `HeatmapChart`, `PacingBar`.
@@ -98,10 +98,14 @@ features/<domain>/
 - **F5 Cross-Channel & Placeholders:** Blended MER / nCAC / claimed vs. actual orders, marginal ROAS table, interactive `BudgetSimulatorCard`, and clean Phase 2 placeholder pages for all remaining nav links.
 
 ### Phase 2 (Writes, Unified Approvals, Ops & AI Readiness)
-- **F6 Guarded Write Dialogs:** `ConfirmWriteDialog` (before/after `DiffView`, `GuardrailChecklist`, required `reason`, `TypeToConfirm` activation), inline campaign/ad-group status & budget edits, bulk negative keyword additions from Search Terms.
-- **F7 Unified Approvals & Ad Builder:** `/approvals` inbox (human drafts + AI recommendations side by side with Validate -> Approve/Reject -> Publish PAUSED -> Activate) and `/builder` multi-step campaign wizard with live Google/Meta ad previews.
-- **F8 Operations & Governance:** `/ops/connections` (credential forms + diagnostics), `/ops/sync` (trigger & live polling), `/ops/audit` (timeline + JSON before/after diffs), `/intelligence/alerts` (ack/resolve), `/ops/settings` (guardrail policies, users, sessions).
-- **F9 Intelligence & Polish:** `/intelligence/website` (GA4 funnel, GSC SEO overlap, multi-touch attribution), `⌘K` live campaign search, keyboard shortcuts, and bundle optimization.
+> See the full execution-ready milestone specification in **`docs/FRONTEND_PHASE2_PLAN.md`** (`P2-1` through `P2-6`).
+
+- **P2-1 Guarded Write Engine:** `shared/writes/` (`ConfirmWriteDialog`, `DiffView`, `GuardrailChecklist`, `MoneyInput`, `TypeToConfirmInput`), campaign/ad-group status, budget, bidding, negative keywords, bulk search-term negatives, and chart annotations.
+- **P2-2 Unified Approvals Inbox (`features/approvals/`):** Human drafts + deterministic recommendations side-by-side (`ActionProposal` + `PROPOSAL_RENDERER_REGISTRY`), Validate -> Approve/Reject -> Publish (`PAUSED`) -> Explicit Activate, and `409 VERSION_CONFLICT` reload handling.
+- **P2-3 Ad Builder Wizard (`features/builder/`):** Multi-step Google/Meta campaign wizard with `GET /discovery/targeting` & `POST /discovery/keyword-ideas`, creative library, and live SERP/Feed previews.
+- **P2-4 Governance, Ops & Alerts:** `/intelligence/alerts`, `/ops/connections`, `/ops/sync` (live polling), `/ops/audit` (`DiffView`), and `/ops/settings` (Guardrails, Users, Sessions).
+- **P2-5 Website & SEO (`features/intelligence/`):** GA4 Conversion Funnel, GSC SEO vs. Paid overlap, and Multi-Touch Attribution.
+- **P2-6 Performance & Polish:** Vite `manualChunks` bundle splitting, per-route `document.title`, `⌘K` campaign search, keyboard chords, and end-to-end demo QA.
 
 ---
 

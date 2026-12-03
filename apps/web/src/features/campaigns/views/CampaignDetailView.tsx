@@ -1,4 +1,4 @@
-import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, DollarSign, Pause, Play, SlidersHorizontal } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getPlatformConfig } from '@/core/config/platforms';
@@ -19,7 +19,6 @@ import {
   type DataTableColumn,
 } from '@/shared/patterns';
 import {
-  Badge,
   Button,
   Select,
   SelectContent,
@@ -29,6 +28,10 @@ import {
   Skeleton,
 } from '@/shared/ui';
 import { fmtMoney } from '@/shared/utils/format';
+import { CampaignBiddingDialog } from '../components/CampaignBiddingDialog';
+import { CampaignBudgetDialog } from '../components/CampaignBudgetDialog';
+import { CampaignStatusDialog } from '../components/CampaignStatusDialog';
+import { NegativeKeywordsSection } from '../components/NegativeKeywordsSection';
 import type { CampaignDetailAdGroup } from '../model';
 import { useCampaignDetail, useCampaignTimeseries } from '../queries';
 
@@ -39,6 +42,15 @@ export function CampaignDetailView({
 }): React.ReactElement {
   const { filters } = useGlobalFilters();
   const [metric, setMetric] = useState<TimeseriesMetricKey>('costMicros');
+
+  const [statusDialogOpen, setStatusDialogOpen] = useState(false);
+  const [budgetDialogOpen, setBudgetDialogOpen] = useState(false);
+  const [biddingDialogOpen, setBiddingDialogOpen] = useState(false);
+  const [agStatusTarget, setAgStatusTarget] = useState<{
+    ag: CampaignDetailAdGroup;
+    targetStatus: 'ACTIVE' | 'PAUSED';
+  } | null>(null);
+  const [agBudgetTarget, setAgBudgetTarget] = useState<CampaignDetailAdGroup | null>(null);
 
   const detailQuery = useCampaignDetail(campaignId);
   const tsQuery = useCampaignTimeseries(campaignId, filters);
@@ -86,6 +98,48 @@ export function CampaignDetailView({
             <span className="text-xs text-muted-foreground">—</span>
           ),
       },
+      {
+        id: 'actions',
+        header: '',
+        align: 'right',
+        cell: ({ row }) => {
+          const ag = row.original;
+          const nextStatus = ag.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
+          return (
+            <div className="inline-flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setAgBudgetTarget(ag)}
+              >
+                <DollarSign className="h-3.5 w-3.5" />
+                Budget
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setAgStatusTarget({ ag, targetStatus: nextStatus })}
+              >
+                {nextStatus === 'ACTIVE' ? (
+                  <>
+                    <Play className="h-3.5 w-3.5 text-emerald-500" />
+                    Activate
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3.5 w-3.5 text-amber-500" />
+                    Pause
+                  </>
+                )}
+              </Button>
+            </div>
+          );
+        },
+      },
     ],
     [campaign],
   );
@@ -132,6 +186,7 @@ export function CampaignDetailView({
   }
 
   const platformCfg = getPlatformConfig(campaign.platform);
+  const nextCampaignStatus = campaign.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
 
   return (
     <div className="space-y-6">
@@ -158,10 +213,44 @@ export function CampaignDetailView({
           </div>
         </div>
 
-        <Badge variant="outline" className="gap-1.5 px-3 py-1.5 text-xs">
-          <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-          <span>Guarded edits unlock in Phase 2</span>
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setBudgetDialogOpen(true)}
+          >
+            <DollarSign className="h-3.5 w-3.5" />
+            Edit Budget
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setBiddingDialogOpen(true)}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Edit Bidding
+          </Button>
+          <Button
+            type="button"
+            variant={nextCampaignStatus === 'ACTIVE' ? 'default' : 'destructive'}
+            size="sm"
+            onClick={() => setStatusDialogOpen(true)}
+          >
+            {nextCampaignStatus === 'ACTIVE' ? (
+              <>
+                <Play className="h-3.5 w-3.5" />
+                Activate Campaign
+              </>
+            ) : (
+              <>
+                <Pause className="h-3.5 w-3.5" />
+                Pause Campaign
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       <KpiGrid columns={4}>
@@ -244,31 +333,68 @@ export function CampaignDetailView({
       </SectionCard>
 
       {platformCfg.supportsKeywords && (
-        <SectionCard
-          title="Negative Keywords"
-          description="Campaign-level exclusions preventing wasted search spend"
-        >
-          {campaign.negativeKeywords.length === 0 ? (
-            <EmptyState
-              title="No negative keywords"
-              description="No campaign-level negative keywords are currently attached."
-            />
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {campaign.negativeKeywords.map((neg) => (
-                <div
-                  key={neg.id}
-                  className="inline-flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs"
-                >
-                  <span className="font-medium text-foreground">{neg.text}</span>
-                  <span className="font-mono text-[10px] text-muted-foreground">
-                    {neg.matchType}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </SectionCard>
+        <NegativeKeywordsSection
+          campaignId={campaign.id}
+          negativeKeywords={campaign.negativeKeywords}
+        />
+      )}
+
+      <CampaignStatusDialog
+        open={statusDialogOpen}
+        onOpenChange={setStatusDialogOpen}
+        entityType="CAMPAIGN"
+        entityId={campaign.id}
+        entityName={campaign.name}
+        currentStatus={campaign.status}
+        targetStatus={nextCampaignStatus}
+      />
+
+      <CampaignBudgetDialog
+        open={budgetDialogOpen}
+        onOpenChange={setBudgetDialogOpen}
+        entityType="CAMPAIGN"
+        entityId={campaign.id}
+        entityName={campaign.name}
+        currency={campaign.currency}
+        currentDailyBudgetMicros={campaign.dailyBudgetMicros}
+        currentLifetimeBudgetMicros={campaign.lifetimeBudgetMicros}
+      />
+
+      <CampaignBiddingDialog
+        open={biddingDialogOpen}
+        onOpenChange={setBiddingDialogOpen}
+        campaignId={campaign.id}
+        campaignName={campaign.name}
+        currency={campaign.currency}
+        currentStrategy={campaign.biddingStrategy}
+        platformConfig={campaign.platformConfig}
+      />
+
+      {agStatusTarget && (
+        <CampaignStatusDialog
+          open={agStatusTarget !== null}
+          onOpenChange={(open) => !open && setAgStatusTarget(null)}
+          entityType="AD_GROUP"
+          entityId={agStatusTarget.ag.id}
+          entityName={agStatusTarget.ag.name}
+          currentStatus={agStatusTarget.ag.status}
+          targetStatus={agStatusTarget.targetStatus}
+          campaignIdForInvalidation={campaign.id}
+        />
+      )}
+
+      {agBudgetTarget && (
+        <CampaignBudgetDialog
+          open={agBudgetTarget !== null}
+          onOpenChange={(open) => !open && setAgBudgetTarget(null)}
+          entityType="AD_GROUP"
+          entityId={agBudgetTarget.id}
+          entityName={agBudgetTarget.name}
+          currency={campaign.currency}
+          currentDailyBudgetMicros={agBudgetTarget.dailyBudgetMicros}
+          currentLifetimeBudgetMicros={agBudgetTarget.lifetimeBudgetMicros}
+          campaignIdForInvalidation={campaign.id}
+        />
       )}
     </div>
   );

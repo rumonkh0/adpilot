@@ -1,11 +1,19 @@
 import {
+  AnnotationItemSchema,
   OverviewResponseSchema,
   TimeseriesResponseSchema,
+  type AnnotationItem,
+  type CreateAnnotationRequest,
   type OverviewResponse,
   type TimeseriesResponse,
 } from '@adpilot/shared';
+import { z } from 'zod';
 import { apiClient } from '@/core/api';
 import type { GlobalFilters } from '@/core/workspace';
+
+const DeleteAnnotationResponseSchema = z.object({
+  deleted: z.literal(true),
+});
 
 export const overviewApi = {
   getOverview(filters: GlobalFilters, signal?: AbortSignal): Promise<OverviewResponse> {
@@ -41,5 +49,13 @@ export const overviewApi = {
       },
       signal,
     );
+  },
+
+  createAnnotation(body: CreateAnnotationRequest): Promise<AnnotationItem> {
+    return apiClient.post('/annotations', body, AnnotationItemSchema);
+  },
+
+  deleteAnnotation(id: string): Promise<{ deleted: true }> {
+    return apiClient.delete(`/annotations/${id}`, DeleteAnnotationResponseSchema);
   },
 };

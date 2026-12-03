@@ -43,6 +43,46 @@ export const CampaignDetailResponseSchema = z.object({
   negativeKeywords: z.array(CampaignDetailNegativeKeywordSchema),
 });
 
+export const UpdateStatusResponseSchema = z.object({
+  id: z.string().uuid(),
+  status: EntityStatusSchema,
+});
+
+export const UpdateCampaignBudgetResponseSchema = z.object({
+  id: z.string().uuid(),
+  dailyBudgetMicros: MicrosStringSchema.nullable(),
+  lifetimeBudgetMicros: MicrosStringSchema.nullable(),
+  currency: CurrencyCodeSchema,
+});
+
+export const UpdateCampaignBiddingResponseSchema = z.object({
+  id: z.string().uuid(),
+  biddingStrategy: z.string().nullable(),
+  platformConfig: z.unknown().nullable(),
+  currency: CurrencyCodeSchema,
+});
+
+export const AddNegativeKeywordsResponseSchema = z.object({
+  data: z.array(CampaignDetailNegativeKeywordSchema),
+});
+
+export const DeleteResponseSchema = z.object({
+  deleted: z.literal(true),
+});
+
+export const UpdateAdGroupBudgetResponseSchema = z.object({
+  id: z.string().uuid(),
+  dailyBudgetMicros: MicrosStringSchema.nullable(),
+  lifetimeBudgetMicros: MicrosStringSchema.nullable(),
+  bidAmountMicros: MicrosStringSchema.nullable(),
+  currency: CurrencyCodeSchema,
+});
+
 export type CampaignDetailResponse = z.infer<typeof CampaignDetailResponseSchema>;
 export type CampaignDetailAdGroup = z.infer<typeof CampaignDetailAdGroupSchema>;
 export type CampaignDetailNegativeKeyword = z.infer<typeof CampaignDetailNegativeKeywordSchema>;
+export type UpdateStatusResponse = z.infer<typeof UpdateStatusResponseSchema>;
+export type UpdateCampaignBudgetResponse = z.infer<typeof UpdateCampaignBudgetResponseSchema>;
+export type UpdateCampaignBiddingResponse = z.infer<typeof UpdateCampaignBiddingResponseSchema>;
+export type AddNegativeKeywordsResponse = z.infer<typeof AddNegativeKeywordsResponseSchema>;
+export type UpdateAdGroupBudgetResponse = z.infer<typeof UpdateAdGroupBudgetResponseSchema>;

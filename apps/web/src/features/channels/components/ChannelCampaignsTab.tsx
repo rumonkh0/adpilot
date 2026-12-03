@@ -4,11 +4,12 @@ import type {
   EntityStatus,
   Platform,
 } from '@adpilot/shared';
-import { ChevronRight, ExternalLink, Layers } from 'lucide-react';
+import { ChevronRight, DollarSign, ExternalLink, Layers, Pause, Play } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getPlatformConfig } from '@/core/config/platforms';
 import { useGlobalFilters } from '@/core/workspace';
+import { CampaignBudgetDialog, CampaignStatusDialog } from '@/features/campaigns';
 import {
   DataTable,
   DeltaChip,
@@ -51,6 +52,15 @@ export function ChannelCampaignsTab({
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('costMicros');
   const [order, setOrder] = useState<'asc' | 'desc'>('desc');
+  const [statusTarget, setStatusTarget] = useState<{
+    row: CampaignTableRow;
+    entityType: 'CAMPAIGN' | 'AD_GROUP';
+    targetStatus: 'ACTIVE' | 'PAUSED';
+  } | null>(null);
+  const [budgetTarget, setBudgetTarget] = useState<{
+    row: CampaignTableRow;
+    entityType: 'CAMPAIGN' | 'AD_GROUP';
+  } | null>(null);
 
   const query = useChannelCampaigns(platform, filters, {
     level,
@@ -244,6 +254,9 @@ export function ChannelCampaignsTab({
       align: 'right',
       cell: ({ row }) => {
         const item = row.original;
+        const canToggle = item.status === 'ACTIVE' || item.status === 'PAUSED';
+        const nextStatus: 'ACTIVE' | 'PAUSED' =
+          item.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
         return (
           <div
             className="inline-flex items-center gap-1"
@@ -251,6 +264,38 @@ export function ChannelCampaignsTab({
           >
             {level === 'campaign' && (
               <>
+                {canToggle && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    title={nextStatus === 'ACTIVE' ? 'Activate campaign' : 'Pause campaign'}
+                    onClick={() =>
+                      setStatusTarget({
+                        row: item,
+                        entityType: 'CAMPAIGN',
+                        targetStatus: nextStatus,
+                      })
+                    }
+                  >
+                    {nextStatus === 'ACTIVE' ? (
+                      <Play className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Pause className="h-3.5 w-3.5 text-amber-500" />
+                    )}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  title="Edit campaign budget"
+                  onClick={() => setBudgetTarget({ row: item, entityType: 'CAMPAIGN' })}
+                >
+                  <DollarSign className="h-3.5 w-3.5" />
+                </Button>
                 <Button
                   type="button"
                   variant="ghost"
@@ -270,6 +315,38 @@ export function ChannelCampaignsTab({
             )}
             {level === 'ad_group' && (
               <>
+                {canToggle && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    title={nextStatus === 'ACTIVE' ? 'Activate' : 'Pause'}
+                    onClick={() =>
+                      setStatusTarget({
+                        row: item,
+                        entityType: 'AD_GROUP',
+                        targetStatus: nextStatus,
+                      })
+                    }
+                  >
+                    {nextStatus === 'ACTIVE' ? (
+                      <Play className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Pause className="h-3.5 w-3.5 text-amber-500" />
+                    )}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  title="Edit budget"
+                  onClick={() => setBudgetTarget({ row: item, entityType: 'AD_GROUP' })}
+                >
+                  <DollarSign className="h-3.5 w-3.5" />
+                </Button>
                 <Button
                   type="button"
                   variant="ghost"
@@ -380,6 +457,40 @@ export function ChannelCampaignsTab({
         onLoadMore={() => void query.fetchNextPage()}
         isLoadingMore={query.isFetchingNextPage}
       />
+
+      {statusTarget && (
+        <CampaignStatusDialog
+          open={statusTarget !== null}
+          onOpenChange={(open) => !open && setStatusTarget(null)}
+          entityType={statusTarget.entityType}
+          entityId={statusTarget.row.id}
+          entityName={statusTarget.row.name}
+          currentStatus={statusTarget.row.status}
+          targetStatus={statusTarget.targetStatus}
+          campaignIdForInvalidation={
+            statusTarget.entityType === 'AD_GROUP'
+              ? (statusTarget.row.parentId ?? undefined)
+              : undefined
+          }
+        />
+      )}
+
+      {budgetTarget && (
+        <CampaignBudgetDialog
+          open={budgetTarget !== null}
+          onOpenChange={(open) => !open && setBudgetTarget(null)}
+          entityType={budgetTarget.entityType}
+          entityId={budgetTarget.row.id}
+          entityName={budgetTarget.row.name}
+          currency={budgetTarget.row.currency}
+          currentDailyBudgetMicros={budgetTarget.row.dailyBudgetMicros}
+          campaignIdForInvalidation={
+            budgetTarget.entityType === 'AD_GROUP'
+              ? (budgetTarget.row.parentId ?? undefined)
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 }

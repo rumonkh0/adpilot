@@ -61,6 +61,10 @@ export function DataTable<TData extends RowData>({
   onLoadMore,
   isLoadingMore = false,
   toolbarExtra,
+  enableRowSelection = false,
+  getRowId,
+  selectedRowIds,
+  onSelectionChange,
 }: {
   columns: DataTableColumn<TData>[];
   data: TData[];
@@ -78,6 +82,10 @@ export function DataTable<TData extends RowData>({
   onLoadMore?: () => void;
   isLoadingMore?: boolean;
   toolbarExtra?: React.ReactNode;
+  enableRowSelection?: boolean;
+  getRowId?: (row: TData, index: number) => string;
+  selectedRowIds?: Set<string>;
+  onSelectionChange?: (nextSelected: Set<string>) => void;
 }): React.ReactElement {
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
   const [compact, setCompact] = useState(false);
@@ -103,6 +111,39 @@ export function DataTable<TData extends RowData>({
     onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
   });
+
+  const selectionEnabled =
+    enableRowSelection && Boolean(getRowId) && Boolean(selectedRowIds) && Boolean(onSelectionChange);
+
+  const visibleRowIds = selectionEnabled && getRowId
+    ? data.map((row, idx) => getRowId(row, idx))
+    : [];
+  const allVisibleSelected =
+    selectionEnabled &&
+    visibleRowIds.length > 0 &&
+    visibleRowIds.every((id) => selectedRowIds?.has(id));
+
+  const toggleAllVisible = () => {
+    if (!selectionEnabled || !onSelectionChange || !selectedRowIds) return;
+    const next = new Set(selectedRowIds);
+    if (allVisibleSelected) {
+      for (const id of visibleRowIds) next.delete(id);
+    } else {
+      for (const id of visibleRowIds) next.add(id);
+    }
+    onSelectionChange(next);
+  };
+
+  const toggleOne = (rowId: string) => {
+    if (!selectionEnabled || !onSelectionChange || !selectedRowIds) return;
+    const next = new Set(selectedRowIds);
+    if (next.has(rowId)) {
+      next.delete(rowId);
+    } else {
+      next.add(rowId);
+    }
+    onSelectionChange(next);
+  };
 
   const handleSortClick = (sortKey: string) => {
     if (!onSortChange) {
@@ -186,6 +227,17 @@ export function DataTable<TData extends RowData>({
             <TableHeader className="sticky top-0 z-10 bg-muted/80 backdrop-blur-sm">
               {table.getHeaderGroups().map((headerGroup) => (
                 <TableRow key={headerGroup.id} className="hover:bg-transparent">
+                  {selectionEnabled && (
+                    <TableHead className="w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible rows"
+                        checked={allVisibleSelected}
+                        onChange={toggleAllVisible}
+                        className="h-3.5 w-3.5 rounded border-input accent-primary"
+                      />
+                    </TableHead>
+                  )}
                   {headerGroup.headers.map((header) => {
                     const colDef = header.column.columnDef as DataTableColumn<TData>;
                     const alignRight = colDef.align === 'right';
@@ -230,28 +282,48 @@ export function DataTable<TData extends RowData>({
             </TableHeader>
 
             <TableBody>
-              {table.getRowModel().rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  onClick={onRowClick ? () => onRowClick(row.original) : undefined}
-                  className={cn(onRowClick && 'cursor-pointer')}
-                >
-                  {row.getVisibleCells().map((cell) => {
-                    const colDef = cell.column.columnDef as DataTableColumn<TData>;
-                    return (
+              {table.getRowModel().rows.map((row, idx) => {
+                const rowId = selectionEnabled && getRowId ? getRowId(row.original, idx) : row.id;
+                const isSelected = selectionEnabled && selectedRowIds ? selectedRowIds.has(rowId) : false;
+
+                return (
+                  <TableRow
+                    key={rowId}
+                    data-state={isSelected ? 'selected' : undefined}
+                    onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+                    className={cn(onRowClick && 'cursor-pointer')}
+                  >
+                    {selectionEnabled && (
                       <TableCell
-                        key={cell.id}
-                        className={cn(
-                          compact ? 'py-1.5 text-xs' : 'py-2.5 text-sm',
-                          colDef.align === 'right' && 'text-right tabular-nums',
-                        )}
+                        className={cn('w-10', compact ? 'py-1.5' : 'py-2.5')}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        <input
+                          type="checkbox"
+                          aria-label={`Select row ${rowId}`}
+                          checked={isSelected}
+                          onChange={() => toggleOne(rowId)}
+                          className="h-3.5 w-3.5 rounded border-input accent-primary"
+                        />
                       </TableCell>
-                    );
-                  })}
-                </TableRow>
-              ))}
+                    )}
+                    {row.getVisibleCells().map((cell) => {
+                      const colDef = cell.column.columnDef as DataTableColumn<TData>;
+                      return (
+                        <TableCell
+                          key={cell.id}
+                          className={cn(
+                            compact ? 'py-1.5 text-xs' : 'py-2.5 text-sm',
+                            colDef.align === 'right' && 'text-right tabular-nums',
+                          )}
+                        >
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>
