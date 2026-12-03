@@ -8,7 +8,6 @@ import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import {
   AlertsPlaceholderPage,
-  ApprovalsPlaceholderPage,
   AuditPlaceholderPage,
   BuilderPlaceholderPage,
   ConnectionsPlaceholderPage,
@@ -26,6 +25,10 @@ const CampaignRoutePage = lazy(() => import('./pages/CampaignRoutePage'));
 const CrossChannelView = lazy(() =>
   import('@/features/intelligence').then((m) => ({ default: m.CrossChannelView })),
 );
+const ApprovalsInboxView = lazy(() =>
+  import('@/features/approvals').then((m) => ({ default: m.ApprovalsInboxView })),
+);
+const DraftRoutePage = lazy(() => import('./pages/DraftRoutePage'));
 
 function RouteSkeleton(): React.ReactElement {
   return (
@@ -70,7 +73,8 @@ export const router = createBrowserRouter([
       { path: 'meta', element: <Navigate to="/channels/meta" replace /> },
       { path: 'campaigns/:id', element: <CampaignRoutePage /> },
       { path: 'cross-channel', element: <CrossChannelView /> },
-      { path: 'approvals', element: <ApprovalsPlaceholderPage /> },
+      { path: 'approvals', element: <ApprovalsInboxView /> },
+      { path: 'approvals/drafts/:id', element: <DraftRoutePage /> },
       { path: 'builder', element: <BuilderPlaceholderPage /> },
       { path: 'intelligence/alerts', element: <AlertsPlaceholderPage /> },
       { path: 'intelligence/website', element: <WebsiteSeoPlaceholderPage /> },

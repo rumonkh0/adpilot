@@ -1,27 +1,6 @@
 import React from 'react';
 import { PhasePlaceholderView } from '@/shared/patterns';
 
-export function ApprovalsPlaceholderPage(): React.ReactElement {
-  return (
-    <PhasePlaceholderView
-      title="Approvals Inbox"
-      description="Unified review queue for human campaign drafts and future AI agent action proposals."
-      capabilities={[
-        'Review Validate -> Guardrail -> Approve / Reject -> Publish (PAUSED) -> Activate pipeline',
-        'Inspect AI recommendations alongside human drafts with before/after diffs',
-        'One-click conversion of recommendations into validated drafts',
-      ]}
-      endpoints={[
-        'GET /drafts',
-        'POST /drafts/:id/validate',
-        'POST /drafts/:id/approve',
-        'POST /drafts/:id/publish',
-        'GET /ai/recommendations',
-      ]}
-    />
-  );
-}
-
 export function BuilderPlaceholderPage(): React.ReactElement {
   return (
     <PhasePlaceholderView
