@@ -5,7 +5,7 @@ Read docs/ARCHITECTURE.md and docs/DATA_MODEL.md before any task.
 
 ## Stack
 TypeScript strict. NestJS, Prisma + PostgreSQL, zod, Jest + supertest, ESLint + Prettier.
-Frontend: Next.js App Router, Tailwind, shadcn/ui, Recharts, TanStack Query. pnpm workspaces.
+Frontend: React 18 + Vite + React Router, Tailwind, Radix/shadcn UI, Recharts, TanStack Query. pnpm workspaces.
 
 ## Golden rules (never break)
 1. Google/Meta SDK or HTTP code lives ONLY in apps/api/src/adapters/. Nowhere else.

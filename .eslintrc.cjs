@@ -20,6 +20,24 @@ const FORBIDDEN_PRISMA_PATTERNS = [
   },
 ];
 
+const FORBIDDEN_WEB_FEATURES_AND_APP = [
+  {
+    group: ['**/features/**', '@/features/**'],
+    message: 'shared/ and core/ must not import from features/ to preserve modular boundaries.',
+  },
+  {
+    group: ['**/app/**', '@/app/**'],
+    message: 'shared/ and core/ must not import from app/.',
+  },
+];
+
+const FORBIDDEN_WEB_APP = [
+  {
+    group: ['**/app/**', '@/app/**'],
+    message: 'features/ must not import from app/.',
+  },
+];
+
 module.exports = {
   root: true,
   parser: '@typescript-eslint/parser',
@@ -55,6 +73,18 @@ module.exports = {
           'error',
           { patterns: [...FORBIDDEN_ADAPTER_PATTERNS, ...FORBIDDEN_PRISMA_PATTERNS] },
         ],
+      },
+    },
+    {
+      files: ['apps/web/src/shared/**/*.{ts,tsx}', 'apps/web/src/core/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': ['error', { patterns: FORBIDDEN_WEB_FEATURES_AND_APP }],
+      },
+    },
+    {
+      files: ['apps/web/src/features/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': ['error', { patterns: FORBIDDEN_WEB_APP }],
       },
     },
   ],

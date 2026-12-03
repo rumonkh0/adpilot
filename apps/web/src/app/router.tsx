@@ -1,0 +1,84 @@
+import React, { Suspense, lazy } from 'react';
+import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
+import { AuthGate } from '@/core/auth';
+import { AppShell } from '@/core/shell';
+import { GlobalFilterProvider, RightPanelProvider } from '@/core/workspace';
+import { Skeleton } from '@/shared/ui';
+import { LoginPage } from './pages/LoginPage';
+import { NotFoundPage } from './pages/NotFoundPage';
+import {
+  AlertsPlaceholderPage,
+  ApprovalsPlaceholderPage,
+  AuditPlaceholderPage,
+  BuilderPlaceholderPage,
+  ConnectionsPlaceholderPage,
+  SettingsPlaceholderPage,
+  SyncPlaceholderPage,
+  WebsiteSeoPlaceholderPage,
+} from './pages/Phase2Pages';
+import { SetupAdminPage } from './pages/SetupAdminPage';
+
+const OverviewView = lazy(() =>
+  import('@/features/overview').then((m) => ({ default: m.OverviewView })),
+);
+const ChannelRoutePage = lazy(() => import('./pages/ChannelRoutePage'));
+const CampaignRoutePage = lazy(() => import('./pages/CampaignRoutePage'));
+const CrossChannelView = lazy(() =>
+  import('@/features/intelligence').then((m) => ({ default: m.CrossChannelView })),
+);
+
+function RouteSkeleton(): React.ReactElement {
+  return (
+    <div className="space-y-6">
+      <Skeleton className="h-12 w-72" />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-24 w-full" />
+        ))}
+      </div>
+      <Skeleton className="h-80 w-full" />
+    </div>
+  );
+}
+
+function WorkspaceShell(): React.ReactElement {
+  return (
+    <AuthGate>
+      <GlobalFilterProvider>
+        <RightPanelProvider>
+          <AppShell>
+            <Suspense fallback={<RouteSkeleton />}>
+              <Outlet />
+            </Suspense>
+          </AppShell>
+        </RightPanelProvider>
+      </GlobalFilterProvider>
+    </AuthGate>
+  );
+}
+
+export const router = createBrowserRouter([
+  { path: '/login', element: <LoginPage /> },
+  { path: '/setup', element: <SetupAdminPage /> },
+  {
+    path: '/',
+    element: <WorkspaceShell />,
+    children: [
+      { index: true, element: <OverviewView /> },
+      { path: 'channels/:platform', element: <ChannelRoutePage /> },
+      { path: 'google', element: <Navigate to="/channels/google" replace /> },
+      { path: 'meta', element: <Navigate to="/channels/meta" replace /> },
+      { path: 'campaigns/:id', element: <CampaignRoutePage /> },
+      { path: 'cross-channel', element: <CrossChannelView /> },
+      { path: 'approvals', element: <ApprovalsPlaceholderPage /> },
+      { path: 'builder', element: <BuilderPlaceholderPage /> },
+      { path: 'intelligence/alerts', element: <AlertsPlaceholderPage /> },
+      { path: 'intelligence/website', element: <WebsiteSeoPlaceholderPage /> },
+      { path: 'ops/connections', element: <ConnectionsPlaceholderPage /> },
+      { path: 'ops/sync', element: <SyncPlaceholderPage /> },
+      { path: 'ops/audit', element: <AuditPlaceholderPage /> },
+      { path: 'ops/settings', element: <SettingsPlaceholderPage /> },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+]);

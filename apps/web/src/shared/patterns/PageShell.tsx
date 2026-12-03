@@ -1,0 +1,41 @@
+import React from 'react';
+import { FilterBar } from './FilterBar';
+
+export function PageShell({
+  title,
+  description,
+  actions,
+  showFilters = true,
+  hidePlatformFilter = false,
+  hideCompareFilter = false,
+  children,
+}: {
+  title: string;
+  description?: string;
+  actions?: React.ReactNode;
+  showFilters?: boolean;
+  hidePlatformFilter?: boolean;
+  hideCompareFilter?: boolean;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        </div>
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      </div>
+
+      {showFilters && (
+        <FilterBar
+          hidePlatform={hidePlatformFilter}
+          hideCompare={hideCompareFilter}
+        />
+      )}
+
+      <div className="space-y-6">{children}</div>
+    </div>
+  );
+}
