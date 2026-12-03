@@ -123,3 +123,15 @@ Hygiene audits:
 - Zero `parseFloat` or `Number(...Micros)` in `apps/web/src`
 - Zero raw `fetch(` outside `apps/web/src/core/api`
 - Zero direct platform SDK imports (`googleapis`, `graph.facebook`)
+
+---
+
+## 7. Production SPA Fallback
+
+Because `apps/web` builds to static client-rendered assets via Vite (`apps/web/dist`), configure your static host (Nginx, Caddy, CDN, or NestJS ServeStatic) to rewrite unknown non-asset paths to `/index.html` so direct deep links (`/campaigns/:id`, `/approvals/drafts/:id`, `/builder/:id/edit`) reload cleanly:
+
+```nginx
+location / {
+  try_files $uri $uri/ /index.html;
+}
+```

@@ -158,11 +158,6 @@ export function Sidebar(): React.ReactElement {
                         {openAlerts.data.hasMore ? '+' : ''}
                       </span>
                     )}
-                    {!collapsed && item.phase === 2 && (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold uppercase text-muted-foreground">
-                        P2
-                      </span>
-                    )}
                   </Link>
                 );
 
@@ -172,7 +167,7 @@ export function Sidebar(): React.ReactElement {
                       <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
                       <TooltipContent side="right">
                         {item.label}
-                        {item.phase === 2 ? ' (Phase 2)' : ''}
+                        {item.shortcut ? ` (${item.shortcut})` : ''}
                       </TooltipContent>
                     </Tooltip>
                   );

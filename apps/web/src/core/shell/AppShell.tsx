@@ -4,9 +4,11 @@ import { LiveModeBanner } from './LiveModeBanner';
 import { RightPanelDrawer } from './RightPanelDrawer';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
+import { useGlobalShortcuts } from './useGlobalShortcuts';
 
 export function AppShell({ children }: { children: React.ReactNode }): React.ReactElement {
   const [commandOpen, setCommandOpen] = useState(false);
+  useGlobalShortcuts({ disabled: commandOpen });
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">

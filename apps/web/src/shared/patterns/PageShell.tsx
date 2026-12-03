@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { FilterBar } from './FilterBar';
 
 export function PageShell({
@@ -18,6 +18,10 @@ export function PageShell({
   hideCompareFilter?: boolean;
   children: React.ReactNode;
 }): React.ReactElement {
+  useEffect(() => {
+    document.title = `${title} · AdPilot`;
+  }, [title]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">

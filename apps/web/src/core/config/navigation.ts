@@ -64,6 +64,7 @@ export const NAVIGATION_GROUPS: NavGroupConfig[] = [
         href: '/cross-channel',
         icon: 'git-compare',
         phase: 1,
+        shortcut: 'g c',
         description: 'Blended MER, marginal ROAS, and budget shift simulator',
       },
     ],
@@ -78,6 +79,7 @@ export const NAVIGATION_GROUPS: NavGroupConfig[] = [
         href: '/approvals',
         icon: 'inbox',
         phase: 2,
+        shortcut: 'g a',
         description: 'Unified review queue for drafts and AI agent proposals',
       },
       {
