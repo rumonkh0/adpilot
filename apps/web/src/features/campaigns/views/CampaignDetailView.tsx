@@ -2,6 +2,7 @@ import { ArrowLeft, DollarSign, Pause, Play, SlidersHorizontal } from 'lucide-re
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getPlatformConfig } from '@/core/config/platforms';
+import { EntityAuditHistory } from '@/features/ops';
 import { useGlobalFilters } from '@/core/workspace';
 import { TimeseriesChart, type TimeseriesMetricKey } from '@/shared/charts';
 import {
@@ -338,6 +339,13 @@ export function CampaignDetailView({
           negativeKeywords={campaign.negativeKeywords}
         />
       )}
+
+      <SectionCard
+        title="Audit History"
+        description="Chronological audit log of status changes, budget updates, and guardrail checks for this campaign."
+      >
+        <EntityAuditHistory entityId={campaign.id} />
+      </SectionCard>
 
       <CampaignStatusDialog
         open={statusDialogOpen}

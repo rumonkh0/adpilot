@@ -6,14 +6,7 @@ import { GlobalFilterProvider, RightPanelProvider } from '@/core/workspace';
 import { Skeleton } from '@/shared/ui';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import {
-  AlertsPlaceholderPage,
-  AuditPlaceholderPage,
-  ConnectionsPlaceholderPage,
-  SettingsPlaceholderPage,
-  SyncPlaceholderPage,
-  WebsiteSeoPlaceholderPage,
-} from './pages/Phase2Pages';
+import { WebsiteSeoPlaceholderPage } from './pages/Phase2Pages';
 import { SetupAdminPage } from './pages/SetupAdminPage';
 
 const OverviewView = lazy(() =>
@@ -32,6 +25,21 @@ const BuilderHomeView = lazy(() =>
   import('@/features/builder').then((m) => ({ default: m.BuilderHomeView })),
 );
 const BuilderWizardRoutePage = lazy(() => import('./pages/BuilderWizardRoutePage'));
+const AlertsInboxView = lazy(() =>
+  import('@/features/alerts').then((m) => ({ default: m.AlertsInboxView })),
+);
+const ConnectionsView = lazy(() =>
+  import('@/features/ops').then((m) => ({ default: m.ConnectionsView })),
+);
+const SyncView = lazy(() =>
+  import('@/features/ops').then((m) => ({ default: m.SyncView })),
+);
+const AuditLogView = lazy(() =>
+  import('@/features/ops').then((m) => ({ default: m.AuditLogView })),
+);
+const SettingsView = lazy(() =>
+  import('@/features/ops').then((m) => ({ default: m.SettingsView })),
+);
 
 function RouteSkeleton(): React.ReactElement {
   return (
@@ -81,12 +89,12 @@ export const router = createBrowserRouter([
       { path: 'builder', element: <BuilderHomeView /> },
       { path: 'builder/new', element: <BuilderWizardRoutePage /> },
       { path: 'builder/:id/edit', element: <BuilderWizardRoutePage /> },
-      { path: 'intelligence/alerts', element: <AlertsPlaceholderPage /> },
+      { path: 'intelligence/alerts', element: <AlertsInboxView /> },
       { path: 'intelligence/website', element: <WebsiteSeoPlaceholderPage /> },
-      { path: 'ops/connections', element: <ConnectionsPlaceholderPage /> },
-      { path: 'ops/sync', element: <SyncPlaceholderPage /> },
-      { path: 'ops/audit', element: <AuditPlaceholderPage /> },
-      { path: 'ops/settings', element: <SettingsPlaceholderPage /> },
+      { path: 'ops/connections', element: <ConnectionsView /> },
+      { path: 'ops/sync', element: <SyncView /> },
+      { path: 'ops/audit', element: <AuditLogView /> },
+      { path: 'ops/settings', element: <SettingsView /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

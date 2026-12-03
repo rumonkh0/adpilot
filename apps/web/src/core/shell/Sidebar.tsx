@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { useOpenAlertsBadge } from '@/core/api';
 import { NAVIGATION_GROUPS, type NavItemConfig } from '@/core/config/navigation';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui';
 import { cn } from '@/shared/utils/cn';
@@ -47,6 +48,7 @@ function isNavItemActive(pathname: string, href: string): boolean {
 export function Sidebar(): React.ReactElement {
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const openAlerts = useOpenAlertsBadge();
 
   useEffect(() => {
     const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
@@ -150,6 +152,12 @@ export function Sidebar(): React.ReactElement {
                       />
                       {!collapsed && <span className="truncate">{item.label}</span>}
                     </span>
+                    {!collapsed && item.id === 'alerts' && openAlerts.data && openAlerts.data.count > 0 && (
+                      <span className="rounded-full bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-rose-500">
+                        {openAlerts.data.count}
+                        {openAlerts.data.hasMore ? '+' : ''}
+                      </span>
+                    )}
                     {!collapsed && item.phase === 2 && (
                       <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold uppercase text-muted-foreground">
                         P2

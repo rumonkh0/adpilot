@@ -1,5 +1,6 @@
 import {
   AccountsListResponseSchema,
+  AlertsResponseSchema,
   HealthResponseSchema,
   type AdAccountItem,
   type HealthResponse,
@@ -10,6 +11,7 @@ import { apiClient } from './client';
 export const systemKeys = {
   health: ['system', 'health'] as const,
   accounts: ['system', 'accounts'] as const,
+  openAlertsBadge: ['system', 'open-alerts-badge'] as const,
 };
 
 export function fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
@@ -35,5 +37,24 @@ export function useAdAccounts(enabled = true) {
     queryFn: ({ signal }) => fetchAccounts(signal),
     enabled,
     staleTime: 5 * 60_000,
+  });
+}
+
+export function useOpenAlertsBadge() {
+  return useQuery({
+    queryKey: systemKeys.openAlertsBadge,
+    queryFn: async ({ signal }) => {
+      const res = await apiClient.get(
+        '/alerts',
+        AlertsResponseSchema,
+        { status: 'OPEN', limit: 50 },
+        signal,
+      );
+      return {
+        count: res.data.length,
+        hasMore: res.nextCursor !== null,
+      };
+    },
+    staleTime: 30_000,
   });
 }
