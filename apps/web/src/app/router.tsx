@@ -9,7 +9,6 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import {
   AlertsPlaceholderPage,
   AuditPlaceholderPage,
-  BuilderPlaceholderPage,
   ConnectionsPlaceholderPage,
   SettingsPlaceholderPage,
   SyncPlaceholderPage,
@@ -29,6 +28,10 @@ const ApprovalsInboxView = lazy(() =>
   import('@/features/approvals').then((m) => ({ default: m.ApprovalsInboxView })),
 );
 const DraftRoutePage = lazy(() => import('./pages/DraftRoutePage'));
+const BuilderHomeView = lazy(() =>
+  import('@/features/builder').then((m) => ({ default: m.BuilderHomeView })),
+);
+const BuilderWizardRoutePage = lazy(() => import('./pages/BuilderWizardRoutePage'));
 
 function RouteSkeleton(): React.ReactElement {
   return (
@@ -75,7 +78,9 @@ export const router = createBrowserRouter([
       { path: 'cross-channel', element: <CrossChannelView /> },
       { path: 'approvals', element: <ApprovalsInboxView /> },
       { path: 'approvals/drafts/:id', element: <DraftRoutePage /> },
-      { path: 'builder', element: <BuilderPlaceholderPage /> },
+      { path: 'builder', element: <BuilderHomeView /> },
+      { path: 'builder/new', element: <BuilderWizardRoutePage /> },
+      { path: 'builder/:id/edit', element: <BuilderWizardRoutePage /> },
       { path: 'intelligence/alerts', element: <AlertsPlaceholderPage /> },
       { path: 'intelligence/website', element: <WebsiteSeoPlaceholderPage /> },
       { path: 'ops/connections', element: <ConnectionsPlaceholderPage /> },

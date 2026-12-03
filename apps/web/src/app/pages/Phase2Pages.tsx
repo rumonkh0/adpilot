@@ -1,21 +1,6 @@
 import React from 'react';
 import { PhasePlaceholderView } from '@/shared/patterns';
 
-export function BuilderPlaceholderPage(): React.ReactElement {
-  return (
-    <PhasePlaceholderView
-      title="Ad Builder"
-      description="Create and validate PAUSED-first Google Search and Meta Ads campaigns with live previews."
-      capabilities={[
-        'Multi-step wizard with platform-specific targeting, schedules, and creatives',
-        'Live Google SERP RSA preview and Meta Feed ad preview',
-        'Autosaved versioned drafts with optimistic concurrency checks',
-      ]}
-      endpoints={['POST /drafts', 'PATCH /drafts/:id', 'GET /creatives', 'POST /creatives']}
-    />
-  );
-}
-
 export function AlertsPlaceholderPage(): React.ReactElement {
   return (
     <PhasePlaceholderView

@@ -1,0 +1,203 @@
+import type { DraftKind, Platform } from '@adpilot/shared';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
+import { isApiError, useAdAccounts } from '@/core/api';
+import { EmptyState, ErrorState } from '@/shared/patterns';
+import { Button, Skeleton } from '@/shared/ui';
+import { WizardStepper, type WizardStepMeta } from '../components/WizardStepper';
+import { StepAdsPreview } from '../components/steps/StepAdsPreview';
+import { StepBudgetSchedule } from '../components/steps/StepBudgetSchedule';
+import { StepFoundation } from '../components/steps/StepFoundation';
+import { StepReviewSave } from '../components/steps/StepReviewSave';
+import { StepTargetingDiscovery } from '../components/steps/StepTargetingDiscovery';
+import {
+  createInitialBuilderState,
+  hydrateBuilderStateFromDraft,
+  serializeBuilderStateToPayload,
+  type BuilderState,
+} from '../model';
+import { useBuilderDraft, useCreateDraftMutation, useUpdateDraftMutation } from '../queries';
+
+const STEPS: WizardStepMeta[] = [
+  { id: 1, label: 'Foundation', description: 'Account & naming' },
+  { id: 2, label: 'Budget', description: 'Limits & bidding' },
+  { id: 3, label: 'Targeting', description: 'Audience & keywords' },
+  { id: 4, label: 'Creatives', description: 'Ads & live preview' },
+  { id: 5, label: 'Review', description: 'Save draft' },
+];
+
+export function BuilderWizardView({ draftId }: { draftId?: string }): React.ReactElement {
+  const isEditing = Boolean(draftId);
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const accountsQuery = useAdAccounts();
+  const draftQuery = useBuilderDraft(draftId);
+  const createDraft = useCreateDraftMutation();
+  const updateDraft = useUpdateDraftMutation(draftId ?? '');
+
+  const [step, setStep] = useState(1);
+  const [state, setState] = useState<BuilderState | null>(null);
+
+  const accounts = accountsQuery.data ?? [];
+
+  useEffect(() => {
+    if (state !== null || accounts.length === 0) return;
+
+    if (isEditing) {
+      if (!draftQuery.data) return;
+      const matchedAccount = accounts.find((a) => a.id === draftQuery.data.accountId);
+      setState(
+        hydrateBuilderStateFromDraft(
+          draftQuery.data,
+          matchedAccount?.currency ?? 'USD',
+        ),
+      );
+      return;
+    }
+
+    const reqPlatform = searchParams.get('platform') as Platform | null;
+    const reqKind = (searchParams.get('kind') as DraftKind | null) ?? 'CAMPAIGN';
+    const initialAccount =
+      (reqPlatform ? accounts.find((a) => a.platform === reqPlatform) : undefined) ??
+      accounts[0]!;
+    setState(
+      createInitialBuilderState({
+        accountId: initialAccount.id,
+        platform: initialAccount.platform,
+        currency: initialAccount.currency,
+        kind: reqKind,
+      }),
+    );
+  }, [accounts, draftQuery.data, isEditing, searchParams, state]);
+
+  if (accountsQuery.isLoading || (isEditing && draftQuery.isLoading) || state === null) {
+    if (accountsQuery.isError) {
+      return <ErrorState error={accountsQuery.error} onRetry={() => void accountsQuery.refetch()} />;
+    }
+    if (isEditing && draftQuery.isError) {
+      return <ErrorState error={draftQuery.error} onRetry={() => void draftQuery.refetch()} />;
+    }
+    if (!accountsQuery.isLoading && accounts.length === 0) {
+      return (
+        <EmptyState
+          title="No ad accounts available"
+          description="Connect or sync an ad account before drafting a campaign."
+        />
+      );
+    }
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-12 w-64" />
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-80 w-full" />
+      </div>
+    );
+  }
+
+  const handleSave = async () => {
+    const payload = serializeBuilderStateToPayload(state);
+    try {
+      if (isEditing && draftId && draftQuery.data) {
+        const updated = await updateDraft.mutateAsync({
+          version: draftQuery.data.version,
+          payload,
+        });
+        toast.success('Draft updated and reset to DRAFT for re-validation.');
+        navigate(`/approvals/drafts/${updated.id}`);
+      } else {
+        const created = await createDraft.mutateAsync({
+          accountId: state.accountId,
+          kind: state.kind,
+          payload,
+        });
+        toast.success('Draft saved. Ready for validation & approval.');
+        navigate(`/approvals/drafts/${created.id}`);
+      }
+    } catch (err) {
+      toast.error(isApiError(err) ? `${err.message} (${err.code})` : 'Failed to save draft.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="space-y-1">
+          <Link
+            to="/builder"
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Ad Builder</span>
+          </Link>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {isEditing ? 'Edit Campaign Draft' : 'New Ad Draft Wizard'}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Configure targeting, budget, and creative previews before running validation &amp;
+            guardrails.
+          </p>
+        </div>
+      </div>
+
+      <WizardStepper steps={STEPS} currentStep={step} onStepClick={setStep} />
+
+      {step === 1 && (
+        <StepFoundation
+          state={state}
+          accounts={accounts}
+          isEditing={isEditing}
+          onChange={setState}
+        />
+      )}
+      {step === 2 && <StepBudgetSchedule state={state} onChange={setState} />}
+      {step === 3 && <StepTargetingDiscovery state={state} onChange={setState} />}
+      {step === 4 && <StepAdsPreview state={state} onChange={setState} />}
+      {step === 5 && (
+        <StepReviewSave
+          state={state}
+          isEditing={isEditing}
+          isSaving={createDraft.isPending || updateDraft.isPending}
+          onSave={() => void handleSave()}
+        />
+      )}
+
+      <div className="flex items-center justify-between border-t border-border pt-4">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={step === 1}
+          onClick={() => setStep((s) => Math.max(1, s - 1))}
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Previous
+        </Button>
+
+        {step < 5 ? (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setStep((s) => Math.min(5, s + 1))}
+          >
+            Next Step
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            disabled={createDraft.isPending || updateDraft.isPending}
+            onClick={() => void handleSave()}
+          >
+            {createDraft.isPending || updateDraft.isPending
+              ? 'Saving Draft…'
+              : 'Save Draft & Continue to Approval'}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}

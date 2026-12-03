@@ -230,6 +230,11 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canValidate && isPublishableKind && (
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/builder/${draft.id}/edit`}>Edit in Builder</Link>
+            </Button>
+          )}
           {canValidate && (
             <Button
               type="button"
