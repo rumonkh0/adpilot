@@ -10,21 +10,30 @@ import {
   IngestWebsiteLeadsResponse,
   parseMicros,
   Platform,
+  ProductDto,
+  ProductsListResponse,
   ServerConversionEventItem,
+  UpdateOrderStatusRequest,
+  UpdateOrderStatusResponse,
+  UpsertProductsCogsRequest,
+  UpsertProductsCogsResponse,
   WebsiteLeadDto,
   WebsiteLeadsListResponse,
   WebsiteLeadsQuery,
 } from '@adpilot/shared';
 import { Inject, Injectable } from '@nestjs/common';
-import { WebsiteLead } from '@prisma/client';
+import { Product, WebsiteLead } from '@prisma/client';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { normalizeAndHashEmail, normalizeAndHashPhone } from '../../common/crypto/pii-hash';
+import { NotFoundError } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
+import { computeGrossProfitMicros } from '../analytics/analytics.math';
 import { AuditService } from '../audit/audit.service';
 import { PlatformOpsService } from '../platform-ops/platform-ops.service';
 import {
   CustomerUpsertRecord,
   IngestionRepository,
+  OrderItemInsertRecord,
   OrderUpsertRecord,
   TouchpointInsertRecord,
   WebsiteLeadUpsertRecord,
@@ -231,6 +240,15 @@ export class IngestionService {
     );
 
     const campaignMaps = await this.repo.findCampaignMaps();
+    const skus = Array.from(
+      new Set(
+        body.orders.flatMap((o) => (o.items ?? []).map((li) => li.sku)),
+      ),
+    );
+    const products = await this.repo.findProductsBySkus(skus);
+    const productBySku = new Map(products.map((p) => [p.sku, p]));
+    const defaultCogsPctBigInt = BigInt(Math.round(this.envConfig.DEFAULT_COGS_PCT));
+
     const customerMap = new Map<string, CustomerUpsertRecord>();
     const orderMap = new Map<string, OrderUpsertRecord>();
     const earliestByCustomerExt = new Map<string, Date>();
@@ -291,12 +309,96 @@ export class IngestionService {
         campaignMaps,
       );
 
+      const status = item.status ?? 'COMPLETED';
+      const discountMicros = item.discountMicros ? parseMicros(item.discountMicros) : 0n;
+      const shippingChargedMicros = item.shippingChargedMicros
+        ? parseMicros(item.shippingChargedMicros)
+        : 0n;
+      const taxMicros = item.taxMicros ? parseMicros(item.taxMicros) : 0n;
+      const refundedMicros = item.refundedMicros ? parseMicros(item.refundedMicros) : 0n;
+      const suppliedRevenueMicros = parseMicros(item.revenueMicros);
+      const grossRevenueMicros = item.grossRevenueMicros
+        ? parseMicros(item.grossRevenueMicros)
+        : suppliedRevenueMicros + discountMicros;
+      const rawNet = item.grossRevenueMicros
+        ? grossRevenueMicros - discountMicros + shippingChargedMicros - refundedMicros
+        : suppliedRevenueMicros - refundedMicros;
+      const netRevenueMicros = rawNet < 0n ? 0n : rawNet;
+
+      let lineEstimatedCogs = false;
+      const resolvedItems: OrderItemInsertRecord[] = (item.items ?? []).map((li) => {
+        const product = productBySku.get(li.sku);
+        const unitPriceMicros = parseMicros(li.unitPriceMicros);
+        const liDiscountMicros = li.discountMicros ? parseMicros(li.discountMicros) : 0n;
+        const rawLineNet = unitPriceMicros * BigInt(li.quantity) - liDiscountMicros;
+        const lineNetMicros = rawLineNet < 0n ? 0n : rawLineNet;
+
+        let unitCogsMicros: bigint;
+        if (li.unitCogsMicros !== undefined) {
+          unitCogsMicros = parseMicros(li.unitCogsMicros);
+        } else if (product) {
+          unitCogsMicros = product.unitCogsMicros;
+        } else {
+          unitCogsMicros = (unitPriceMicros * defaultCogsPctBigInt) / 100n;
+          lineEstimatedCogs = true;
+        }
+
+        return {
+          productId: product?.id ?? null,
+          sku: li.sku,
+          name: li.name,
+          quantity: li.quantity,
+          unitPriceMicros,
+          unitCogsMicros,
+          discountMicros: liDiscountMicros,
+          lineNetMicros,
+          lineCogsMicros: unitCogsMicros * BigInt(li.quantity),
+        };
+      });
+
+      let cogsMicros: bigint;
+      let isEstimatedCogs = false;
+      if (item.cogsMicros !== undefined) {
+        cogsMicros = parseMicros(item.cogsMicros);
+      } else if (resolvedItems.length > 0) {
+        cogsMicros = resolvedItems.reduce((acc, li) => acc + li.lineCogsMicros, 0n);
+        isEstimatedCogs = lineEstimatedCogs;
+      } else {
+        cogsMicros = (netRevenueMicros * defaultCogsPctBigInt) / 100n;
+        isEstimatedCogs = true;
+      }
+
+      const shippingCostMicros = item.shippingCostMicros
+        ? parseMicros(item.shippingCostMicros)
+        : 0n;
+      const paymentFeeMicros = item.paymentFeeMicros ? parseMicros(item.paymentFeeMicros) : 0n;
+      const grossProfitMicros =
+        status === 'CANCELLED' || status === 'FAILED'
+          ? 0n
+          : computeGrossProfitMicros(
+              netRevenueMicros,
+              cogsMicros,
+              shippingCostMicros,
+              paymentFeeMicros,
+            );
+
       orderMap.set(item.externalId, {
         externalId: item.externalId,
         customerExternalId: resolvedCustomerExtId,
         orderedAt: orderedAtDate,
-        revenueMicros: parseMicros(item.revenueMicros),
+        status,
+        grossRevenueMicros,
+        discountMicros,
+        shippingChargedMicros,
+        taxMicros,
+        refundedMicros,
+        revenueMicros: netRevenueMicros,
         currency: item.currency,
+        cogsMicros,
+        isEstimatedCogs,
+        shippingCostMicros,
+        paymentFeeMicros,
+        grossProfitMicros,
         isNewCustomer: computedIsNew,
         utmSource: item.utmSource ?? null,
         utmMedium: item.utmMedium ?? null,
@@ -306,15 +408,17 @@ export class IngestionService {
         gclid: item.gclid ?? null,
         fbclid: item.fbclid ?? null,
         landingPage: item.landingPage ?? null,
+        items: resolvedItems,
         touchpoints,
       });
 
-      if (body.forwardConversions?.enabled) {
+      const isRecognizedStatus = status === 'COMPLETED' || status === 'PROCESSING';
+      if (body.forwardConversions?.enabled && isRecognizedStatus) {
         const evt = this.buildForwardEvent({
           eventId: `order:${item.externalId}`,
           eventName: 'Purchase',
           eventTime: item.orderedAt,
-          valueMicros: item.revenueMicros,
+          valueMicros: netRevenueMicros.toString(),
           currency: item.currency,
           orderId: item.externalId,
           gclid: item.gclid,
@@ -502,4 +606,132 @@ export class IngestionService {
       nextCursor,
     };
   }
+
+  async updateOrderStatus(
+    externalId: string,
+    body: UpdateOrderStatusRequest,
+    ctx: RequestContext,
+  ): Promise<UpdateOrderStatusResponse> {
+    const existing = await this.repo.findOrderByExternalId(externalId);
+    if (!existing) {
+      throw new NotFoundError(`Order ${externalId} was not found.`);
+    }
+
+    const baseGross =
+      existing.grossRevenueMicros > 0n
+        ? existing.grossRevenueMicros
+        : existing.revenueMicros + existing.refundedMicros;
+    const refundedMicros =
+      body.refundedMicros !== undefined
+        ? parseMicros(body.refundedMicros)
+        : body.status === 'REFUNDED'
+          ? baseGross - existing.discountMicros + existing.shippingChargedMicros
+          : existing.refundedMicros;
+
+    const rawNet = baseGross - existing.discountMicros + existing.shippingChargedMicros - refundedMicros;
+    const revenueMicros =
+      body.status === 'CANCELLED' || body.status === 'FAILED'
+        ? 0n
+        : rawNet < 0n
+          ? 0n
+          : rawNet;
+    const grossProfitMicros =
+      body.status === 'CANCELLED' || body.status === 'FAILED'
+        ? 0n
+        : computeGrossProfitMicros(
+            revenueMicros,
+            existing.cogsMicros,
+            existing.shippingCostMicros,
+            existing.paymentFeeMicros,
+          );
+
+    const updated = await this.repo.updateOrderStatus({
+      externalId,
+      status: body.status,
+      refundedMicros: refundedMicros < 0n ? 0n : refundedMicros,
+      revenueMicros,
+      grossProfitMicros,
+    });
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      actorUserId: ctx.actorUserId ?? null,
+      action: 'webhook.order_status_update',
+      entityType: 'ORDER',
+      entityId: updated.id,
+      platform: null,
+      mode: this.dbMode,
+      outcome: 'SUCCESS',
+      before: {
+        status: existing.status,
+        revenueMicros: existing.revenueMicros.toString(),
+        refundedMicros: existing.refundedMicros.toString(),
+      },
+      after: {
+        status: updated.status,
+        revenueMicros: updated.revenueMicros.toString(),
+        refundedMicros: updated.refundedMicros.toString(),
+        grossProfitMicros: updated.grossProfitMicros.toString(),
+        reason: body.reason ?? null,
+      },
+    });
+
+    return {
+      externalId: updated.externalId,
+      status: updated.status,
+      revenueMicros: updated.revenueMicros.toString(),
+      refundedMicros: updated.refundedMicros.toString(),
+      grossProfitMicros: updated.grossProfitMicros.toString(),
+    };
+  }
+
+  async listProducts(): Promise<ProductsListResponse> {
+    const products = await this.repo.listProducts();
+    return {
+      data: products.map(mapProductDto),
+    };
+  }
+
+  async upsertProductsCogs(
+    body: UpsertProductsCogsRequest,
+    ctx: RequestContext,
+  ): Promise<UpsertProductsCogsResponse> {
+    const saved = await this.repo.upsertProductsCogs(body.products);
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      actorUserId: ctx.actorUserId ?? null,
+      action: 'products.cogs_upsert',
+      entityType: 'PRODUCT',
+      entityId: null,
+      platform: null,
+      mode: this.dbMode,
+      outcome: 'SUCCESS',
+      after: {
+        upserted: saved.length,
+        skus: saved.map((p) => p.sku).slice(0, 50),
+      },
+    });
+
+    return {
+      upserted: saved.length,
+      products: saved.map(mapProductDto),
+    };
+  }
+}
+
+function mapProductDto(p: Product): ProductDto {
+  return {
+    id: p.id,
+    sku: p.sku,
+    name: p.name,
+    currency: p.currency,
+    priceMicros: p.priceMicros.toString(),
+    unitCogsMicros: p.unitCogsMicros.toString(),
+    isActive: p.isActive,
+    createdAt: p.createdAt.toISOString(),
+    updatedAt: p.updatedAt.toISOString(),
+  };
 }

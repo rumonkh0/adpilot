@@ -92,6 +92,14 @@ describe('Analytics, Alerts & Annotations API (e2e + planted stories)', () => {
     expect(parsed.deltaPct).toBeDefined();
     expect(parsed.sparklines.costMicros.length).toBe(30);
     expect(parsed.topCampaigns.length).toBeGreaterThan(0);
+    expect(BigInt(parsed.totals.cpmMicros)).toBeGreaterThan(0n);
+    expect(parsed.byPlatform[0]?.cpmMicros).toBeDefined();
+    expect(parsed.unitEconomics.validOrders).toBeGreaterThan(100);
+    expect(parsed.unitEconomics.cancelledOrders).toBeGreaterThan(0);
+    expect(parsed.unitEconomics.refundedOrders).toBeGreaterThan(0);
+    expect(BigInt(parsed.unitEconomics.aovMicros)).toBeGreaterThan(0n);
+    expect(BigInt(parsed.unitEconomics.grossProfitMicros)).toBeGreaterThan(0n);
+    expect(parsed.unitEconomics.poas).toBeGreaterThan(0);
   });
 
   it('GET /analytics/timeseries returns daily series, previousSeries, and annotations', async () => {
@@ -170,6 +178,9 @@ describe('Analytics, Alerts & Annotations API (e2e + planted stories)', () => {
     expect(BigInt(parsed.summary.wastedCostMicros)).toBeGreaterThan(500_000_000n);
     expect(parsed.data[0]?.isWaste).toBe(true);
     expect(parsed.data[0]?.suggestedNegative).not.toBeNull();
+    expect(parsed.currency).toBe('USD');
+    expect(BigInt(parsed.data[0]!.cpmMicros)).toBeGreaterThan(0n);
+    expect(BigInt(parsed.data[0]!.cpcMicros)).toBeGreaterThan(0n);
 
     const metaRes = await request(app.getHttpServer())
       .get(`/api/v1/analytics/search-terms?from=${from}&to=${to}&platform=META`)
@@ -239,6 +250,10 @@ describe('Analytics, Alerts & Annotations API (e2e + planted stories)', () => {
     expect(BigInt(parsed.blended.spendMicros)).toBeGreaterThan(0n);
     expect(parsed.blended.mer).toBeGreaterThan(1.0);
     expect(parsed.blended.newCustomers).toBeGreaterThan(100);
+    expect(parsed.unitEconomics.validOrders).toBeGreaterThan(100);
+    expect(parsed.unitEconomics.cancelledOrders).toBeGreaterThan(0);
+    expect(BigInt(parsed.unitEconomics.aovMicros)).toBeGreaterThan(0n);
+    expect(parsed.unitEconomics.poas).toBeGreaterThan(0);
     expect(parsed.marginal.length).toBeGreaterThanOrEqual(10);
 
     const trackingBroken = parsed.discrepancies.find(
@@ -276,6 +291,9 @@ describe('Analytics, Alerts & Annotations API (e2e + planted stories)', () => {
     const attrParsed = AttributionResponseSchema.parse(attrRes.body);
     expect(attrParsed.channels.length).toBeGreaterThanOrEqual(3);
     expect(attrParsed.topPaths.length).toBeGreaterThan(0);
+    expect(attrParsed.channels[0]?.grossProfitMicros).toBeDefined();
+    const googleCh = attrParsed.channels.find((c) => c.platform === 'GOOGLE');
+    expect(googleCh?.poas).not.toBeNull();
   });
 
   it('Alerts detection & deduplication + Annotations CRUD work end to end', async () => {

@@ -12,6 +12,7 @@ import {
   CreativeType,
   EntityStatus as PrismaEntityStatus,
   EntityType as PrismaEntityType,
+  ExchangeRate,
   Keyword,
   MetricBreakdown,
   MetricDaily,
@@ -291,5 +292,11 @@ export class AnalyticsRepository {
       this.prisma.alert.count({ where: { status: 'OPEN', severity: 'CRITICAL' } }),
     ]);
     return { open, critical };
+  }
+
+  async findExchangeRates(): Promise<ExchangeRate[]> {
+    return this.prisma.exchangeRate.findMany({
+      orderBy: [{ fromCurrency: 'asc' }, { toCurrency: 'asc' }],
+    });
   }
 }

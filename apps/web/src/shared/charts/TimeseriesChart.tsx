@@ -31,6 +31,8 @@ export type TimeseriesMetricKey =
   | 'roas'
   | 'clicks'
   | 'ctr'
+  | 'cpcMicros'
+  | 'cpmMicros'
   | 'cpaMicros';
 
 type TimeseriesPoint = TimeseriesResponse['series'][number];
@@ -54,6 +56,10 @@ function pointMetricToChartNumber(point: TimeseriesPoint, metric: TimeseriesMetr
       return microsToChartNumber(point.costMicros);
     case 'conversionValueMicros':
       return microsToChartNumber(point.conversionValueMicros);
+    case 'cpcMicros':
+      return microsToChartNumber(point.cpcMicros);
+    case 'cpmMicros':
+      return microsToChartNumber(point.cpmMicros);
     case 'cpaMicros':
       return microsToChartNumber(point.cpaMicros);
     case 'conversions':
@@ -77,6 +83,10 @@ function formatPointMetric(
       return fmtMoney(point.costMicros, currency);
     case 'conversionValueMicros':
       return fmtMoney(point.conversionValueMicros, currency);
+    case 'cpcMicros':
+      return fmtMoney(point.cpcMicros, currency);
+    case 'cpmMicros':
+      return fmtMoney(point.cpmMicros, currency);
     case 'cpaMicros':
       return fmtMoney(point.cpaMicros, currency);
     case 'conversions':
@@ -187,7 +197,13 @@ export function TimeseriesChart({
           tickFormatter={(val: number) => {
             if (metric === 'ctr') return `${val.toFixed(1)}%`;
             if (metric === 'roas') return `${val.toFixed(1)}x`;
-            if (metric === 'costMicros' || metric === 'conversionValueMicros' || metric === 'cpaMicros') {
+            if (
+              metric === 'costMicros' ||
+              metric === 'conversionValueMicros' ||
+              metric === 'cpcMicros' ||
+              metric === 'cpmMicros' ||
+              metric === 'cpaMicros'
+            ) {
               const approxMicros = BigInt(Math.round(val * 1_000_000));
               return fmtMoneyCompact(approxMicros, currency).replace(`${currency} `, '');
             }

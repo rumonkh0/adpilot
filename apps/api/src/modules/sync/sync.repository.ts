@@ -20,6 +20,7 @@ import {
   CustomerDomain,
   MetricRow,
   OrderDomain,
+  ProductDomain,
   QualityRow,
   SearchTermRow,
 } from '../../domain';
@@ -950,14 +951,43 @@ export class SyncRepository {
   }
 
   /**
-   * Idempotently bulk-upserts first-party customers, orders, touchpoints, and annotations for DEMO mode.
+   * Idempotently bulk-upserts first-party products, customers, orders, line items, touchpoints, and annotations for DEMO mode.
    */
   async bulkUpsertBusinessData(
     customers: readonly CustomerDomain[],
     orders: readonly OrderDomain[],
     annotations: readonly AnnotationDomain[],
+    products: readonly ProductDomain[] = [],
     batchSize = DEFAULT_BATCH_SIZE,
   ): Promise<{ customers: number; orders: number; touchpoints: number; annotations: number }> {
+    if (products.length > 0) {
+      const productValues = products.map(
+        (p) => Prisma.sql`(
+          ${randomUUID()}, ${p.sku}, ${p.name}, ${p.currency},
+          ${p.priceMicros}::int8, ${p.unitCogsMicros}::int8, ${p.isActive}::boolean,
+          NOW(), NOW()
+        )`,
+      );
+      await this.prisma.$executeRaw`
+        INSERT INTO "products" (
+          "id", "sku", "name", "currency", "priceMicros", "unitCogsMicros", "isActive", "createdAt", "updatedAt"
+        )
+        VALUES ${Prisma.join(productValues)}
+        ON CONFLICT ("sku")
+        DO UPDATE SET
+          "name" = EXCLUDED."name",
+          "currency" = EXCLUDED."currency",
+          "priceMicros" = EXCLUDED."priceMicros",
+          "unitCogsMicros" = EXCLUDED."unitCogsMicros",
+          "isActive" = EXCLUDED."isActive",
+          "updatedAt" = NOW()
+      `;
+    }
+
+    const dbProducts = await this.prisma.product.findMany({
+      select: { id: true, sku: true },
+    });
+    const productIdMap = new Map(dbProducts.map((p) => [p.sku, p.id]));
     for (const batch of chunkArray(customers, batchSize)) {
       const values = batch.map(
         (c) => Prisma.sql`(
@@ -1001,8 +1031,11 @@ export class SyncRepository {
         orderValues.push(
           Prisma.sql`(
             ${randomUUID()}, ${o.externalId}, ${customerId}, ${o.orderedAt}::timestamptz,
-            ${o.revenueMicros}::int8, ${o.currency}, ${o.isNewCustomer}::boolean,
-            ${o.utmSource ?? null}, ${o.utmCampaign ?? null}
+            ${o.status}::"OrderStatus", ${o.grossRevenueMicros}::int8, ${o.discountMicros}::int8,
+            ${o.shippingChargedMicros}::int8, ${o.taxMicros}::int8, ${o.refundedMicros}::int8,
+            ${o.revenueMicros}::int8, ${o.currency}, ${o.cogsMicros}::int8, ${o.isEstimatedCogs}::boolean,
+            ${o.shippingCostMicros}::int8, ${o.paymentFeeMicros}::int8, ${o.grossProfitMicros}::int8,
+            ${o.isNewCustomer}::boolean, ${o.utmSource ?? null}, ${o.utmCampaign ?? null}
           )`,
         );
       }
@@ -1012,14 +1045,29 @@ export class SyncRepository {
       await this.prisma.$executeRaw`
         INSERT INTO "orders" (
           "id", "externalId", "customerId", "orderedAt",
-          "revenueMicros", "currency", "isNewCustomer", "utmSource", "utmCampaign"
+          "status", "grossRevenueMicros", "discountMicros",
+          "shippingChargedMicros", "taxMicros", "refundedMicros",
+          "revenueMicros", "currency", "cogsMicros", "isEstimatedCogs",
+          "shippingCostMicros", "paymentFeeMicros", "grossProfitMicros",
+          "isNewCustomer", "utmSource", "utmCampaign"
         )
         VALUES ${Prisma.join(orderValues)}
         ON CONFLICT ("externalId")
         DO UPDATE SET
           "orderedAt" = EXCLUDED."orderedAt",
+          "status" = EXCLUDED."status",
+          "grossRevenueMicros" = EXCLUDED."grossRevenueMicros",
+          "discountMicros" = EXCLUDED."discountMicros",
+          "shippingChargedMicros" = EXCLUDED."shippingChargedMicros",
+          "taxMicros" = EXCLUDED."taxMicros",
+          "refundedMicros" = EXCLUDED."refundedMicros",
           "revenueMicros" = EXCLUDED."revenueMicros",
           "currency" = EXCLUDED."currency",
+          "cogsMicros" = EXCLUDED."cogsMicros",
+          "isEstimatedCogs" = EXCLUDED."isEstimatedCogs",
+          "shippingCostMicros" = EXCLUDED."shippingCostMicros",
+          "paymentFeeMicros" = EXCLUDED."paymentFeeMicros",
+          "grossProfitMicros" = EXCLUDED."grossProfitMicros",
           "isNewCustomer" = EXCLUDED."isNewCustomer",
           "utmSource" = EXCLUDED."utmSource",
           "utmCampaign" = EXCLUDED."utmCampaign"
@@ -1034,6 +1082,7 @@ export class SyncRepository {
       const savedOrderIds = savedOrders.map((o) => o.id);
 
       const tpValues: Prisma.Sql[] = [];
+      const orderItemValues: Prisma.Sql[] = [];
       for (const o of batch) {
         const orderId = orderIdMap.get(o.externalId);
         if (!orderId) continue;
@@ -1049,11 +1098,24 @@ export class SyncRepository {
             )`,
           );
         }
+        for (const li of o.items) {
+          orderItemValues.push(
+            Prisma.sql`(
+              ${randomUUID()}, ${orderId}, ${productIdMap.get(li.sku) ?? null},
+              ${li.sku}, ${li.name}, ${li.quantity}::int4,
+              ${li.unitPriceMicros}::int8, ${li.unitCogsMicros}::int8,
+              ${li.discountMicros}::int8, ${li.lineNetMicros}::int8, ${li.lineCogsMicros}::int8
+            )`,
+          );
+        }
       }
 
       await this.prisma.$transaction(async (tx) => {
         if (savedOrderIds.length > 0) {
           await tx.touchPoint.deleteMany({
+            where: { orderId: { in: savedOrderIds } },
+          });
+          await tx.orderItem.deleteMany({
             where: { orderId: { in: savedOrderIds } },
           });
         }
@@ -1064,6 +1126,16 @@ export class SyncRepository {
               "touchType", "touchedAt", "position"
             )
             VALUES ${Prisma.join(tpValues)}
+          `;
+        }
+        if (orderItemValues.length > 0) {
+          await tx.$executeRaw`
+            INSERT INTO "order_items" (
+              "id", "orderId", "productId", "sku", "name",
+              "quantity", "unitPriceMicros", "unitCogsMicros",
+              "discountMicros", "lineNetMicros", "lineCogsMicros"
+            )
+            VALUES ${Prisma.join(orderItemValues)}
           `;
         }
       });

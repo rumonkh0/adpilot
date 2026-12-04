@@ -26,20 +26,30 @@ import {
   SearchTermsResponse,
   TimeseriesQuery,
   TimeseriesResponse,
+  UnitEconomicsSummary,
 } from '@adpilot/shared';
-import { Injectable } from '@nestjs/common';
-import { CreativeType, MetricDaily } from '@prisma/client';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { CreativeType, MetricDaily, Order } from '@prisma/client';
 import { supportsCapability } from '../../adapters/platform-capabilities';
+import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
 import { CurrencyMismatchError, NotSupportedError } from '../../common/errors/adpilot.error';
 import {
+  compareBigIntDesc,
+  computeAovMicros,
   computeBigIntDeltaPct,
   computeCpaMicros,
   computeCpcMicros,
+  computeCpmMicros,
   computeCtr,
   computeDeltaPct,
+  computeGrossProfitMicros,
   computeLinearSlope,
+  computeMarginPct,
+  computeNetProfitMicros,
+  computePoas,
   computeRoas,
+  convertMicrosFx,
   fitDiminishingReturnsCurve,
   roundTo,
   suggestNegativeKeyword,
@@ -94,12 +104,16 @@ function createEmptyAgg(): AggregatedMetric {
   };
 }
 
-function accumulateMetric(agg: AggregatedMetric, row: MetricDaily): void {
-  agg.costMicros += row.costMicros;
+function accumulateMetric(
+  agg: AggregatedMetric,
+  row: MetricDaily,
+  toWorkspace: (amount: bigint, srcCurrency?: string) => bigint = (v) => v,
+): void {
+  agg.costMicros += toWorkspace(row.costMicros, row.currency);
   agg.impressions += row.impressions;
   agg.clicks += row.clicks;
   agg.conversions += Number(row.conversions);
-  agg.conversionValueMicros += row.conversionValueMicros;
+  agg.conversionValueMicros += toWorkspace(row.conversionValueMicros, row.currency);
 
   agg.videoViews3s += row.videoViews3s ?? 0;
   agg.thruPlays += row.thruPlays ?? 0;
@@ -134,7 +148,10 @@ function daysInclusive(from: string, to: string): number {
 
 @Injectable()
 export class AnalyticsService {
-  constructor(private readonly repo: AnalyticsRepository) {}
+  constructor(
+    private readonly repo: AnalyticsRepository,
+    @Optional() @Inject(APP_ENV_CONFIG) private readonly envConfig?: AppEnvConfig,
+  ) {}
 
   private async resolvePeriod(
     filter: BaseAnalyticsFilter,
@@ -156,26 +173,185 @@ export class AnalyticsService {
     return { from, to, prevFrom, prevTo };
   }
 
+  private async resolveCurrencyAndFx(
+    filter: MetricScopeFilter,
+    extraCurrencies: readonly string[] = [],
+  ): Promise<{
+    currency: string;
+    accountCurrencyById: Map<string, string>;
+    toWorkspace: (amountMicros: bigint, srcCurrency?: string) => bigint;
+  }> {
+    const accounts = await this.repo.findAccounts(filter);
+    const accountCurrencyById = new Map(accounts.map((a) => [a.id, a.currency]));
+    const currencies = new Set<string>([...accounts.map((a) => a.currency), ...extraCurrencies]);
+
+    if (currencies.size <= 1) {
+      const single =
+        currencies.values().next().value ?? this.envConfig?.WORKSPACE_CURRENCY ?? 'USD';
+      return {
+        currency: single,
+        accountCurrencyById,
+        toWorkspace: (amountMicros) => amountMicros,
+      };
+    }
+
+    const targetCurrency = this.envConfig?.WORKSPACE_CURRENCY ?? 'USD';
+    const rates = await this.repo.findExchangeRates();
+    const rateMap = new Map<string, bigint>();
+    for (const r of rates) {
+      rateMap.set(`${r.fromCurrency}->${r.toCurrency}`, r.rateMicros);
+    }
+
+    const factorByCurrency = new Map<string, bigint>();
+    const missing: string[] = [];
+    for (const cur of currencies) {
+      if (cur === targetCurrency) {
+        factorByCurrency.set(cur, 1_000_000n);
+        continue;
+      }
+      const direct = rateMap.get(`${cur}->${targetCurrency}`);
+      if (direct && direct > 0n) {
+        factorByCurrency.set(cur, direct);
+        continue;
+      }
+      const reverse = rateMap.get(`${targetCurrency}->${cur}`);
+      if (reverse && reverse > 0n) {
+        factorByCurrency.set(cur, (1_000_000n * 1_000_000n) / reverse);
+        continue;
+      }
+      missing.push(cur);
+    }
+
+    if (missing.length > 0) {
+      throw new CurrencyMismatchError(
+        `Cannot aggregate across multiple currencies without exchange rates to ${targetCurrency}: ${missing.join(', ')}.`,
+        { currencies: Array.from(currencies), targetCurrency, missing },
+      );
+    }
+
+    return {
+      currency: targetCurrency,
+      accountCurrencyById,
+      toWorkspace: (amountMicros: bigint, srcCurrency?: string) => {
+        if (!srcCurrency || srcCurrency === targetCurrency) return amountMicros;
+        return convertMicrosFx(amountMicros, factorByCurrency.get(srcCurrency) ?? 1_000_000n);
+      },
+    };
+  }
+
   private async assertSingleCurrency(
     filter: MetricScopeFilter,
     extraCurrencies: readonly string[] = [],
   ): Promise<string> {
-    const accounts = await this.repo.findAccounts(filter);
-    const currencies = new Set<string>([...accounts.map((a) => a.currency), ...extraCurrencies]);
-    if (currencies.size > 1) {
-      throw new CurrencyMismatchError(
-        `Cannot aggregate across multiple currencies in MVP: ${Array.from(currencies).join(', ')}.`,
-        { currencies: Array.from(currencies) },
-      );
+    const resolved = await this.resolveCurrencyAndFx(filter, extraCurrencies);
+    return resolved.currency;
+  }
+
+  private computeUnitEconomics(
+    orders: readonly Order[],
+    adSpendMicros: bigint,
+    toWorkspace: (amountMicros: bigint, srcCurrency?: string) => bigint,
+  ): UnitEconomicsSummary {
+    let validOrders = 0;
+    let cancelledOrders = 0;
+    let refundedOrders = 0;
+    let grossRevenueMicros = 0n;
+    let discountMicros = 0n;
+    let shippingChargedMicros = 0n;
+    let refundedMicros = 0n;
+    let netRevenueMicros = 0n;
+    let cogsMicros = 0n;
+    let shippingCostMicros = 0n;
+    let paymentFeeMicros = 0n;
+    let newCustomers = 0;
+    let hasEstimatedCogs = false;
+
+    for (const o of orders) {
+      const fx = (val: bigint) => toWorkspace(val, o.currency);
+      if (o.status === 'CANCELLED' || o.status === 'FAILED') {
+        cancelledOrders += 1;
+        continue;
+      }
+      if (o.status === 'REFUNDED') {
+        refundedOrders += 1;
+        const orderGross =
+          o.grossRevenueMicros > 0n
+            ? o.grossRevenueMicros
+            : o.revenueMicros + o.discountMicros + o.refundedMicros;
+        grossRevenueMicros += fx(orderGross);
+        discountMicros += fx(o.discountMicros);
+        shippingChargedMicros += fx(o.shippingChargedMicros);
+        refundedMicros += fx(o.refundedMicros);
+        continue;
+      }
+
+      // COMPLETED or PROCESSING -> recognized order
+      validOrders += 1;
+      const orderGross =
+        o.grossRevenueMicros > 0n ? o.grossRevenueMicros : o.revenueMicros + o.discountMicros;
+      grossRevenueMicros += fx(orderGross);
+      discountMicros += fx(o.discountMicros);
+      shippingChargedMicros += fx(o.shippingChargedMicros);
+      refundedMicros += fx(o.refundedMicros);
+      netRevenueMicros += fx(o.revenueMicros);
+      cogsMicros += fx(o.cogsMicros);
+      shippingCostMicros += fx(o.shippingCostMicros);
+      paymentFeeMicros += fx(o.paymentFeeMicros);
+      if (o.isNewCustomer) newCustomers += 1;
+      if (o.isEstimatedCogs) hasEstimatedCogs = true;
     }
-    return currencies.values().next().value ?? 'USD';
+
+    const totalPlacedOrders = orders.length;
+    const cancellationRatePct =
+      totalPlacedOrders > 0
+        ? roundTo(((cancelledOrders + refundedOrders) / totalPlacedOrders) * 100, 1)
+        : 0;
+
+    const grossProfitMicros = computeGrossProfitMicros(
+      netRevenueMicros,
+      cogsMicros,
+      shippingCostMicros,
+      paymentFeeMicros,
+    );
+    const netProfitMicros = computeNetProfitMicros(grossProfitMicros, adSpendMicros);
+    const aovMicros = computeAovMicros(netRevenueMicros, validOrders);
+    const grossMarginPct = computeMarginPct(grossProfitMicros, netRevenueMicros);
+    const netMarginPct = computeMarginPct(netProfitMicros, netRevenueMicros);
+    const mer = computeRoas(netRevenueMicros, adSpendMicros);
+    const poas = computePoas(grossProfitMicros, adSpendMicros);
+    const ncacMicros = newCustomers > 0 ? adSpendMicros / BigInt(newCustomers) : 0n;
+
+    return {
+      validOrders,
+      cancelledOrders,
+      refundedOrders,
+      cancellationRatePct,
+      grossRevenueMicros: grossRevenueMicros.toString(),
+      discountMicros: discountMicros.toString(),
+      shippingChargedMicros: shippingChargedMicros.toString(),
+      refundedMicros: refundedMicros.toString(),
+      netRevenueMicros: netRevenueMicros.toString(),
+      cogsMicros: cogsMicros.toString(),
+      shippingCostMicros: shippingCostMicros.toString(),
+      paymentFeeMicros: paymentFeeMicros.toString(),
+      grossProfitMicros: grossProfitMicros.toString(),
+      adSpendMicros: adSpendMicros.toString(),
+      netProfitMicros: netProfitMicros.toString(),
+      aovMicros: aovMicros.toString(),
+      grossMarginPct,
+      netMarginPct,
+      mer,
+      poas,
+      newCustomers,
+      ncacMicros: ncacMicros.toString(),
+      hasEstimatedCogs,
+    };
   }
 
   async getOverview(query: BaseAnalyticsFilter): Promise<OverviewResponse> {
-    const currency = await this.assertSingleCurrency(query);
     const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
 
-    const [currentRows, prevRows, campaigns, alerts] = await Promise.all([
+    const [currentRows, prevRows, campaigns, alerts, orders] = await Promise.all([
       this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
       query.compareTo === 'previous'
         ? this.repo.findMetricDailyRows({
@@ -187,7 +363,14 @@ export class AnalyticsService {
         : Promise.resolve([]),
       this.repo.findCampaigns(query),
       this.repo.countOpenAlerts(),
+      this.repo.findOrdersWithTouchpoints(from, to),
     ]);
+
+    const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
+    const { currency, accountCurrencyById, toWorkspace } = await this.resolveCurrencyAndFx(
+      query,
+      orderCurrencies,
+    );
 
     const totals = createEmptyAgg();
     const byPlatformMap = new Map<Platform, AggregatedMetric>();
@@ -196,24 +379,24 @@ export class AnalyticsService {
     const byCampaign = new Map<string, AggregatedMetric>();
 
     for (const row of currentRows) {
-      accumulateMetric(totals, row);
+      accumulateMetric(totals, row, toWorkspace);
 
       const platAgg = byPlatformMap.get(row.platform) ?? createEmptyAgg();
-      accumulateMetric(platAgg, row);
+      accumulateMetric(platAgg, row, toWorkspace);
       byPlatformMap.set(row.platform, platAgg);
 
       const dateStr = formatIsoDateUtc(row.date);
-      byDateCost.set(dateStr, (byDateCost.get(dateStr) ?? 0n) + row.costMicros);
+      byDateCost.set(dateStr, (byDateCost.get(dateStr) ?? 0n) + toWorkspace(row.costMicros, row.currency));
       byDateConv.set(dateStr, (byDateConv.get(dateStr) ?? 0) + Number(row.conversions));
 
       const cmpAgg = byCampaign.get(row.entityId) ?? createEmptyAgg();
-      accumulateMetric(cmpAgg, row);
+      accumulateMetric(cmpAgg, row, toWorkspace);
       byCampaign.set(row.entityId, cmpAgg);
     }
 
     const prevTotals = createEmptyAgg();
     for (const row of prevRows) {
-      accumulateMetric(prevTotals, row);
+      accumulateMetric(prevTotals, row, toWorkspace);
     }
 
     const curRoas = computeRoas(totals.conversionValueMicros, totals.costMicros);
@@ -225,7 +408,10 @@ export class AnalyticsService {
     // Monthly budget pacing based on active campaign daily budgets * 30 days
     const totalDailyBudgetMicros = campaigns
       .filter((c) => c.status === 'ACTIVE')
-      .reduce((sum, c) => sum + (c.dailyBudgetMicros ?? 0n), 0n);
+      .reduce(
+        (sum, c) => sum + toWorkspace(c.dailyBudgetMicros ?? 0n, accountCurrencyById.get(c.accountId)),
+        0n,
+      );
     const monthBudgetMicros = totalDailyBudgetMicros * 30n;
     const expectedMicros = (monthBudgetMicros * BigInt(Math.min(30, periodDays))) / 30n;
     const pacingRatio =
@@ -255,12 +441,17 @@ export class AnalyticsService {
           costMicros: agg.costMicros.toString(),
           impressions: agg.impressions,
           clicks: agg.clicks,
+          ctr: computeCtr(agg.clicks, agg.impressions),
+          cpcMicros: computeCpcMicros(agg.costMicros, agg.clicks).toString(),
+          cpmMicros: computeCpmMicros(agg.costMicros, agg.impressions).toString(),
           conversions: agg.conversions.toFixed(4),
           conversionValueMicros: agg.conversionValueMicros.toString(),
           roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
           cpaMicros: computeCpaMicros(agg.costMicros, agg.conversions).toString(),
         };
       });
+
+    const unitEconomics = this.computeUnitEconomics(orders, totals.costMicros, toWorkspace);
 
     return {
       period: { from, to },
@@ -282,11 +473,13 @@ export class AnalyticsService {
         clicks: totals.clicks,
         ctr: computeCtr(totals.clicks, totals.impressions),
         cpcMicros: computeCpcMicros(totals.costMicros, totals.clicks).toString(),
+        cpmMicros: computeCpmMicros(totals.costMicros, totals.impressions).toString(),
         conversions: totals.conversions.toFixed(4),
         conversionValueMicros: totals.conversionValueMicros.toString(),
         roas: curRoas,
         cpaMicros: computeCpaMicros(totals.costMicros, totals.conversions).toString(),
       },
+      unitEconomics,
       byPlatform,
       sparklines: {
         costMicros: sortedDates.map((date) => ({
@@ -311,7 +504,7 @@ export class AnalyticsService {
   }
 
   async getTimeseries(query: TimeseriesQuery): Promise<TimeseriesResponse> {
-    const currency = await this.assertSingleCurrency(query);
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx(query);
     const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
 
     const [currentRows, prevRows, annotations] = await Promise.all([
@@ -345,7 +538,7 @@ export class AnalyticsService {
           bucket = { date, platform: plat, agg: createEmptyAgg() };
           grouped.set(key, bucket);
         }
-        accumulateMetric(bucket.agg, r);
+        accumulateMetric(bucket.agg, r, toWorkspace);
       }
 
       return Array.from(grouped.values())
@@ -358,6 +551,7 @@ export class AnalyticsService {
           clicks: agg.clicks,
           ctr: computeCtr(agg.clicks, agg.impressions),
           cpcMicros: computeCpcMicros(agg.costMicros, agg.clicks).toString(),
+          cpmMicros: computeCpmMicros(agg.costMicros, agg.impressions).toString(),
           conversions: agg.conversions.toFixed(4),
           conversionValueMicros: agg.conversionValueMicros.toString(),
           roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
@@ -439,6 +633,7 @@ export class AnalyticsService {
       clicks: agg.clicks,
       ctr: computeCtr(agg.clicks, agg.impressions),
       cpcMicros: computeCpcMicros(agg.costMicros, agg.clicks).toString(),
+      cpmMicros: computeCpmMicros(agg.costMicros, agg.impressions).toString(),
       conversions: agg.conversions.toFixed(4),
       conversionValueMicros: agg.conversionValueMicros.toString(),
       roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
@@ -616,7 +811,17 @@ export class AnalyticsService {
     };
 
     const dir = query.order === 'asc' ? 1 : -1;
-    rows.sort((a, b) => (getSortValue(a) - getSortValue(b)) * dir);
+    rows.sort((a, b) => {
+      if (
+        query.sort === 'costMicros' ||
+        query.sort === 'cpcMicros' ||
+        query.sort === 'cpmMicros' ||
+        query.sort === 'cpaMicros'
+      ) {
+        return compareBigIntDesc(BigInt(a.metrics[query.sort]), BigInt(b.metrics[query.sort])) * dir * -1;
+      }
+      return (getSortValue(a) - getSortValue(b)) * dir;
+    });
 
     // Offset cursor pagination (base64 offset string)
     const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
@@ -682,11 +887,13 @@ export class AnalyticsService {
         impressions: agg.impressions,
         clicks: agg.clicks,
         ctr: computeCtr(agg.clicks, agg.impressions),
+        cpcMicros: computeCpcMicros(agg.costMicros, agg.clicks).toString(),
+        cpmMicros: computeCpmMicros(agg.costMicros, agg.impressions).toString(),
         conversions: agg.conversions.toFixed(4),
         conversionValueMicros: agg.conversionValueMicros.toString(),
         roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
       }))
-      .sort((a, b) => Number(b.costMicros) - Number(a.costMicros));
+      .sort((a, b) => compareBigIntDesc(BigInt(a.costMicros), BigInt(b.costMicros)));
 
     return {
       type: query.type,
@@ -703,6 +910,7 @@ export class AnalyticsService {
       );
     }
 
+    const currency = await this.assertSingleCurrency({ ...query, platform: 'GOOGLE' });
     const { from, to } = await this.resolvePeriod(query);
     const minCostMicros = parseMicros(query.minCostMicros);
 
@@ -724,6 +932,7 @@ export class AnalyticsService {
         clicks: number;
         costMicros: bigint;
         conversions: number;
+        conversionValueMicros: bigint;
       }
     >();
 
@@ -740,11 +949,13 @@ export class AnalyticsService {
         clicks: 0,
         costMicros: 0n,
         conversions: 0,
+        conversionValueMicros: 0n,
       };
       cur.impressions += r.impressions;
       cur.clicks += r.clicks;
       cur.costMicros += r.costMicros;
       cur.conversions += Number(r.conversions);
+      cur.conversionValueMicros += r.conversionValueMicros;
       grouped.set(key, cur);
     }
 
@@ -761,13 +972,19 @@ export class AnalyticsService {
         impressions: item.impressions,
         clicks: item.clicks,
         conversions: item.conversions.toFixed(4),
+        conversionValueMicros: item.conversionValueMicros.toString(),
+        ctr: computeCtr(item.clicks, item.impressions),
+        cpcMicros: computeCpcMicros(item.costMicros, item.clicks).toString(),
+        cpmMicros: computeCpmMicros(item.costMicros, item.impressions).toString(),
+        cpaMicros: computeCpaMicros(item.costMicros, item.conversions).toString(),
+        roas: computeRoas(item.conversionValueMicros, item.costMicros),
         isWaste,
         suggestedNegative: isWaste ? suggestNegativeKeyword(item.term) : null,
       };
     });
 
     const filtered = (query.wasteOnly ? allItems.filter((i) => i.isWaste) : allItems).sort(
-      (a, b) => Number(b.costMicros) - Number(a.costMicros),
+      (a, b) => compareBigIntDesc(BigInt(a.costMicros), BigInt(b.costMicros)),
     );
 
     const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
@@ -778,6 +995,7 @@ export class AnalyticsService {
       totalCostMicros > 0n ? roundTo((Number(wastedCostMicros) / Number(totalCostMicros)) * 100, 1) : 0;
 
     return {
+      currency,
       data: page,
       summary: {
         wastedCostMicros: wastedCostMicros.toString(),
@@ -982,6 +1200,8 @@ export class AnalyticsService {
           impressions: agg.impressions,
           clicks: agg.clicks,
           ctr: computeCtr(agg.clicks, agg.impressions),
+          cpcMicros: computeCpcMicros(agg.costMicros, agg.clicks).toString(),
+          cpmMicros: computeCpmMicros(agg.costMicros, agg.impressions).toString(),
           conversions: agg.conversions.toFixed(4),
           conversionValueMicros: agg.conversionValueMicros.toString(),
           roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
@@ -1006,7 +1226,7 @@ export class AnalyticsService {
       };
     });
 
-    items.sort((a, b) => Number(b.metrics.costMicros) - Number(a.metrics.costMicros));
+    items.sort((a, b) => compareBigIntDesc(BigInt(a.metrics.costMicros), BigInt(b.metrics.costMicros)));
     const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
     const page = items.slice(offset, offset + query.limit);
     const nextCursor = offset + query.limit < items.length ? String(offset + query.limit) : null;
@@ -1015,6 +1235,7 @@ export class AnalyticsService {
   }
 
   async getCreativeFatigue(query: CreativeFatigueQuery): Promise<CreativeFatigueResponse> {
+    const currency = await this.assertSingleCurrency({ ...query, platform: 'META' });
     const { to } = await this.resolvePeriod(query);
     const windowDays = 14;
     const from = addDaysUtc(to, -(windowDays - 1));
@@ -1082,8 +1303,8 @@ export class AnalyticsService {
       }
     }
 
-    fatigued.sort((a, b) => Number(b.estimatedWasteMicros) - Number(a.estimatedWasteMicros));
-    return { data: fatigued };
+    fatigued.sort((a, b) => compareBigIntDesc(BigInt(a.estimatedWasteMicros), BigInt(b.estimatedWasteMicros)));
+    return { currency, data: fatigued };
   }
 
   async getCrossChannel(query: BaseAnalyticsFilter): Promise<CrossChannelResponse> {
@@ -1095,7 +1316,7 @@ export class AnalyticsService {
     ]);
 
     const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
-    const currency = await this.assertSingleCurrency(query, orderCurrencies);
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx(query, orderCurrencies);
 
     let totalSpendMicros = 0n;
     let totalClaimedConversions = 0;
@@ -1109,20 +1330,19 @@ export class AnalyticsService {
     const dailyConv = new Map<string, number>();
 
     for (const r of campaignRows) {
-      totalSpendMicros += r.costMicros;
+      const fxCost = toWorkspace(r.costMicros, r.currency);
+      const fxVal = toWorkspace(r.conversionValueMicros, r.currency);
+      totalSpendMicros += fxCost;
       totalClaimedConversions += Number(r.conversions);
-      spendByPlatform.set(r.platform, (spendByPlatform.get(r.platform) ?? 0n) + r.costMicros);
-      revByPlatform.set(
-        r.platform,
-        (revByPlatform.get(r.platform) ?? 0n) + r.conversionValueMicros,
-      );
+      spendByPlatform.set(r.platform, (spendByPlatform.get(r.platform) ?? 0n) + fxCost);
+      revByPlatform.set(r.platform, (revByPlatform.get(r.platform) ?? 0n) + fxVal);
 
       const list = dailyByCampaign.get(r.entityId) ?? [];
       list.push({
-        spendUsd: Number(r.costMicros) / 1_000_000,
-        revenueUsd: Number(r.conversionValueMicros) / 1_000_000,
-        spendMicros: r.costMicros,
-        revMicros: r.conversionValueMicros,
+        spendUsd: Number(fxCost) / 1_000_000,
+        revenueUsd: Number(fxVal) / 1_000_000,
+        spendMicros: fxCost,
+        revMicros: fxVal,
       });
       dailyByCampaign.set(r.entityId, list);
 
@@ -1131,13 +1351,16 @@ export class AnalyticsService {
       dailyConv.set(dateStr, (dailyConv.get(dateStr) ?? 0) + Number(r.conversions));
     }
 
+    const recognizedOrders = orders.filter(
+      (o) => o.status === 'COMPLETED' || o.status === 'PROCESSING',
+    );
     let totalRevenueMicros = 0n;
     let newCustomers = 0;
     const doubleClaimsByDate = new Map<string, number>();
     const ordersByDate = new Map<string, number>();
 
-    for (const order of orders) {
-      totalRevenueMicros += order.revenueMicros;
+    for (const order of recognizedOrders) {
+      totalRevenueMicros += toWorkspace(order.revenueMicros, order.currency);
       if (order.isNewCustomer) newCustomers += 1;
 
       const dateStr = formatIsoDateUtc(order.orderedAt);
@@ -1149,9 +1372,11 @@ export class AnalyticsService {
       }
     }
 
-    const actualOrders = orders.length;
+    const actualOrders = recognizedOrders.length;
     const overClaimPct =
       actualOrders > 0 ? roundTo(((totalClaimedConversions - actualOrders) / actualOrders) * 100, 1) : 0;
+
+    const unitEconomics = this.computeUnitEconomics(orders, totalSpendMicros, toWorkspace);
 
     const totalPlatformRevMicros =
       (revByPlatform.get('GOOGLE') ?? 0n) + (revByPlatform.get('META') ?? 0n);
@@ -1232,6 +1457,7 @@ export class AnalyticsService {
         ncacMicros:
           newCustomers > 0 ? (totalSpendMicros / BigInt(newCustomers)).toString() : '0',
       },
+      unitEconomics,
       platformClaimed: {
         conversions: totalClaimedConversions.toFixed(4),
         actualOrders,
@@ -1383,23 +1609,37 @@ export class AnalyticsService {
       this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
     ]);
 
-    const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
-    const currency = await this.assertSingleCurrency(query, orderCurrencies);
+    const recognizedOrders = orders.filter(
+      (o) => o.status === 'COMPLETED' || o.status === 'PROCESSING',
+    );
+    const orderCurrencies = Array.from(new Set(recognizedOrders.map((o) => o.currency)));
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx(query, orderCurrencies);
 
     const spendByPlatform = new Map<Platform, bigint>();
     for (const r of campaignRows) {
-      spendByPlatform.set(r.platform, (spendByPlatform.get(r.platform) ?? 0n) + r.costMicros);
+      spendByPlatform.set(
+        r.platform,
+        (spendByPlatform.get(r.platform) ?? 0n) + toWorkspace(r.costMicros, r.currency),
+      );
     }
 
     const channelAgg = new Map<
       string,
-      { platform: Platform | null; orders: number; revenueMicros: bigint }
+      {
+        platform: Platform | null;
+        orders: number;
+        revenueMicros: bigint;
+        grossProfitMicros: bigint;
+      }
     >();
     const pathAgg = new Map<string, { path: string[]; orders: number; revenueMicros: bigint }>();
 
-    for (const order of orders) {
+    for (const order of recognizedOrders) {
       const tps = order.touchpoints;
       if (tps.length === 0) continue;
+
+      const fxOrderRevenue = toWorkspace(order.revenueMicros, order.currency);
+      const fxOrderProfit = toWorkspace(order.grossProfitMicros, order.currency);
 
       const pathArr = tps.map((tp) => `${tp.channel} (${tp.touchType})`);
       const pathKey = pathArr.join(' -> ');
@@ -1409,7 +1649,7 @@ export class AnalyticsService {
         revenueMicros: 0n,
       };
       existingPath.orders += 1;
-      existingPath.revenueMicros += order.revenueMicros;
+      existingPath.revenueMicros += fxOrderRevenue;
       pathAgg.set(pathKey, existingPath);
 
       let weights: number[];
@@ -1434,9 +1674,12 @@ export class AnalyticsService {
           platform: tp.platform,
           orders: 0,
           revenueMicros: 0n,
+          grossProfitMicros: 0n,
         };
+        const weightBasis = BigInt(Math.round(w * 10_000));
         cur.orders += w;
-        cur.revenueMicros += (order.revenueMicros * BigInt(Math.round(w * 10_000))) / 10_000n;
+        cur.revenueMicros += (fxOrderRevenue * weightBasis) / 10_000n;
+        cur.grossProfitMicros += (fxOrderProfit * weightBasis) / 10_000n;
         channelAgg.set(tp.channel, cur);
       }
     }
@@ -1449,10 +1692,14 @@ export class AnalyticsService {
           platform: agg.platform,
           attributedOrders: roundTo(agg.orders, 2),
           attributedRevenueMicros: agg.revenueMicros.toString(),
+          grossProfitMicros: agg.grossProfitMicros.toString(),
           roas: agg.platform && spend > 0n ? computeRoas(agg.revenueMicros, spend) : null,
+          poas: agg.platform && spend > 0n ? computePoas(agg.grossProfitMicros, spend) : null,
         };
       })
-      .sort((a, b) => Number(b.attributedRevenueMicros) - Number(a.attributedRevenueMicros));
+      .sort((a, b) =>
+        compareBigIntDesc(BigInt(a.attributedRevenueMicros), BigInt(b.attributedRevenueMicros)),
+      );
 
     const topPaths = Array.from(pathAgg.values())
       .sort((a, b) => b.orders - a.orders)

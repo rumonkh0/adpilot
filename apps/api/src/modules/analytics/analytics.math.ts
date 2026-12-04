@@ -164,3 +164,47 @@ export function suggestNegativeKeyword(term: string): {
   }
   return { text: term, matchType: 'EXACT' };
 }
+
+export function computeCpmMicros(costMicros: bigint, impressions: number): bigint {
+  if (impressions <= 0) return 0n;
+  const denom = BigInt(Math.max(1, Math.round(impressions)));
+  return (costMicros * 1_000n) / denom;
+}
+
+export function computeAovMicros(revenueMicros: bigint, orderCount: number): bigint {
+  if (orderCount <= 0) return 0n;
+  return revenueMicros / BigInt(orderCount);
+}
+
+export function computeGrossProfitMicros(
+  recognizedRevenueMicros: bigint,
+  cogsMicros: bigint,
+  shippingCostMicros: bigint,
+  paymentFeeMicros: bigint,
+): bigint {
+  return recognizedRevenueMicros - cogsMicros - shippingCostMicros - paymentFeeMicros;
+}
+
+export function computeNetProfitMicros(grossProfitMicros: bigint, adSpendMicros: bigint): bigint {
+  return grossProfitMicros - adSpendMicros;
+}
+
+export function computeMarginPct(profitMicros: bigint, revenueMicros: bigint): number {
+  if (revenueMicros <= 0n) return 0;
+  return roundTo((Number(profitMicros) / Number(revenueMicros)) * 100, 2);
+}
+
+export function computePoas(grossProfitMicros: bigint, adSpendMicros: bigint): number {
+  if (adSpendMicros <= 0n) return 0;
+  return roundTo(Number(grossProfitMicros) / Number(adSpendMicros), 2);
+}
+
+export function convertMicrosFx(amountMicros: bigint, rateMicros: bigint): bigint {
+  if (amountMicros === 0n || rateMicros === 1_000_000n) return amountMicros;
+  return (amountMicros * rateMicros) / 1_000_000n;
+}
+
+export function compareBigIntDesc(a: bigint, b: bigint): number {
+  if (a === b) return 0;
+  return a > b ? -1 : 1;
+}

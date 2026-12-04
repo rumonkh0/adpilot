@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
-import { Platform, WebsiteLeadsQuery } from '@adpilot/shared';
+import { OrderStatus, Platform, ProductCogsItem, WebsiteLeadsQuery } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
-import { Prisma, WebsiteLead } from '@prisma/client';
+import { Order, OrderStatus as PrismaOrderStatus, Prisma, Product, WebsiteLead } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface CustomerUpsertRecord {
@@ -22,12 +22,35 @@ export interface TouchpointInsertRecord {
   readonly position: number;
 }
 
+export interface OrderItemInsertRecord {
+  readonly productId: string | null;
+  readonly sku: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly unitPriceMicros: bigint;
+  readonly unitCogsMicros: bigint;
+  readonly discountMicros: bigint;
+  readonly lineNetMicros: bigint;
+  readonly lineCogsMicros: bigint;
+}
+
 export interface OrderUpsertRecord {
   readonly externalId: string;
   readonly customerExternalId: string;
   readonly orderedAt: Date;
+  readonly status: OrderStatus;
+  readonly grossRevenueMicros: bigint;
+  readonly discountMicros: bigint;
+  readonly shippingChargedMicros: bigint;
+  readonly taxMicros: bigint;
+  readonly refundedMicros: bigint;
   readonly revenueMicros: bigint;
   readonly currency: string;
+  readonly cogsMicros: bigint;
+  readonly isEstimatedCogs: boolean;
+  readonly shippingCostMicros: bigint;
+  readonly paymentFeeMicros: bigint;
+  readonly grossProfitMicros: bigint;
   readonly isNewCustomer: boolean;
   readonly utmSource: string | null;
   readonly utmMedium: string | null;
@@ -37,6 +60,7 @@ export interface OrderUpsertRecord {
   readonly gclid: string | null;
   readonly fbclid: string | null;
   readonly landingPage: string | null;
+  readonly items: readonly OrderItemInsertRecord[];
   readonly touchpoints: readonly TouchpointInsertRecord[];
 }
 
@@ -183,8 +207,19 @@ export class IngestionRepository {
             ${o.externalId},
             ${customerId},
             ${o.orderedAt.toISOString()}::timestamptz,
+            ${o.status}::"OrderStatus",
+            ${o.grossRevenueMicros}::int8,
+            ${o.discountMicros}::int8,
+            ${o.shippingChargedMicros}::int8,
+            ${o.taxMicros}::int8,
+            ${o.refundedMicros}::int8,
             ${o.revenueMicros}::int8,
             ${o.currency},
+            ${o.cogsMicros}::int8,
+            ${o.isEstimatedCogs}::boolean,
+            ${o.shippingCostMicros}::int8,
+            ${o.paymentFeeMicros}::int8,
+            ${o.grossProfitMicros}::int8,
             ${o.isNewCustomer}::boolean,
             ${o.utmSource},
             ${o.utmMedium},
@@ -202,8 +237,11 @@ export class IngestionRepository {
 
       await this.prisma.$executeRaw`
         INSERT INTO "orders" (
-          "id", "externalId", "customerId", "orderedAt",
-          "revenueMicros", "currency", "isNewCustomer",
+          "id", "externalId", "customerId", "orderedAt", "status",
+          "grossRevenueMicros", "discountMicros", "shippingChargedMicros", "taxMicros", "refundedMicros",
+          "revenueMicros", "currency",
+          "cogsMicros", "isEstimatedCogs", "shippingCostMicros", "paymentFeeMicros", "grossProfitMicros",
+          "isNewCustomer",
           "utmSource", "utmMedium", "utmCampaign", "utmContent", "utmTerm",
           "gclid", "fbclid", "landingPage"
         )
@@ -212,8 +250,19 @@ export class IngestionRepository {
         DO UPDATE SET
           "customerId" = EXCLUDED."customerId",
           "orderedAt" = EXCLUDED."orderedAt",
+          "status" = EXCLUDED."status",
+          "grossRevenueMicros" = EXCLUDED."grossRevenueMicros",
+          "discountMicros" = EXCLUDED."discountMicros",
+          "shippingChargedMicros" = EXCLUDED."shippingChargedMicros",
+          "taxMicros" = EXCLUDED."taxMicros",
+          "refundedMicros" = EXCLUDED."refundedMicros",
           "revenueMicros" = EXCLUDED."revenueMicros",
           "currency" = EXCLUDED."currency",
+          "cogsMicros" = EXCLUDED."cogsMicros",
+          "isEstimatedCogs" = EXCLUDED."isEstimatedCogs",
+          "shippingCostMicros" = EXCLUDED."shippingCostMicros",
+          "paymentFeeMicros" = EXCLUDED."paymentFeeMicros",
+          "grossProfitMicros" = EXCLUDED."grossProfitMicros",
           "isNewCustomer" = EXCLUDED."isNewCustomer",
           "utmSource" = EXCLUDED."utmSource",
           "utmMedium" = EXCLUDED."utmMedium",
@@ -234,6 +283,7 @@ export class IngestionRepository {
       const savedOrderIds = savedOrders.map((o) => o.id);
 
       const tpValues: Prisma.Sql[] = [];
+      const itemValues: Prisma.Sql[] = [];
       for (const o of batch) {
         const orderId = orderIdByExt.get(o.externalId);
         if (!orderId) continue;
@@ -251,11 +301,31 @@ export class IngestionRepository {
             )`,
           );
         }
+        for (const li of o.items) {
+          itemValues.push(
+            Prisma.sql`(
+              ${randomUUID()},
+              ${orderId},
+              ${li.productId},
+              ${li.sku},
+              ${li.name},
+              ${li.quantity}::int4,
+              ${li.unitPriceMicros}::int8,
+              ${li.unitCogsMicros}::int8,
+              ${li.discountMicros}::int8,
+              ${li.lineNetMicros}::int8,
+              ${li.lineCogsMicros}::int8
+            )`,
+          );
+        }
       }
 
       await this.prisma.$transaction(async (tx) => {
         if (savedOrderIds.length > 0) {
           await tx.touchPoint.deleteMany({
+            where: { orderId: { in: savedOrderIds } },
+          });
+          await tx.orderItem.deleteMany({
             where: { orderId: { in: savedOrderIds } },
           });
         }
@@ -268,11 +338,84 @@ export class IngestionRepository {
             VALUES ${Prisma.join(tpValues)}
           `;
         }
+        if (itemValues.length > 0) {
+          await tx.$executeRaw`
+            INSERT INTO "order_items" (
+              "id", "orderId", "productId", "sku", "name",
+              "quantity", "unitPriceMicros", "unitCogsMicros",
+              "discountMicros", "lineNetMicros", "lineCogsMicros"
+            )
+            VALUES ${Prisma.join(itemValues)}
+          `;
+        }
       });
       touchpointsCreated += tpValues.length;
     }
 
     return { customersUpserted, ordersUpserted, touchpointsCreated };
+  }
+
+  async findProductsBySkus(skus: readonly string[]): Promise<Product[]> {
+    if (skus.length === 0) return [];
+    return this.prisma.product.findMany({
+      where: { sku: { in: [...skus] } },
+    });
+  }
+
+  async listProducts(): Promise<Product[]> {
+    return this.prisma.product.findMany({
+      orderBy: [{ isActive: 'desc' }, { sku: 'asc' }],
+    });
+  }
+
+  async upsertProductsCogs(items: readonly ProductCogsItem[]): Promise<Product[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const saved: Product[] = [];
+      for (const item of items) {
+        const product = await tx.product.upsert({
+          where: { sku: item.sku },
+          update: {
+            name: item.name,
+            currency: item.currency,
+            priceMicros: BigInt(item.priceMicros),
+            unitCogsMicros: BigInt(item.unitCogsMicros),
+            isActive: item.isActive,
+          },
+          create: {
+            sku: item.sku,
+            name: item.name,
+            currency: item.currency,
+            priceMicros: BigInt(item.priceMicros),
+            unitCogsMicros: BigInt(item.unitCogsMicros),
+            isActive: item.isActive,
+          },
+        });
+        saved.push(product);
+      }
+      return saved;
+    });
+  }
+
+  async findOrderByExternalId(externalId: string): Promise<Order | null> {
+    return this.prisma.order.findUnique({ where: { externalId } });
+  }
+
+  async updateOrderStatus(params: {
+    externalId: string;
+    status: OrderStatus;
+    refundedMicros: bigint;
+    revenueMicros: bigint;
+    grossProfitMicros: bigint;
+  }): Promise<Order> {
+    return this.prisma.order.update({
+      where: { externalId: params.externalId },
+      data: {
+        status: params.status as PrismaOrderStatus,
+        refundedMicros: params.refundedMicros,
+        revenueMicros: params.revenueMicros,
+        grossProfitMicros: params.grossProfitMicros,
+      },
+    });
   }
 
   async bulkUpsertWebsiteLeads(leads: readonly WebsiteLeadUpsertRecord[]): Promise<number> {

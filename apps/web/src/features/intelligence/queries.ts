@@ -1,6 +1,7 @@
 import type {
   AttributionModel,
   BudgetSimulatorRequest,
+  SyncGa4FullRequest,
   SyncGa4FunnelRequest,
   SyncGscRequest,
 } from '@adpilot/shared';
@@ -15,12 +16,19 @@ import type { GlobalFilters } from '@/core/workspace';
 import {
   intelligenceApi,
   type FunnelFilterParams,
+  type Ga4LandingPagesFilterParams,
+  type Ga4OverviewFilterParams,
   type SeoFilterParams,
 } from './api';
 
 export const intelligenceKeys = {
   crossChannel: (filters: GlobalFilters) =>
     ['intelligence', 'cross-channel', filters.from, filters.to, filters.accountId] as const,
+  ga4All: ['intelligence', 'ga4'] as const,
+  ga4Overview: (params: Ga4OverviewFilterParams) =>
+    ['intelligence', 'ga4', 'overview', params] as const,
+  ga4LandingPages: (params: Omit<Ga4LandingPagesFilterParams, 'cursor'>) =>
+    ['intelligence', 'ga4', 'landing-pages', params] as const,
   funnelAll: ['intelligence', 'funnel'] as const,
   funnel: (params: FunnelFilterParams) => ['intelligence', 'funnel', params] as const,
   seoAll: ['intelligence', 'seo'] as const,
@@ -65,6 +73,38 @@ export function useSyncFunnelMutation() {
     mutationFn: (body: SyncGa4FunnelRequest) => intelligenceApi.syncFunnel(body),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: intelligenceKeys.funnelAll });
+    },
+  });
+}
+
+export function useGa4Overview(params: Ga4OverviewFilterParams) {
+  return useQuery({
+    queryKey: intelligenceKeys.ga4Overview(params),
+    queryFn: ({ signal }) => intelligenceApi.getGa4Overview(params, signal),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useGa4LandingPages(params: Omit<Ga4LandingPagesFilterParams, 'cursor'>) {
+  return useInfiniteQuery({
+    queryKey: intelligenceKeys.ga4LandingPages(params),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      intelligenceApi.getGa4LandingPages({ ...params, cursor: pageParam }, signal),
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSyncGa4FullMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SyncGa4FullRequest) => intelligenceApi.syncGa4Full(body),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: intelligenceKeys.ga4All }),
+        queryClient.invalidateQueries({ queryKey: intelligenceKeys.funnelAll }),
+      ]);
     },
   });
 }

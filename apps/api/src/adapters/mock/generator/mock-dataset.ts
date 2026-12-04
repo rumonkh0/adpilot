@@ -6,6 +6,7 @@ import {
   CustomerDomain,
   MetricRow,
   OrderDomain,
+  ProductDomain,
   SearchTermRow,
 } from '../../../domain';
 import { generateBusinessData } from './business.generator';
@@ -33,7 +34,18 @@ export interface MockDataset {
   readonly googleAuctionInsights: AuctionInsightRow[];
   readonly customers: CustomerDomain[];
   readonly orders: OrderDomain[];
+  readonly products: ProductDomain[];
   readonly annotations: AnnotationDomain[];
+}
+
+export function resolveDefaultDemoEndDate(): string {
+  if (process.env['JEST_WORKER_ID'] || process.env['NODE_ENV'] === 'test') {
+    return DEFAULT_MOCK_END_DATE;
+  }
+  const now = new Date();
+  now.setUTCDate(now.getUTCDate() - 1);
+  const yesterday = now.toISOString().slice(0, 10);
+  return yesterday > DEFAULT_MOCK_END_DATE ? yesterday : DEFAULT_MOCK_END_DATE;
 }
 
 const datasetCache = new Map<string, MockDataset>();
@@ -69,13 +81,14 @@ export function generateMockDataset(
     googleAuctionInsights: metrics.googleAuctionInsights,
     customers: business.customers,
     orders: business.orders,
+    products: business.products,
     annotations: business.annotations,
   };
 }
 
 export function getCachedMockDataset(
   seed = DEFAULT_MOCK_SEED,
-  endDate = DEFAULT_MOCK_END_DATE,
+  endDate = resolveDefaultDemoEndDate(),
   totalDays = DEFAULT_MOCK_DAYS,
 ): MockDataset {
   const key = `${seed}:${endDate}:${totalDays}`;

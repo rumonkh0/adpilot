@@ -2,9 +2,13 @@ import {
   AuthMeResponseSchema,
   AuthSessionsListResponseSchema,
   ChangePasswordResponseSchema,
+  ExchangeRateItemSchema,
+  ExchangeRatesListResponseSchema,
   GuardrailPolicyItemSchema,
   GuardrailsListResponseSchema,
   LogoutResponseSchema,
+  ProductsListResponseSchema,
+  UpsertProductsCogsResponseSchema,
   UserProfileSchema,
   UsersListResponseSchema,
   type AuthMeResponse,
@@ -13,11 +17,17 @@ import {
   type ChangePasswordResponse,
   type CreateGuardrailPolicyRequest,
   type CreateUserRequest,
+  type ExchangeRateItem,
+  type ExchangeRatesListResponse,
   type GuardrailPolicyItem,
   type GuardrailsListResponse,
   type LogoutResponse,
+  type ProductsListResponse,
   type UpdateGuardrailPolicyRequest,
   type UpdateUserRequest,
+  type UpsertExchangeRateRequest,
+  type UpsertProductsCogsRequest,
+  type UpsertProductsCogsResponse,
   type UserProfile,
   type UsersListResponse,
 } from '@adpilot/shared';
@@ -57,4 +67,20 @@ export const accountSecurityApi = {
 
   changePassword: (body: ChangePasswordRequest): Promise<ChangePasswordResponse> =>
     apiClient.post('/auth/change-password', body, ChangePasswordResponseSchema),
+};
+
+export const productsApi = {
+  list: (signal?: AbortSignal): Promise<ProductsListResponse> =>
+    apiClient.get('/products', ProductsListResponseSchema, undefined, signal),
+
+  upsertCogs: (body: UpsertProductsCogsRequest): Promise<UpsertProductsCogsResponse> =>
+    apiClient.put('/products/cogs', body, UpsertProductsCogsResponseSchema),
+};
+
+export const exchangeRatesApi = {
+  list: (signal?: AbortSignal): Promise<ExchangeRatesListResponse> =>
+    apiClient.get('/settings/exchange-rates', ExchangeRatesListResponseSchema, undefined, signal),
+
+  upsert: (body: UpsertExchangeRateRequest): Promise<ExchangeRateItem> =>
+    apiClient.put('/settings/exchange-rates', body, ExchangeRateItemSchema),
 };

@@ -1,7 +1,10 @@
 import {
+  CampaignsAnalyticsResponseSchema,
   TimeseriesResponseSchema,
   type ActivateCampaignRequest,
   type AddNegativeKeywordsRequest,
+  type CampaignsAnalyticsResponse,
+  type Platform,
   type TimeseriesResponse,
   type UpdateAdGroupBudgetRequest,
   type UpdateCampaignBiddingRequest,
@@ -50,6 +53,46 @@ export const campaignsApi = {
         compareTo: filters.compareTo,
         entityType: 'CAMPAIGN',
         entityId: campaignId,
+      },
+      signal,
+    );
+  },
+
+  getCampaignRows(
+    platform: Platform,
+    filters: GlobalFilters,
+    signal?: AbortSignal,
+  ): Promise<CampaignsAnalyticsResponse> {
+    return apiClient.get(
+      '/analytics/campaigns',
+      CampaignsAnalyticsResponseSchema,
+      {
+        from: filters.from,
+        to: filters.to,
+        platform,
+        level: 'campaign',
+        limit: 200,
+      },
+      signal,
+    );
+  },
+
+  getAdGroupRows(
+    campaignId: string,
+    platform: Platform,
+    filters: GlobalFilters,
+    signal?: AbortSignal,
+  ): Promise<CampaignsAnalyticsResponse> {
+    return apiClient.get(
+      '/analytics/campaigns',
+      CampaignsAnalyticsResponseSchema,
+      {
+        from: filters.from,
+        to: filters.to,
+        platform,
+        level: 'ad_group',
+        parentId: campaignId,
+        limit: 200,
       },
       signal,
     );

@@ -101,35 +101,58 @@ export function CreativesTab({ platform }: { platform: Platform }): React.ReactE
               </CardHeader>
 
               <CardContent className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-muted/20 p-2.5 tabular-nums">
-                  <div>
-                    <div className="text-[10px] text-muted-foreground">Spend</div>
-                    <div className="font-medium">
-                      <MoneyCell
-                        micros={creative.metrics.costMicros}
-                        currency={creative.currency}
-                        compact
-                      />
+                <div className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5 tabular-nums">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">Spend</div>
+                      <div className="font-medium">
+                        <MoneyCell
+                          micros={creative.metrics.costMicros}
+                          currency={creative.currency}
+                          compact
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">Conv. Val</div>
+                      <div className="font-medium">
+                        <MoneyCell
+                          micros={creative.metrics.conversionValueMicros}
+                          currency={creative.currency}
+                          compact
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">ROAS</div>
+                      <div className="font-semibold text-foreground">
+                        {fmtRoas(creative.metrics.roas)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">CTR</div>
+                      <div className="font-medium">{fmtPct(creative.metrics.ctr)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">CPC</div>
+                      <div className="font-medium">
+                        <MoneyCell micros={creative.metrics.cpcMicros} currency={creative.currency} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-muted-foreground">CPM</div>
+                      <div className="font-medium">
+                        <MoneyCell micros={creative.metrics.cpmMicros} currency={creative.currency} />
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <div className="text-[10px] text-muted-foreground">ROAS</div>
-                    <div className="font-semibold text-foreground">
-                      {fmtRoas(creative.metrics.roas)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-muted-foreground">CTR</div>
-                    <div className="font-medium">{fmtPct(creative.metrics.ctr)}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-muted-foreground">Conv. / Freq</div>
-                    <div className="font-medium">
-                      {fmtDecimal(creative.metrics.conversions)} ·{' '}
+                  <div className="border-t border-border/60 pt-1.5 text-[11px] text-muted-foreground">
+                    Conv: <strong className="font-medium text-foreground">{fmtDecimal(creative.metrics.conversions)}</strong> · Freq:{' '}
+                    <strong className="font-medium text-foreground">
                       {creative.metrics.frequency !== null
                         ? creative.metrics.frequency.toFixed(2)
                         : '—'}
-                    </div>
+                    </strong>
                   </div>
                 </div>
 

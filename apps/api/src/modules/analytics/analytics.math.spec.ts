@@ -1,17 +1,46 @@
 import {
+  compareBigIntDesc,
+  computeAovMicros,
   computeCpaMicros,
   computeCpcMicros,
+  computeCpmMicros,
+  computeGrossProfitMicros,
   computeLinearSlope,
+  computeMarginPct,
+  computeNetProfitMicros,
+  computePoas,
+  convertMicrosFx,
   fitDiminishingReturnsCurve,
   suggestNegativeKeyword,
 } from './analytics.math';
 
 describe('analytics.math', () => {
-  it('computes BigInt CPC and CPA micros without floats', () => {
+  it('computes BigInt CPC, CPM, CPA, AOV, FX, and unit-economics metrics without floats', () => {
     expect(computeCpcMicros(10_000_000n, 40)).toBe(250_000n);
     expect(computeCpcMicros(10_000_000n, 0)).toBe(0n);
+    expect(computeCpmMicros(5_000_000n, 2_000)).toBe(2_500_000n);
+    expect(computeCpmMicros(5_000_000n, 0)).toBe(0n);
     expect(computeCpaMicros(100_000_000n, 12.5)).toBe(8_000_000n);
     expect(computeCpaMicros(100_000_000n, 0)).toBe(0n);
+
+    expect(computeAovMicros(300_000_000n, 4)).toBe(75_000_000n);
+    expect(computeAovMicros(300_000_000n, 0)).toBe(0n);
+
+    const grossProfit = computeGrossProfitMicros(
+      100_000_000n,
+      60_000_000n,
+      5_000_000n,
+      2_500_000n,
+    );
+    expect(grossProfit).toBe(32_500_000n);
+    expect(computeNetProfitMicros(grossProfit, 40_000_000n)).toBe(-7_500_000n);
+    expect(computeMarginPct(-7_500_000n, 100_000_000n)).toBe(-7.5);
+    expect(computePoas(grossProfit, 25_000_000n)).toBe(1.3);
+    expect(computePoas(grossProfit, 0n)).toBe(0);
+
+    // 1 USD = 120 BDT (rateMicros = 120_000_000)
+    expect(convertMicrosFx(2_000_000n, 120_000_000n)).toBe(240_000_000n);
+    expect([10n, 50n, 20n].sort(compareBigIntDesc)).toEqual([50n, 20n, 10n]);
   });
 
   it('computes linear slopes for rising frequency and falling CTR', () => {

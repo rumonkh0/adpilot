@@ -28,13 +28,25 @@ import {
   SelectValue,
   Skeleton,
 } from '@/shared/ui';
-import { fmtMoney } from '@/shared/utils/format';
+import {
+  fmtDecimal,
+  fmtInt,
+  fmtMoney,
+  fmtMoneyCompact,
+  fmtPct,
+  fmtRoas,
+} from '@/shared/utils/format';
 import { CampaignBiddingDialog } from '../components/CampaignBiddingDialog';
 import { CampaignBudgetDialog } from '../components/CampaignBudgetDialog';
 import { CampaignStatusDialog } from '../components/CampaignStatusDialog';
 import { NegativeKeywordsSection } from '../components/NegativeKeywordsSection';
 import type { CampaignDetailAdGroup } from '../model';
-import { useCampaignDetail, useCampaignTimeseries } from '../queries';
+import {
+  useCampaignAdGroupMetrics,
+  useCampaignDetail,
+  useCampaignMetrics,
+  useCampaignTimeseries,
+} from '../queries';
 
 export function CampaignDetailView({
   campaignId,
@@ -58,6 +70,15 @@ export function CampaignDetailView({
 
   const campaign = detailQuery.data;
   const ts = tsQuery.data;
+
+  const cmpMetricsQuery = useCampaignMetrics(campaignId, campaign?.platform, filters);
+  const agMetricsQuery = useCampaignAdGroupMetrics(campaignId, campaign?.platform, filters);
+
+  const cmpMetrics = cmpMetricsQuery.data?.metrics;
+  const agMetricsById = useMemo(
+    () => new Map((agMetricsQuery.data?.data ?? []).map((row) => [row.id, row.metrics])),
+    [agMetricsQuery.data],
+  );
 
   const adGroupColumns = useMemo<DataTableColumn<CampaignDetailAdGroup>[]>(
     () => [
@@ -98,6 +119,56 @@ export function CampaignDetailView({
           ) : (
             <span className="text-xs text-muted-foreground">—</span>
           ),
+      },
+      {
+        id: 'spend',
+        header: 'Spend',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell
+            micros={agMetricsById.get(row.original.id)?.costMicros}
+            currency={campaign?.currency ?? 'USD'}
+            compact
+          />
+        ),
+      },
+      {
+        id: 'ctr',
+        header: 'CTR',
+        align: 'right',
+        cell: ({ row }) => fmtPct(agMetricsById.get(row.original.id)?.ctr),
+      },
+      {
+        id: 'cpc',
+        header: 'CPC',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell
+            micros={agMetricsById.get(row.original.id)?.cpcMicros}
+            currency={campaign?.currency ?? 'USD'}
+          />
+        ),
+      },
+      {
+        id: 'cpm',
+        header: 'CPM',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell
+            micros={agMetricsById.get(row.original.id)?.cpmMicros}
+            currency={campaign?.currency ?? 'USD'}
+          />
+        ),
+      },
+      {
+        id: 'roas',
+        header: 'ROAS',
+        align: 'right',
+        cell: ({ row }) => (
+          <span className="font-semibold">
+            {fmtRoas(agMetricsById.get(row.original.id)?.roas)}
+          </span>
+        ),
       },
       {
         id: 'actions',
@@ -142,7 +213,7 @@ export function CampaignDetailView({
         },
       },
     ],
-    [campaign],
+    [campaign, agMetricsById],
   );
 
   if (detailQuery.isLoading) {
@@ -289,6 +360,55 @@ export function CampaignDetailView({
 
       <FilterBar hidePlatform />
 
+      <KpiGrid columns={4}>
+        <KpiCard
+          metric="costMicros"
+          loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+          value={cmpMetrics ? fmtMoneyCompact(cmpMetrics.costMicros, campaign.currency) : '—'}
+        />
+        <KpiCard
+          metric="conversionValueMicros"
+          loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+          value={
+            cmpMetrics
+              ? fmtMoneyCompact(cmpMetrics.conversionValueMicros, campaign.currency)
+              : '—'
+          }
+        />
+        <KpiCard
+          metric="roas"
+          loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+          value={cmpMetrics ? fmtRoas(cmpMetrics.roas) : '—'}
+        />
+        <KpiCard
+          metric="conversions"
+          loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+          value={cmpMetrics ? fmtDecimal(cmpMetrics.conversions) : '—'}
+        />
+        <KpiCard
+          metric="cpaMicros"
+          loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+          value={cmpMetrics ? fmtMoneyCompact(cmpMetrics.cpaMicros, campaign.currency) : '—'}
+        />
+        <KpiCard
+          metric="ctr"
+          loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+          value={cmpMetrics ? fmtPct(cmpMetrics.ctr) : '—'}
+          subValue={cmpMetrics ? `${fmtInt(cmpMetrics.clicks)} clicks` : undefined}
+        />
+        <KpiCard
+          metric="cpcMicros"
+          loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+          value={cmpMetrics ? fmtMoneyCompact(cmpMetrics.cpcMicros, campaign.currency) : '—'}
+        />
+        <KpiCard
+          metric="cpmMicros"
+          loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+          value={cmpMetrics ? fmtMoneyCompact(cmpMetrics.cpmMicros, campaign.currency) : '—'}
+          subValue={cmpMetrics ? `${fmtInt(cmpMetrics.impressions)} impr.` : undefined}
+        />
+      </KpiGrid>
+
       <ChartCard
         title="Campaign Trend"
         description="Daily entity performance in the selected date window"
@@ -310,6 +430,9 @@ export function CampaignDetailView({
               <SelectItem value="roas">ROAS</SelectItem>
               <SelectItem value="clicks">Clicks</SelectItem>
               <SelectItem value="ctr">CTR</SelectItem>
+              <SelectItem value="cpcMicros">CPC</SelectItem>
+              <SelectItem value="cpmMicros">CPM</SelectItem>
+              <SelectItem value="cpaMicros">CPA</SelectItem>
             </SelectContent>
           </Select>
         }

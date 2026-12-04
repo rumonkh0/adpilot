@@ -6,12 +6,19 @@ export type MetricKey =
   | 'clicks'
   | 'ctr'
   | 'cpcMicros'
+  | 'cpmMicros'
   | 'conversions'
   | 'conversionValueMicros'
   | 'roas'
   | 'cpaMicros'
   | 'mer'
+  | 'poas'
   | 'ncacMicros'
+  | 'aovMicros'
+  | 'grossProfitMicros'
+  | 'netProfitMicros'
+  | 'grossMarginPct'
+  | 'netMarginPct'
   | 'impressionShare'
   | 'frequency'
   | 'qualityScore';
@@ -63,6 +70,14 @@ export const METRIC_META: Record<MetricKey, MetricDefinition> = {
     polarity: 'lower_is_better',
     isMoney: true,
   },
+  cpmMicros: {
+    key: 'cpmMicros',
+    label: 'Cost Per Mille',
+    shortLabel: 'CPM',
+    description: 'Cost per 1,000 ad impressions (cost * 1,000 / impressions).',
+    polarity: 'lower_is_better',
+    isMoney: true,
+  },
   conversions: {
     key: 'conversions',
     label: 'Conversions',
@@ -100,6 +115,13 @@ export const METRIC_META: Record<MetricKey, MetricDefinition> = {
     description: 'Blended total business revenue divided by total ad spend.',
     polarity: 'higher_is_better',
   },
+  poas: {
+    key: 'poas',
+    label: 'Profit on Ad Spend',
+    shortLabel: 'POAS',
+    description: 'Gross profit (after COGS, shipping, and fees) divided by total ad spend.',
+    polarity: 'higher_is_better',
+  },
   ncacMicros: {
     key: 'ncacMicros',
     label: 'New Customer CAC',
@@ -107,6 +129,44 @@ export const METRIC_META: Record<MetricKey, MetricDefinition> = {
     description: 'Total blended ad spend per newly acquired customer.',
     polarity: 'lower_is_better',
     isMoney: true,
+  },
+  aovMicros: {
+    key: 'aovMicros',
+    label: 'Average Order Value',
+    shortLabel: 'AOV',
+    description: 'Recognized net revenue divided by completed and processing orders.',
+    polarity: 'higher_is_better',
+    isMoney: true,
+  },
+  grossProfitMicros: {
+    key: 'grossProfitMicros',
+    label: 'Gross Profit',
+    shortLabel: 'Gross Profit',
+    description: 'Recognized net order revenue minus COGS, shipping costs, and payment fees.',
+    polarity: 'higher_is_better',
+    isMoney: true,
+  },
+  netProfitMicros: {
+    key: 'netProfitMicros',
+    label: 'Net Profit (After Ads)',
+    shortLabel: 'Net Profit',
+    description: 'Gross profit minus total advertising spend across platforms.',
+    polarity: 'higher_is_better',
+    isMoney: true,
+  },
+  grossMarginPct: {
+    key: 'grossMarginPct',
+    label: 'Gross Margin',
+    shortLabel: 'Gross Margin %',
+    description: 'Gross profit as a percentage of recognized net order revenue.',
+    polarity: 'higher_is_better',
+  },
+  netMarginPct: {
+    key: 'netMarginPct',
+    label: 'Net Margin',
+    shortLabel: 'Net Margin %',
+    description: 'Net profit (after ad spend) as a percentage of recognized net revenue.',
+    polarity: 'higher_is_better',
   },
   impressionShare: {
     key: 'impressionShare',

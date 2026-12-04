@@ -5,6 +5,7 @@ import {
   EntityStatus,
   EntityType,
   Money,
+  OrderStatus,
   Platform,
 } from '@adpilot/shared';
 
@@ -225,15 +226,47 @@ export interface TouchPointDomain {
   readonly position: number;
 }
 
+export interface ProductDomain {
+  readonly sku: string;
+  readonly name: string;
+  readonly currency: string;
+  readonly priceMicros: bigint;
+  readonly unitCogsMicros: bigint;
+  readonly isActive: boolean;
+}
+
+export interface OrderItemDomain {
+  readonly sku: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly unitPriceMicros: bigint;
+  readonly unitCogsMicros: bigint;
+  readonly discountMicros: bigint;
+  readonly lineNetMicros: bigint;
+  readonly lineCogsMicros: bigint;
+}
+
 export interface OrderDomain {
   readonly externalId: string;
   readonly customerExternalId: string;
   readonly orderedAt: string; // ISO UTC
+  readonly status: OrderStatus;
+  readonly grossRevenueMicros: bigint;
+  readonly discountMicros: bigint;
+  readonly shippingChargedMicros: bigint;
+  readonly taxMicros: bigint;
+  readonly refundedMicros: bigint;
   readonly revenueMicros: bigint;
   readonly currency: string;
+  readonly cogsMicros: bigint;
+  readonly isEstimatedCogs: boolean;
+  readonly shippingCostMicros: bigint;
+  readonly paymentFeeMicros: bigint;
+  readonly grossProfitMicros: bigint;
   readonly isNewCustomer: boolean;
   readonly utmSource?: string | null;
   readonly utmCampaign?: string | null;
+  readonly items: OrderItemDomain[];
   readonly touchpoints: TouchPointDomain[];
 }
 

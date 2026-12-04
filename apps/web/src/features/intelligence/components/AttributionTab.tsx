@@ -15,6 +15,7 @@ import {
   MoneyCell,
   PlatformBadge,
   SectionCard,
+  SignedMoneyCell,
   type DataTableColumn,
 } from '@/shared/patterns';
 import { Badge, Skeleton } from '@/shared/ui';
@@ -69,7 +70,7 @@ export function AttributionTab(): React.ReactElement {
         label: ch.channel,
         value: microsToChartNumber(ch.attributedRevenueMicros),
         formattedValue: fmtMoneyCompact(ch.attributedRevenueMicros, currency),
-        secondaryText: `${fmtDecimal(ch.attributedOrders.toFixed(2), 2)} orders · ROAS ${fmtRoas(ch.roas)}`,
+        secondaryText: `${fmtDecimal(ch.attributedOrders.toFixed(2), 2)} orders · ROAS ${fmtRoas(ch.roas)} · POAS ${fmtRoas(ch.poas)}`,
       })),
     [data, currency],
   );
@@ -108,12 +109,33 @@ export function AttributionTab(): React.ReactElement {
         ),
       },
       {
+        id: 'grossProfitMicros',
+        header: 'Attributed Gross Profit',
+        align: 'right',
+        cell: ({ row }) => (
+          <SignedMoneyCell
+            micros={row.original.grossProfitMicros}
+            currency={currency}
+          />
+        ),
+      },
+      {
         id: 'roas',
         header: 'Attributed ROAS',
         align: 'right',
         cell: ({ row }) => (
           <span className="font-mono font-semibold tabular-nums text-primary">
             {fmtRoas(row.original.roas)}
+          </span>
+        ),
+      },
+      {
+        id: 'poas',
+        header: 'Attributed POAS',
+        align: 'right',
+        cell: ({ row }) => (
+          <span className="font-mono font-semibold tabular-nums text-emerald-400">
+            {fmtRoas(row.original.poas)}
           </span>
         ),
       },

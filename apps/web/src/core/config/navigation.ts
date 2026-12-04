@@ -80,7 +80,7 @@ export const NAVIGATION_GROUPS: NavGroupConfig[] = [
         icon: 'inbox',
         phase: 2,
         shortcut: 'g a',
-        description: 'Unified review queue for drafts and AI agent proposals',
+        description: 'Manual write approvals & deterministic rule-based recommendations preview',
       },
       {
         id: 'builder',
@@ -110,7 +110,7 @@ export const NAVIGATION_GROUPS: NavGroupConfig[] = [
         href: '/intelligence/website',
         icon: 'globe',
         phase: 2,
-        description: 'GA4 conversion funnel, Search Console overlap, and attribution',
+        description: 'GA4 traffic, landing pages, conversion funnel, Search Console SEO & attribution',
       },
     ],
   },

@@ -159,8 +159,13 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
   const approvalNotRequired = guardrailChecks.some(
     (c) => c.rule === 'requireApproval' && c.note?.toLowerCase().includes('not required'),
   );
+  const isModificationDraft =
+    draft.kind === 'BUDGET_CHANGE' || draft.kind === 'STATUS_CHANGE';
   const isPublishableKind =
-    draft.kind === 'CAMPAIGN' || draft.kind === 'AD_GROUP' || draft.kind === 'AD';
+    draft.kind === 'CAMPAIGN' ||
+    draft.kind === 'AD_GROUP' ||
+    draft.kind === 'AD' ||
+    isModificationDraft;
   const canValidate = draft.status === 'DRAFT' || draft.status === 'VALIDATED';
   const canApprove = draft.status === 'VALIDATED' || draft.status === 'PENDING_APPROVAL';
   const canReject =
@@ -267,7 +272,7 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
           {canPublish && (
             <Button type="button" size="sm" onClick={() => setPublishOpen(true)}>
               <Rocket className="h-3.5 w-3.5" />
-              Publish (PAUSED)
+              {isModificationDraft ? 'Publish Changes' : 'Publish (PAUSED)'}
             </Button>
           )}
         </div>
@@ -511,15 +516,30 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
       <ConfirmWriteDialog
         open={publishOpen}
         onOpenChange={setPublishOpen}
-        title="Publish Draft (PAUSED)"
-        description="Creates the campaign/entity on the ad platform in PAUSED state. No spend occurs until explicitly activated."
+        title={isModificationDraft ? 'Publish Campaign Changes' : 'Publish Draft (PAUSED)'}
+        description={
+          isModificationDraft
+            ? 'Applies the validated budget, status, or negative keyword change to the platform via GuardedWriteExecutor.'
+            : 'Creates the campaign/entity on the ad platform in PAUSED state. No spend occurs until explicitly activated.'
+        }
         requireReason={false}
-        diffRows={[
-          { label: 'Draft Status', before: draft.status, after: 'PUBLISHED' },
-          { label: 'Platform Status', before: 'Not on platform', after: 'PAUSED' },
-        ]}
-        confirmLabel="Publish PAUSED"
-        successToastMessage="Published to platform in PAUSED state."
+        diffRows={
+          isModificationDraft
+            ? [
+                { label: 'Draft Status', before: draft.status, after: 'PUBLISHED' },
+                { label: 'Write Kind', before: 'Pending', after: draft.kind },
+              ]
+            : [
+                { label: 'Draft Status', before: draft.status, after: 'PUBLISHED' },
+                { label: 'Platform Status', before: 'Not on platform', after: 'PAUSED' },
+              ]
+        }
+        confirmLabel={isModificationDraft ? 'Publish Changes' : 'Publish PAUSED'}
+        successToastMessage={
+          isModificationDraft
+            ? 'Changes published to platform successfully.'
+            : 'Published to platform in PAUSED state.'
+        }
         onConfirm={async () => {
           try {
             const res = await publishMutation.mutateAsync({ version: draft.version });

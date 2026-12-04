@@ -185,7 +185,7 @@ export const OverviewTotalsSchema = z.object({
   clicks: z.number().int(),
   ctr: z.number(),
   cpcMicros: MicrosStringSchema,
-  cpmMicros: MicrosStringSchema.optional(),
+  cpmMicros: MicrosStringSchema,
   conversions: DecimalStringSchema,
   conversionValueMicros: MicrosStringSchema,
   roas: z.number(),
@@ -197,7 +197,7 @@ export const OverviewResponseSchema = z.object({
   compareTo: z.object({ from: IsoDateSchema, to: IsoDateSchema }).optional(),
   currency: CurrencyCodeSchema,
   totals: OverviewTotalsSchema,
-  unitEconomics: UnitEconomicsSummarySchema.optional(),
+  unitEconomics: UnitEconomicsSummarySchema,
   deltaPct: z
     .object({
       costMicros: z.number().nullable(),
@@ -212,9 +212,9 @@ export const OverviewResponseSchema = z.object({
       costMicros: MicrosStringSchema,
       impressions: z.number().int(),
       clicks: z.number().int(),
-      ctr: z.number().optional(),
-      cpcMicros: MicrosStringSchema.optional(),
-      cpmMicros: MicrosStringSchema.optional(),
+      ctr: z.number(),
+      cpcMicros: MicrosStringSchema,
+      cpmMicros: MicrosStringSchema,
       conversions: DecimalStringSchema,
       conversionValueMicros: MicrosStringSchema,
       roas: z.number(),
@@ -262,7 +262,7 @@ export const TimeseriesPointSchema = z.object({
   clicks: z.number().int(),
   ctr: z.number(),
   cpcMicros: MicrosStringSchema,
-  cpmMicros: MicrosStringSchema.optional(),
+  cpmMicros: MicrosStringSchema,
   conversions: DecimalStringSchema,
   conversionValueMicros: MicrosStringSchema,
   roas: z.number(),
@@ -318,7 +318,7 @@ export const CampaignTableRowSchema = z.object({
     clicks: z.number().int(),
     ctr: z.number(),
     cpcMicros: MicrosStringSchema,
-    cpmMicros: MicrosStringSchema.optional(),
+    cpmMicros: MicrosStringSchema,
     conversions: DecimalStringSchema,
     conversionValueMicros: MicrosStringSchema,
     roas: z.number(),
@@ -361,8 +361,8 @@ export const BreakdownResponseSchema = z.object({
       impressions: z.number().int(),
       clicks: z.number().int(),
       ctr: z.number(),
-      cpcMicros: MicrosStringSchema.optional(),
-      cpmMicros: MicrosStringSchema.optional(),
+      cpcMicros: MicrosStringSchema,
+      cpmMicros: MicrosStringSchema,
       conversions: DecimalStringSchema,
       conversionValueMicros: MicrosStringSchema,
       roas: z.number(),
@@ -372,7 +372,7 @@ export const BreakdownResponseSchema = z.object({
 export type BreakdownResponse = z.infer<typeof BreakdownResponseSchema>;
 
 export const SearchTermsResponseSchema = z.object({
-  currency: CurrencyCodeSchema.optional(),
+  currency: CurrencyCodeSchema,
   data: z.array(
     z.object({
       term: z.string(),
@@ -383,12 +383,12 @@ export const SearchTermsResponseSchema = z.object({
       impressions: z.number().int(),
       clicks: z.number().int(),
       conversions: DecimalStringSchema,
-      conversionValueMicros: MicrosStringSchema.optional(),
-      ctr: z.number().optional(),
-      cpcMicros: MicrosStringSchema.optional(),
-      cpmMicros: MicrosStringSchema.optional(),
-      cpaMicros: MicrosStringSchema.optional(),
-      roas: z.number().optional(),
+      conversionValueMicros: MicrosStringSchema,
+      ctr: z.number(),
+      cpcMicros: MicrosStringSchema,
+      cpmMicros: MicrosStringSchema,
+      cpaMicros: MicrosStringSchema,
+      roas: z.number(),
       isWaste: z.boolean(),
       suggestedNegative: z
         .object({
@@ -467,8 +467,8 @@ export const CreativesAnalyticsResponseSchema = z.object({
         impressions: z.number().int(),
         clicks: z.number().int(),
         ctr: z.number(),
-        cpcMicros: MicrosStringSchema.optional(),
-        cpmMicros: MicrosStringSchema.optional(),
+        cpcMicros: MicrosStringSchema,
+        cpmMicros: MicrosStringSchema,
         conversions: DecimalStringSchema,
         conversionValueMicros: MicrosStringSchema,
         roas: z.number(),
@@ -508,7 +508,7 @@ export const CreativeFatigueItemSchema = z.object({
 export type CreativeFatigueItem = z.infer<typeof CreativeFatigueItemSchema>;
 
 export const CreativeFatigueResponseSchema = z.object({
-  currency: CurrencyCodeSchema.optional(),
+  currency: CurrencyCodeSchema,
   data: z.array(CreativeFatigueItemSchema),
 });
 export type CreativeFatigueResponse = z.infer<typeof CreativeFatigueResponseSchema>;
@@ -523,7 +523,7 @@ export const CrossChannelResponseSchema = z.object({
     newCustomers: z.number().int(),
     ncacMicros: MicrosStringSchema,
   }),
-  unitEconomics: UnitEconomicsSummarySchema.optional(),
+  unitEconomics: UnitEconomicsSummarySchema,
   platformClaimed: z.object({
     conversions: DecimalStringSchema,
     actualOrders: z.number().int(),
@@ -576,9 +576,9 @@ export const AttributionResponseSchema = z.object({
       platform: PlatformSchema.nullable(),
       attributedOrders: z.number(),
       attributedRevenueMicros: MicrosStringSchema,
-      grossProfitMicros: SignedMicrosStringSchema.optional(),
+      grossProfitMicros: SignedMicrosStringSchema,
       roas: z.number().nullable(),
-      poas: z.number().nullable().optional(),
+      poas: z.number().nullable(),
     }),
   ),
   topPaths: z.array(

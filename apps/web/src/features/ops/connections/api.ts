@@ -3,13 +3,21 @@ import {
   ConnectionItemSchema,
   ConnectionsListResponseSchema,
   HealthConnectionsResponseSchema,
+  MarketingConnectionDiagnosticSchema,
+  MarketingIntegrationItemSchema,
+  MarketingIntegrationsListResponseSchema,
   type ConnectionDiagnostic,
   type ConnectionItem,
   type ConnectionsListResponse,
   type CreateConnectionRequest,
   type HealthConnectionsResponse,
+  type MarketingConnectionDiagnostic,
+  type MarketingIntegrationItem,
+  type MarketingIntegrationsListResponse,
+  type MarketingProvider,
   type Platform,
   type UpdateConnectionRequest,
+  type UpsertMarketingIntegrationRequest,
 } from '@adpilot/shared';
 import { apiClient } from '@/core/api';
 
@@ -41,5 +49,33 @@ export const connectionsApi = {
 
   update(connectionId: string, body: UpdateConnectionRequest): Promise<ConnectionItem> {
     return apiClient.patch(`/connections/${connectionId}`, body, ConnectionItemSchema);
+  },
+
+  listMarketing(signal?: AbortSignal): Promise<MarketingIntegrationsListResponse> {
+    return apiClient.get(
+      '/connections/marketing',
+      MarketingIntegrationsListResponseSchema,
+      undefined,
+      signal,
+    );
+  },
+
+  upsertMarketing(
+    provider: MarketingProvider,
+    body: UpsertMarketingIntegrationRequest,
+  ): Promise<MarketingIntegrationItem> {
+    return apiClient.put(
+      `/connections/marketing/${provider.toLowerCase()}`,
+      body,
+      MarketingIntegrationItemSchema,
+    );
+  },
+
+  testMarketing(provider: MarketingProvider): Promise<MarketingConnectionDiagnostic> {
+    return apiClient.post(
+      `/connections/marketing/${provider.toLowerCase()}/test`,
+      {},
+      MarketingConnectionDiagnosticSchema,
+    );
   },
 };

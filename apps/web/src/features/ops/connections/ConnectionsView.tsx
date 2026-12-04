@@ -1,5 +1,11 @@
-import type { ConnectionDiagnostic, ConnectionItem } from '@adpilot/shared';
-import { Activity, CheckCircle2, KeyRound, Pencil, Plus, XCircle } from 'lucide-react';
+import type {
+  ConnectionDiagnostic,
+  ConnectionItem,
+  MarketingConnectionDiagnostic,
+  MarketingIntegrationItem,
+  MarketingProvider,
+} from '@adpilot/shared';
+import { Activity, CheckCircle2, Globe, KeyRound, Pencil, Plus, XCircle } from 'lucide-react';
 import React, { useState } from 'react';
 import { toast } from 'sonner';
 import { isApiError } from '@/core/api';
@@ -22,21 +28,38 @@ import {
 } from '@/shared/ui';
 import { fmtDateTime } from '@/shared/utils/format';
 import { ConnectionCredentialsDialog } from './ConnectionCredentialsDialog';
+import { MarketingIntegrationDialog } from './MarketingIntegrationDialog';
 import {
   useConnectionsHealth,
   useConnectionsList,
+  useMarketingIntegrations,
   useTestConnectionMutation,
+  useTestMarketingIntegrationMutation,
 } from './queries';
+
+const MARKETING_PROVIDERS: readonly MarketingProvider[] = ['GA4', 'GSC'];
 
 export function ConnectionsView(): React.ReactElement {
   const listQuery = useConnectionsList();
   const healthQuery = useConnectionsHealth();
+  const marketingQuery = useMarketingIntegrations();
   const testMutation = useTestConnectionMutation();
+  const testMarketingMutation = useTestMarketingIntegrationMutation();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ConnectionItem | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [latestResults, setLatestResults] = useState<Record<string, ConnectionDiagnostic>>({});
+
+  const [mktDialogProvider, setMktDialogProvider] = useState<MarketingProvider | null>(null);
+  const [mktTestingProvider, setMktTestingProvider] = useState<MarketingProvider | null>(null);
+  const [mktResults, setMktResults] = useState<
+    Partial<Record<MarketingProvider, MarketingConnectionDiagnostic>>
+  >({});
+
+  const marketingByProvider = new Map<MarketingProvider, MarketingIntegrationItem>(
+    (marketingQuery.data?.data ?? []).map((item) => [item.provider, item]),
+  );
 
   const connections = listQuery.data?.data ?? [];
   const healthByConnId = new Map(
@@ -56,6 +79,21 @@ export function ConnectionsView(): React.ReactElement {
       toast.error(isApiError(err) ? `${err.message} (${err.code})` : 'Connection test failed.');
     } finally {
       setTestingId(null);
+    }
+  };
+
+  const handleTestMarketing = async (provider: MarketingProvider) => {
+    setMktTestingProvider(provider);
+    try {
+      const diag = await testMarketingMutation.mutateAsync(provider);
+      setMktResults((prev) => ({ ...prev, [provider]: diag }));
+      toast.success(`${provider} check finished: ${diag.status}`);
+    } catch (err) {
+      toast.error(
+        isApiError(err) ? `${err.message} (${err.code})` : `${provider} connection test failed.`,
+      );
+    } finally {
+      setMktTestingProvider(null);
     }
   };
 
@@ -257,10 +295,124 @@ export function ConnectionsView(): React.ReactElement {
         </div>
       )}
 
+      <div className="mt-8 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-foreground">
+            Website &amp; Search Integrations (GA4 &amp; Google Search Console)
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Configure GA4 Data API v1beta property credentials and Search Console verification for Web Traffic &amp; SEO analytics.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {MARKETING_PROVIDERS.map((provider) => {
+            const item = marketingByProvider.get(provider);
+            const diag = mktResults[provider];
+            const isTesting = mktTestingProvider === provider;
+
+            return (
+              <Card key={provider}>
+                <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0 pb-3">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="gap-1 font-mono text-[10px]">
+                        <Globe className="h-3 w-3" />
+                        {provider}
+                      </Badge>
+                      <StatusBadge status={item?.status ?? 'PENDING'} />
+                      <Badge variant="outline" className="text-[10px]">
+                        {item?.mode ?? 'DEMO'}
+                      </Badge>
+                    </div>
+                    <CardTitle className="text-base">
+                      {item?.label ??
+                        (provider === 'GA4' ? 'Google Analytics 4' : 'Google Search Console')}
+                    </CardTitle>
+                    <CardDescription>
+                      {provider === 'GA4' ? 'Property ID' : 'Site URL'}:{' '}
+                      <span className="font-mono text-foreground">
+                        {item?.externalPropertyId ?? 'Not configured'}
+                      </span>
+                    </CardDescription>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setMktDialogProvider(provider)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Configure
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isTesting}
+                      onClick={() => void handleTestMarketing(provider)}
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      {isTesting ? 'Testing…' : 'Test Connection'}
+                    </Button>
+                  </div>
+                </CardHeader>
+
+                <CardContent className="space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      <KeyRound className="h-3.5 w-3.5" />
+                      {item?.hasCredentials ? 'OAuth credentials encrypted' : 'Demo / env fallback'}
+                    </span>
+                    <span>· Last synced: {fmtDateTime(item?.lastSyncedAt)}</span>
+                  </div>
+
+                  {item?.lastError && (
+                    <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-400">
+                      {item.lastError}
+                    </div>
+                  )}
+
+                  {diag && (
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <div className="flex items-center gap-2 text-xs font-medium">
+                        {diag.ok ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                        ) : (
+                          <XCircle className="h-4 w-4 text-rose-500" />
+                        )}
+                        <span>
+                          Diagnostic: {diag.status} (Checked {fmtDateTime(diag.checkedAt)})
+                        </span>
+                      </div>
+                      {diag.whatToFix.length > 0 && (
+                        <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+                          {diag.whatToFix.map((fix, idx) => (
+                            <li key={idx}>{fix}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      </div>
+
       <ConnectionCredentialsDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         editing={editing}
+      />
+
+      <MarketingIntegrationDialog
+        open={mktDialogProvider !== null}
+        onOpenChange={(open) => !open && setMktDialogProvider(null)}
+        provider={mktDialogProvider}
+        existing={mktDialogProvider ? (marketingByProvider.get(mktDialogProvider) ?? null) : null}
       />
     </PageShell>
   );

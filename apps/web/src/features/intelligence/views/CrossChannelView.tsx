@@ -19,12 +19,15 @@ import {
   ErrorState,
   KpiCard,
   KpiGrid,
+  MoneyCell,
   PageShell,
   PlatformBadge,
   SectionCard,
+  SignedMoneyCell,
   StatusBadge,
   type DataTableColumn,
 } from '@/shared/patterns';
+import { Badge } from '@/shared/ui';
 import {
   fmtDecimal,
   fmtInt,
@@ -133,6 +136,101 @@ export function CrossChannelView(): React.ReactElement {
               value={data ? fmtMoneyCompact(data.blended.ncacMicros, data.currency) : '—'}
             />
           </KpiGrid>
+
+          {data && (
+            <SectionCard
+              title="Unit Economics & Business P&L Waterfall"
+              description="Reconciles gross storefront sales against discounts, refunds, COGS, shipping, fees, and ad spend."
+              actions={
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className="text-[11px] font-normal">
+                    {fmtInt(data.unitEconomics.validOrders)} valid ·{' '}
+                    {fmtInt(data.unitEconomics.cancelledOrders)} cancelled ·{' '}
+                    {fmtInt(data.unitEconomics.refundedOrders)} refunded (
+                    {fmtPctDirect(data.unitEconomics.cancellationRatePct, 1)})
+                  </Badge>
+                  {data.unitEconomics.hasEstimatedCogs && (
+                    <Badge
+                      variant="secondary"
+                      className="border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-400"
+                    >
+                      Includes estimated COGS
+                    </Badge>
+                  )}
+                </div>
+              }
+            >
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                <div className="divide-y divide-border rounded-lg border border-border bg-muted/20 text-xs lg:col-span-2">
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <span className="text-muted-foreground">Gross Storefront Revenue</span>
+                    <MoneyCell micros={data.unitEconomics.grossRevenueMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <span className="text-muted-foreground">(-) Discounts</span>
+                    <MoneyCell micros={data.unitEconomics.discountMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <span className="text-muted-foreground">(+) Shipping Charged to Customer</span>
+                    <MoneyCell micros={data.unitEconomics.shippingChargedMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <span className="text-muted-foreground">(-) Refunded Orders</span>
+                    <MoneyCell micros={data.unitEconomics.refundedMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between bg-muted/40 px-4 py-2.5 font-medium">
+                    <span>= Recognized Net Revenue</span>
+                    <MoneyCell micros={data.unitEconomics.netRevenueMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <span className="text-muted-foreground">(-) Cost of Goods Sold (COGS)</span>
+                    <MoneyCell micros={data.unitEconomics.cogsMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <span className="text-muted-foreground">(-) Outbound Shipping Cost</span>
+                    <MoneyCell micros={data.unitEconomics.shippingCostMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <span className="text-muted-foreground">(-) Payment Gateway Fees</span>
+                    <MoneyCell micros={data.unitEconomics.paymentFeeMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between bg-muted/40 px-4 py-2.5 font-semibold">
+                    <span>= Gross Profit (Before Ads)</span>
+                    <SignedMoneyCell micros={data.unitEconomics.grossProfitMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2.5">
+                    <span className="text-muted-foreground">(-) Total Ad Spend (Google + Meta)</span>
+                    <MoneyCell micros={data.unitEconomics.adSpendMicros} currency={data.currency} />
+                  </div>
+                  <div className="flex items-center justify-between bg-card px-4 py-3 text-sm font-semibold">
+                    <span>= Net Contribution Profit</span>
+                    <SignedMoneyCell micros={data.unitEconomics.netProfitMicros} currency={data.currency} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 content-start">
+                  <KpiCard
+                    metric="aovMicros"
+                    value={fmtMoneyCompact(data.unitEconomics.aovMicros, data.currency)}
+                    subValue={`${fmtInt(data.unitEconomics.validOrders)} valid orders`}
+                  />
+                  <KpiCard
+                    metric="poas"
+                    value={fmtRoas(data.unitEconomics.poas)}
+                    subValue={`MER ${fmtRoas(data.unitEconomics.mer)}`}
+                  />
+                  <KpiCard
+                    metric="grossMarginPct"
+                    value={fmtPctDirect(data.unitEconomics.grossMarginPct, 1)}
+                  />
+                  <KpiCard
+                    metric="netMarginPct"
+                    value={fmtPctDirect(data.unitEconomics.netMarginPct, 1)}
+                  />
+                </div>
+              </div>
+            </SectionCard>
+          )}
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <ChartCard

@@ -4,11 +4,19 @@ import type {
   CreateUserRequest,
   UpdateGuardrailPolicyRequest,
   UpdateUserRequest,
+  UpsertExchangeRateRequest,
+  UpsertProductsCogsRequest,
 } from '@adpilot/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/core/auth';
 import { auditKeys } from '../audit/queries';
-import { accountSecurityApi, adminUsersApi, guardrailsApi } from './api';
+import {
+  accountSecurityApi,
+  adminUsersApi,
+  exchangeRatesApi,
+  guardrailsApi,
+  productsApi,
+} from './api';
 
 export const settingsKeys = {
   all: ['ops', 'settings'] as const,
@@ -16,6 +24,8 @@ export const settingsKeys = {
   users: ['ops', 'settings', 'users'] as const,
   me: ['ops', 'settings', 'me'] as const,
   sessions: ['ops', 'settings', 'sessions'] as const,
+  products: ['ops', 'settings', 'products'] as const,
+  exchangeRates: ['ops', 'settings', 'exchange-rates'] as const,
 };
 
 export function useGuardrailsList() {
@@ -123,6 +133,51 @@ export function useChangePasswordMutation() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: settingsKeys.sessions }),
         queryClient.invalidateQueries({ queryKey: auditKeys.all }),
+      ]);
+    },
+  });
+}
+
+export function useProductsList() {
+  return useQuery({
+    queryKey: settingsKeys.products,
+    queryFn: ({ signal }) => productsApi.list(signal),
+  });
+}
+
+export function useUpsertProductsCogsMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpsertProductsCogsRequest) => productsApi.upsertCogs(body),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: settingsKeys.products }),
+        queryClient.invalidateQueries({ queryKey: auditKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['overview'] }),
+        queryClient.invalidateQueries({ queryKey: ['intelligence'] }),
+      ]);
+    },
+  });
+}
+
+export function useExchangeRatesList() {
+  return useQuery({
+    queryKey: settingsKeys.exchangeRates,
+    queryFn: ({ signal }) => exchangeRatesApi.list(signal),
+  });
+}
+
+export function useUpsertExchangeRateMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpsertExchangeRateRequest) => exchangeRatesApi.upsert(body),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: settingsKeys.exchangeRates }),
+        queryClient.invalidateQueries({ queryKey: auditKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['overview'] }),
+        queryClient.invalidateQueries({ queryKey: ['channels'] }),
+        queryClient.invalidateQueries({ queryKey: ['intelligence'] }),
       ]);
     },
   });

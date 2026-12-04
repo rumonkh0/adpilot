@@ -1,6 +1,7 @@
 import type {
   ActivateCampaignRequest,
   AddNegativeKeywordsRequest,
+  Platform,
   UpdateAdGroupBudgetRequest,
   UpdateCampaignBiddingRequest,
   UpdateCampaignBudgetRequest,
@@ -15,6 +16,10 @@ export const campaignKeys = {
   detail: (id: string) => ['campaigns', 'detail', id] as const,
   timeseries: (id: string, filters: GlobalFilters) =>
     ['campaigns', 'timeseries', id, filters] as const,
+  metrics: (id: string, platform: Platform | undefined, filters: GlobalFilters) =>
+    ['campaigns', 'metrics', id, platform, filters.from, filters.to] as const,
+  adGroupMetrics: (id: string, platform: Platform | undefined, filters: GlobalFilters) =>
+    ['campaigns', 'ad-group-metrics', id, platform, filters.from, filters.to] as const,
 };
 
 export function useCampaignDetail(campaignId: string) {
@@ -30,6 +35,35 @@ export function useCampaignTimeseries(campaignId: string, filters: GlobalFilters
     queryKey: campaignKeys.timeseries(campaignId, filters),
     queryFn: ({ signal }) => campaignsApi.getTimeseries(campaignId, filters, signal),
     enabled: Boolean(campaignId),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCampaignMetrics(
+  campaignId: string,
+  platform: Platform | undefined,
+  filters: GlobalFilters,
+) {
+  return useQuery({
+    queryKey: campaignKeys.metrics(campaignId, platform, filters),
+    queryFn: async ({ signal }) => {
+      const res = await campaignsApi.getCampaignRows(platform!, filters, signal);
+      return res.data.find((row) => row.id === campaignId) ?? null;
+    },
+    enabled: Boolean(campaignId && platform),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCampaignAdGroupMetrics(
+  campaignId: string,
+  platform: Platform | undefined,
+  filters: GlobalFilters,
+) {
+  return useQuery({
+    queryKey: campaignKeys.adGroupMetrics(campaignId, platform, filters),
+    queryFn: ({ signal }) => campaignsApi.getAdGroupRows(campaignId, platform!, filters, signal),
+    enabled: Boolean(campaignId && platform),
     placeholderData: keepPreviousData,
   });
 }

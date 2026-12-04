@@ -30,6 +30,7 @@ export function CreativeFatigueTab({ platform }: { platform: Platform }): React.
     minSeverity === 'ALL' ? undefined : minSeverity,
   );
   const items = query.data?.data ?? [];
+  const currency = query.data?.currency ?? 'USD';
 
   if (query.isError) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
@@ -87,7 +88,7 @@ export function CreativeFatigueTab({ platform }: { platform: Platform }): React.
                 <div className="text-right text-xs">
                   <div className="text-muted-foreground">Est. Waste</div>
                   <div className="text-sm font-semibold text-rose-500">
-                    <MoneyCell micros={item.estimatedWasteMicros} currency="USD" />
+                    <MoneyCell micros={item.estimatedWasteMicros} currency={currency} />
                   </div>
                 </div>
               </CardHeader>

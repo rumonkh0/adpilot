@@ -8,11 +8,18 @@ import {
   decimalToChartNumber,
   fmtDecimal,
   fmtMoneyCompact,
+  fmtPct,
   fmtRoas,
   microsToChartNumber,
 } from '@/shared/utils/format';
 
-type CompareMetric = 'costMicros' | 'conversionValueMicros' | 'conversions' | 'roas';
+type CompareMetric =
+  | 'costMicros'
+  | 'conversionValueMicros'
+  | 'conversions'
+  | 'roas'
+  | 'cpcMicros'
+  | 'cpmMicros';
 
 export function PlatformComparisonCard({
   byPlatform,
@@ -46,6 +53,14 @@ export function PlatformComparisonCard({
           value = row.roas;
           formattedValue = fmtRoas(row.roas);
           break;
+        case 'cpcMicros':
+          value = microsToChartNumber(row.cpcMicros);
+          formattedValue = fmtMoneyCompact(row.cpcMicros, currency);
+          break;
+        case 'cpmMicros':
+          value = microsToChartNumber(row.cpmMicros);
+          formattedValue = fmtMoneyCompact(row.cpmMicros, currency);
+          break;
       }
 
       return { platform: row.platform, label: cfg.label, value, formattedValue };
@@ -66,6 +81,8 @@ export function PlatformComparisonCard({
             <SelectItem value="conversionValueMicros">Conv. Value</SelectItem>
             <SelectItem value="conversions">Conversions</SelectItem>
             <SelectItem value="roas">ROAS</SelectItem>
+            <SelectItem value="cpcMicros">CPC</SelectItem>
+            <SelectItem value="cpmMicros">CPM</SelectItem>
           </SelectContent>
         </Select>
       }
@@ -81,11 +98,32 @@ export function PlatformComparisonCard({
             className="flex items-center justify-between gap-4 px-3 py-2.5 text-xs"
           >
             <PlatformBadge platform={row.platform} />
-            <div className="flex flex-wrap items-center gap-4 tabular-nums">
+            <div className="flex flex-wrap items-center gap-3 tabular-nums">
               <span className="text-muted-foreground">
                 Spend:{' '}
                 <strong className="font-medium text-foreground">
                   <MoneyCell micros={row.costMicros} currency={currency} compact />
+                </strong>
+              </span>
+              <span className="text-muted-foreground">
+                Conv. Val:{' '}
+                <strong className="font-medium text-foreground">
+                  <MoneyCell micros={row.conversionValueMicros} currency={currency} compact />
+                </strong>
+              </span>
+              <span className="text-muted-foreground">
+                CTR: <strong className="font-medium text-foreground">{fmtPct(row.ctr)}</strong>
+              </span>
+              <span className="text-muted-foreground">
+                CPC:{' '}
+                <strong className="font-medium text-foreground">
+                  <MoneyCell micros={row.cpcMicros} currency={currency} compact />
+                </strong>
+              </span>
+              <span className="text-muted-foreground">
+                CPM:{' '}
+                <strong className="font-medium text-foreground">
+                  <MoneyCell micros={row.cpmMicros} currency={currency} compact />
                 </strong>
               </span>
               <span className="text-muted-foreground">

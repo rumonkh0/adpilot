@@ -41,7 +41,7 @@ export function OverviewKpiGrid({
   const delta = data?.deltaPct;
 
   return (
-    <KpiGrid columns={4}>
+    <KpiGrid columns={5}>
       <KpiCard
         metric="costMicros"
         loading={isLoading && !totals}
@@ -89,7 +89,16 @@ export function OverviewKpiGrid({
         metric="ctr"
         loading={isLoading && !totals}
         value={totals ? fmtPct(totals.ctr) : '—'}
-        subValue={totals ? `Avg CPC ${fmtMoneyCompact(totals.cpcMicros, currency)}` : undefined}
+      />
+      <KpiCard
+        metric="cpcMicros"
+        loading={isLoading && !totals}
+        value={totals ? fmtMoneyCompact(totals.cpcMicros, currency) : '—'}
+      />
+      <KpiCard
+        metric="cpmMicros"
+        loading={isLoading && !totals}
+        value={totals ? fmtMoneyCompact(totals.cpmMicros, currency) : '—'}
       />
     </KpiGrid>
   );

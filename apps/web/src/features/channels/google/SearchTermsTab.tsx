@@ -19,7 +19,14 @@ import {
   SelectValue,
   Switch,
 } from '@/shared/ui';
-import { fmtDecimal, fmtInt, fmtMoney, fmtPctDirect } from '@/shared/utils/format';
+import {
+  fmtDecimal,
+  fmtInt,
+  fmtMoney,
+  fmtPct,
+  fmtPctDirect,
+  fmtRoas,
+} from '@/shared/utils/format';
 import { ConfirmWriteDialog } from '@/shared/writes';
 import { useSearchTerms } from '../queries';
 
@@ -43,6 +50,7 @@ export function SearchTermsTab({ platform }: { platform: Platform }): React.Reac
 
   const rows = useMemo(() => query.data?.pages.flatMap((p) => p.data) ?? [], [query.data]);
   const summary = query.data?.pages[0]?.summary;
+  const currency = query.data?.pages[0]?.currency ?? 'USD';
 
   const selectedRows = useMemo(
     () => rows.filter((r) => selectedIds.has(rowKey(r))),
@@ -87,7 +95,7 @@ export function SearchTermsTab({ platform }: { platform: Platform }): React.Reac
         id: 'costMicros',
         header: 'Spend',
         align: 'right',
-        cell: ({ row }) => <MoneyCell micros={row.original.costMicros} currency="USD" />,
+        cell: ({ row }) => <MoneyCell micros={row.original.costMicros} currency={currency} />,
       },
       {
         id: 'impressions',
@@ -102,10 +110,42 @@ export function SearchTermsTab({ platform }: { platform: Platform }): React.Reac
         cell: ({ row }) => fmtInt(row.original.clicks),
       },
       {
+        id: 'ctr',
+        header: 'CTR',
+        align: 'right',
+        cell: ({ row }) => fmtPct(row.original.ctr),
+      },
+      {
+        id: 'cpcMicros',
+        header: 'CPC',
+        align: 'right',
+        cell: ({ row }) => <MoneyCell micros={row.original.cpcMicros} currency={currency} />,
+      },
+      {
+        id: 'cpmMicros',
+        header: 'CPM',
+        align: 'right',
+        cell: ({ row }) => <MoneyCell micros={row.original.cpmMicros} currency={currency} />,
+      },
+      {
         id: 'conversions',
         header: 'Conv.',
         align: 'right',
         cell: ({ row }) => fmtDecimal(row.original.conversions),
+      },
+      {
+        id: 'conversionValueMicros',
+        header: 'Conv. Val',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell micros={row.original.conversionValueMicros} currency={currency} compact />
+        ),
+      },
+      {
+        id: 'roas',
+        header: 'ROAS',
+        align: 'right',
+        cell: ({ row }) => <span className="font-semibold">{fmtRoas(row.original.roas)}</span>,
       },
       {
         id: 'waste',
@@ -126,7 +166,7 @@ export function SearchTermsTab({ platform }: { platform: Platform }): React.Reac
           ),
       },
     ],
-    [],
+    [currency],
   );
 
   if (query.isError) {
@@ -142,7 +182,7 @@ export function SearchTermsTab({ platform }: { platform: Platform }): React.Reac
             <span>
               Identified{' '}
               <strong className="font-semibold tabular-nums text-foreground">
-                {fmtMoney(summary.wastedCostMicros, 'USD')}
+                {fmtMoney(summary.wastedCostMicros, currency)}
               </strong>{' '}
               in non-converting search term waste (
               <strong className="tabular-nums">{fmtPctDirect(summary.wasteSharePct)}</strong> of

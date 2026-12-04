@@ -18,6 +18,7 @@ import { CampaignRankingCard } from '../components/CampaignRankingCard';
 import { OverviewKpiGrid } from '../components/OverviewKpiGrid';
 import { PacingAndAlertsCard } from '../components/PacingAndAlertsCard';
 import { PlatformComparisonCard } from '../components/PlatformComparisonCard';
+import { UnitEconomicsStrip } from '../components/UnitEconomicsStrip';
 import {
   useDeleteAnnotationMutation,
   useOverview,
@@ -52,7 +53,10 @@ export function OverviewView(): React.ReactElement {
           title="Unable to load executive overview"
         />
       ) : (
-        <OverviewKpiGrid data={overview} isLoading={overviewQuery.isLoading} />
+        <>
+          <OverviewKpiGrid data={overview} isLoading={overviewQuery.isLoading} />
+          <UnitEconomicsStrip data={overview} />
+        </>
       )}
 
       <ChartCard
@@ -87,6 +91,8 @@ export function OverviewView(): React.ReactElement {
                 <SelectItem value="roas">ROAS</SelectItem>
                 <SelectItem value="clicks">Clicks</SelectItem>
                 <SelectItem value="ctr">CTR</SelectItem>
+                <SelectItem value="cpcMicros">CPC</SelectItem>
+                <SelectItem value="cpmMicros">CPM</SelectItem>
                 <SelectItem value="cpaMicros">CPA</SelectItem>
               </SelectContent>
             </Select>

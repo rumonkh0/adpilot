@@ -300,6 +300,84 @@
         ]
       }
     },
+    "/api/v1/connections/marketing": {
+      "get": {
+        "operationId": "ConnectionsController_listMarketing",
+        "summary": "List GA4 and Search Console integration configurations (secrets omitted)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Marketing integrations list."
+          }
+        },
+        "tags": [
+          "Connections"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/connections/marketing/{provider}": {
+      "put": {
+        "operationId": "ConnectionsController_upsertMarketing",
+        "summary": "Save GA4 or GSC property ID, mode, and encrypted OAuth credentials",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated marketing integration."
+          }
+        },
+        "tags": [
+          "Connections"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/connections/marketing/{provider}/test": {
+      "post": {
+        "operationId": "ConnectionsController_testMarketing",
+        "summary": "Test GA4 or GSC OAuth2 connectivity and property permissions",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Marketing integration diagnostic report."
+          }
+        },
+        "tags": [
+          "Connections"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/connections/{id}": {
       "patch": {
         "operationId": "ConnectionsController_update",
@@ -446,6 +524,44 @@
         },
         "tags": [
           "Guardrails"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/settings/exchange-rates": {
+      "get": {
+        "operationId": "ExchangeRatesController_list",
+        "summary": "List configured multi-currency FX rates and workspace reporting currency",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Exchange rates list."
+          }
+        },
+        "tags": [
+          "Settings & Exchange Rates"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "ExchangeRatesController_upsert",
+        "summary": "Create or update a currency conversion rate (audited)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Exchange rate saved."
+          }
+        },
+        "tags": [
+          "Settings & Exchange Rates"
         ],
         "security": [
           {
@@ -857,6 +973,66 @@
         "responses": {
           "200": {
             "description": ""
+          }
+        },
+        "tags": [
+          "Analytics (Funnel & SEO)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/ga4/sync": {
+      "post": {
+        "operationId": "Phase2AnalyticsController_syncGa4Full",
+        "summary": "Sync full GA4 traffic acquisition, landing pages, and conversion funnel from GA4 Data API v1beta (or DEMO generator)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Analytics (Funnel & SEO)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/ga4/overview": {
+      "get": {
+        "operationId": "Phase2AnalyticsController_getGa4Overview",
+        "summary": "Full GA4 traffic acquisition & engagement overview (sessions, users, engagement/bounce rate, duration, revenue, channel group, source/medium, device)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "GA4 overview analytics."
+          }
+        },
+        "tags": [
+          "Analytics (Funnel & SEO)"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/ga4/landing-pages": {
+      "get": {
+        "operationId": "Phase2AnalyticsController_getGa4LandingPages",
+        "summary": "GA4 landing page engagement & conversion breakdown with cursor pagination",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "GA4 landing pages list."
           }
         },
         "tags": [
@@ -2412,6 +2588,39 @@
         ]
       }
     },
+    "/api/v1/webhooks/orders/{externalId}": {
+      "patch": {
+        "operationId": "IngestionController_updateOrderStatus",
+        "summary": "Update order lifecycle status (e.g. CANCELLED, REFUNDED) and recalculate recognized net revenue & gross profit",
+        "parameters": [
+          {
+            "name": "externalId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Webhook-Signature",
+            "in": "header",
+            "description": "HMAC-SHA256 signature (`sha256=<hex>`) signed with WEBHOOK_SECRET (or use Bearer token)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order status updated."
+          }
+        },
+        "tags": [
+          "Webhooks & First-Party Ingestion"
+        ]
+      }
+    },
     "/api/v1/webhooks/leads": {
       "post": {
         "operationId": "IngestionController_ingestLeads",
@@ -2447,6 +2656,46 @@
         },
         "tags": [
           "Webhooks & First-Party Ingestion"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/products": {
+      "get": {
+        "operationId": "ProductsController_listProducts",
+        "summary": "List SKU catalog with unit price and COGS micros",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "List of products."
+          }
+        },
+        "tags": [
+          "Products & Unit Economics COGS"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/products/cogs": {
+      "put": {
+        "operationId": "ProductsController_upsertProductsCogs",
+        "summary": "Bulk upsert SKU catalog prices and unit COGS micros (audited)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Products updated."
+          }
+        },
+        "tags": [
+          "Products & Unit Economics COGS"
         ],
         "security": [
           {

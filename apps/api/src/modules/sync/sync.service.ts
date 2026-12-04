@@ -270,6 +270,7 @@ export class SyncService {
       dataset.customers,
       dataset.orders,
       dataset.annotations,
+      dataset.products,
     );
   }
 

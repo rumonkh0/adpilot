@@ -3,17 +3,24 @@ import {
   BudgetSimulatorResponseSchema,
   CrossChannelResponseSchema,
   FunnelResponseSchema,
+  Ga4LandingPagesResponseSchema,
+  Ga4OverviewResponseSchema,
   IngestOrSyncCountResponseSchema,
   SeoKeywordsResponseSchema,
+  SyncGa4FullResponseSchema,
   type AttributionModel,
   type AttributionResponse,
   type BudgetSimulatorRequest,
   type BudgetSimulatorResponse,
   type CrossChannelResponse,
   type FunnelResponse,
+  type Ga4LandingPagesResponse,
+  type Ga4OverviewResponse,
   type IngestOrSyncCountResponse,
   type Platform,
   type SeoKeywordsResponse,
+  type SyncGa4FullRequest,
+  type SyncGa4FullResponse,
   type SyncGa4FunnelRequest,
   type SyncGscRequest,
 } from '@adpilot/shared';
@@ -34,6 +41,24 @@ export interface SeoFilterParams {
   q?: string;
   page?: string;
   paidOverlapOnly?: boolean;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface Ga4OverviewFilterParams {
+  from: string;
+  to: string;
+  channelGroup?: string;
+  device?: string;
+  compareTo?: 'none' | 'previous';
+}
+
+export interface Ga4LandingPagesFilterParams {
+  from: string;
+  to: string;
+  q?: string;
+  device?: string;
+  sourceMedium?: string;
   limit?: number;
   cursor?: string;
 }
@@ -76,6 +101,48 @@ export const intelligenceApi = {
 
   syncFunnel(body: SyncGa4FunnelRequest): Promise<IngestOrSyncCountResponse> {
     return apiClient.post('/analytics/funnel/sync', body, IngestOrSyncCountResponseSchema);
+  },
+
+  syncGa4Full(body: SyncGa4FullRequest): Promise<SyncGa4FullResponse> {
+    return apiClient.post('/analytics/ga4/sync', body, SyncGa4FullResponseSchema);
+  },
+
+  getGa4Overview(
+    params: Ga4OverviewFilterParams,
+    signal?: AbortSignal,
+  ): Promise<Ga4OverviewResponse> {
+    return apiClient.get(
+      '/analytics/ga4/overview',
+      Ga4OverviewResponseSchema,
+      {
+        from: params.from,
+        to: params.to,
+        channelGroup: params.channelGroup || undefined,
+        device: params.device || undefined,
+        compareTo: params.compareTo ?? 'previous',
+      },
+      signal,
+    );
+  },
+
+  getGa4LandingPages(
+    params: Ga4LandingPagesFilterParams,
+    signal?: AbortSignal,
+  ): Promise<Ga4LandingPagesResponse> {
+    return apiClient.get(
+      '/analytics/ga4/landing-pages',
+      Ga4LandingPagesResponseSchema,
+      {
+        from: params.from,
+        to: params.to,
+        q: params.q || undefined,
+        device: params.device || undefined,
+        sourceMedium: params.sourceMedium || undefined,
+        limit: params.limit ?? 50,
+        cursor: params.cursor,
+      },
+      signal,
+    );
   },
 
   getSeoKeywords(params: SeoFilterParams, signal?: AbortSignal): Promise<SeoKeywordsResponse> {

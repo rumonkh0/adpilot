@@ -1,7 +1,9 @@
 import type {
   CreateConnectionRequest,
+  MarketingProvider,
   Platform,
   UpdateConnectionRequest,
+  UpsertMarketingIntegrationRequest,
 } from '@adpilot/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { systemKeys } from '@/core/api';
@@ -11,6 +13,7 @@ export const connectionKeys = {
   all: ['ops', 'connections'] as const,
   list: ['ops', 'connections', 'list'] as const,
   health: ['ops', 'connections', 'health'] as const,
+  marketing: ['ops', 'connections', 'marketing'] as const,
 };
 
 export function useConnectionsList() {
@@ -57,6 +60,34 @@ export function useUpdateConnectionMutation() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: connectionKeys.all });
       await queryClient.invalidateQueries({ queryKey: systemKeys.accounts });
+    },
+  });
+}
+
+export function useMarketingIntegrations() {
+  return useQuery({
+    queryKey: connectionKeys.marketing,
+    queryFn: ({ signal }) => connectionsApi.listMarketing(signal),
+  });
+}
+
+export function useUpsertMarketingIntegrationMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { provider: MarketingProvider; body: UpsertMarketingIntegrationRequest }) =>
+      connectionsApi.upsertMarketing(input.provider, input.body),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: connectionKeys.marketing });
+    },
+  });
+}
+
+export function useTestMarketingIntegrationMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (provider: MarketingProvider) => connectionsApi.testMarketing(provider),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: connectionKeys.marketing });
     },
   });
 }

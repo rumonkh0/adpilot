@@ -3,6 +3,8 @@ import {
   IngestOrdersResponse,
   IngestWebsiteLeadsRequestSchema,
   IngestWebsiteLeadsResponse,
+  UpdateOrderStatusRequestSchema,
+  UpdateOrderStatusResponse,
   WebsiteLeadsListResponse,
   WebsiteLeadsQuerySchema,
 } from '@adpilot/shared';
@@ -12,6 +14,8 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -53,6 +57,28 @@ export class IngestionController {
   ): Promise<IngestOrdersResponse> {
     const parsed = IngestOrdersRequestSchema.parse(body);
     return this.ingestionService.ingestOrders(parsed, ctx);
+  }
+
+  @Patch('orders/:externalId')
+  @Public()
+  @UseGuards(WebhookAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiHeader({
+    name: 'X-Webhook-Signature',
+    required: false,
+    description: 'HMAC-SHA256 signature (`sha256=<hex>`) signed with WEBHOOK_SECRET (or use Bearer token)',
+  })
+  @ApiOperation({
+    summary: 'Update order lifecycle status (e.g. CANCELLED, REFUNDED) and recalculate recognized net revenue & gross profit',
+  })
+  @ApiOkResponse({ description: 'Order status updated.' })
+  async updateOrderStatus(
+    @Param('externalId') externalId: string,
+    @Body() body: unknown,
+    @ReqContext() ctx: RequestContext,
+  ): Promise<UpdateOrderStatusResponse> {
+    const parsed = UpdateOrderStatusRequestSchema.parse(body);
+    return this.ingestionService.updateOrderStatus(externalId, parsed, ctx);
   }
 
   @Post('leads')

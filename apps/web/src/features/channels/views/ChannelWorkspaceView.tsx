@@ -16,7 +16,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '@/shared/ui';
-import { fmtDecimal, fmtMoneyCompact, fmtPct, fmtRoas } from '@/shared/utils/format';
+import { fmtDecimal, fmtInt, fmtMoneyCompact, fmtPct, fmtRoas } from '@/shared/utils/format';
 import { ChannelBreakdownsTab } from '../components/ChannelBreakdownsTab';
 import { ChannelCampaignsTab } from '../components/ChannelCampaignsTab';
 import { AuctionInsightsTab } from '../google/AuctionInsightsTab';
@@ -84,10 +84,13 @@ export function ChannelWorkspaceView({
             deltaPct={overview?.deltaPct?.costMicros}
           />
           <KpiCard
-            metric="conversions"
+            metric="conversionValueMicros"
             loading={overviewQuery.isLoading && !overview}
-            value={overview ? fmtDecimal(overview.totals.conversions) : '—'}
-            deltaPct={overview?.deltaPct?.conversions}
+            value={
+              overview
+                ? fmtMoneyCompact(overview.totals.conversionValueMicros, overview.currency)
+                : '—'
+            }
           />
           <KpiCard
             metric="roas"
@@ -96,14 +99,32 @@ export function ChannelWorkspaceView({
             deltaPct={overview?.deltaPct?.roas}
           />
           <KpiCard
+            metric="conversions"
+            loading={overviewQuery.isLoading && !overview}
+            value={overview ? fmtDecimal(overview.totals.conversions) : '—'}
+            deltaPct={overview?.deltaPct?.conversions}
+          />
+          <KpiCard
+            metric="cpaMicros"
+            loading={overviewQuery.isLoading && !overview}
+            value={overview ? fmtMoneyCompact(overview.totals.cpaMicros, overview.currency) : '—'}
+          />
+          <KpiCard
             metric="ctr"
             loading={overviewQuery.isLoading && !overview}
             value={overview ? fmtPct(overview.totals.ctr) : '—'}
-            subValue={
-              overview
-                ? `CPA ${fmtMoneyCompact(overview.totals.cpaMicros, overview.currency)}`
-                : undefined
-            }
+            subValue={overview ? `${fmtInt(overview.totals.clicks)} clicks` : undefined}
+          />
+          <KpiCard
+            metric="cpcMicros"
+            loading={overviewQuery.isLoading && !overview}
+            value={overview ? fmtMoneyCompact(overview.totals.cpcMicros, overview.currency) : '—'}
+          />
+          <KpiCard
+            metric="cpmMicros"
+            loading={overviewQuery.isLoading && !overview}
+            value={overview ? fmtMoneyCompact(overview.totals.cpmMicros, overview.currency) : '—'}
+            subValue={overview ? `${fmtInt(overview.totals.impressions)} impr.` : undefined}
           />
         </KpiGrid>
       )}
@@ -128,6 +149,9 @@ export function ChannelWorkspaceView({
               <SelectItem value="roas">ROAS</SelectItem>
               <SelectItem value="clicks">Clicks</SelectItem>
               <SelectItem value="ctr">CTR</SelectItem>
+              <SelectItem value="cpcMicros">CPC</SelectItem>
+              <SelectItem value="cpmMicros">CPM</SelectItem>
+              <SelectItem value="cpaMicros">CPA</SelectItem>
             </SelectContent>
           </Select>
         }

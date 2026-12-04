@@ -120,10 +120,38 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
         cell: ({ row }) => fmtPct(row.original.ctr),
       },
       {
+        id: 'cpcMicros',
+        header: 'CPC',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell micros={row.original.cpcMicros} currency={data?.currency ?? 'USD'} />
+        ),
+      },
+      {
+        id: 'cpmMicros',
+        header: 'CPM',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell micros={row.original.cpmMicros} currency={data?.currency ?? 'USD'} />
+        ),
+      },
+      {
         id: 'conversions',
         header: 'Conv.',
         align: 'right',
         cell: ({ row }) => fmtDecimal(row.original.conversions),
+      },
+      {
+        id: 'conversionValueMicros',
+        header: 'Conv. Val',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell
+            micros={row.original.conversionValueMicros}
+            currency={data?.currency ?? 'USD'}
+            compact
+          />
+        ),
       },
       {
         id: 'roas',

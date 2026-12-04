@@ -906,6 +906,17 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 - **`POST /auth/logout`**, **`GET /auth/me`**, **`GET /auth/sessions`**, **`DELETE /auth/sessions/:sessionId`**, **`POST /auth/change-password`**: Authenticated session inspection, revocation, and self-service password rotation.
 - **`GET /auth/users`**, **`POST /auth/users` → `201`**, **`PATCH /auth/users/:id`** (`@Roles('ADMIN')`): Manage admin accounts (`email`, `name`, `role`, `isActive`), blocking self-deactivation and last-admin deactivation while atomically revoking sessions upon deactivation.
 
+### 7B.9 Unit Economics, Full GA4 Analytics, SKU COGS & FX Rates (Phase 3)
+- **Full Stack `CPM` & Recognized Unit Economics**: `GET /analytics/overview`, `GET /analytics/timeseries`, `GET /analytics/campaigns`, `GET /analytics/breakdown`, `GET /analytics/search-terms`, and `GET /analytics/creatives` include `cpmMicros` (`costMicros * 1_000 / impressions`). `GET /analytics/overview` and `GET /analytics/cross-channel` expose `unitEconomics` (`aovMicros`, `grossProfitMicros`, `netProfitMicros`, `grossMarginPct`, `netMarginPct`, `poas`, `mer`, `ncacMicros`, and excluded `cancelledOrders` / `refundedOrders`), filtering recognized revenue strictly to `COMPLETED | PROCESSING` orders and normalizing multi-currency workspaces via `exchange_rates`. `GET /analytics/attribution` exposes channel `grossProfitMicros` and `poas`.
+- **Order Lifecycle, SKU COGS & FX**:
+  - **`PATCH /webhooks/orders/:externalId` → `200`** (HMAC or Bearer): Updates order `status` (`COMPLETED | PROCESSING | CANCELLED | REFUNDED | FAILED`) and recalculates `revenueMicros`, `refundedMicros`, and signed `grossProfitMicros` (`audit_log`).
+  - **`GET /products`** & **`PUT /products/cogs` → `200`**: Manage SKU unit prices & unit COGS micros (`audit_log`); `POST /webhooks/orders` automatically resolves line-item COGS against `products` (falling back to `DEFAULT_COGS_PCT` when unknown) and skips CAPI/Enhanced Conversions forwarding for `CANCELLED | REFUNDED | FAILED` orders.
+  - **`GET /settings/exchange-rates`** & **`PUT /settings/exchange-rates` → `200`**: Manage multi-currency conversion pairs scaled in micros (`rateMicros`).
+- **Full GA4 Data API Integration & Marketing Connections**:
+  - **`POST /analytics/ga4/sync` → `200`**, **`GET /analytics/ga4/overview` → `200`**, **`GET /analytics/ga4/landing-pages` → `200`**: Sync and query daily GA4 traffic acquisition (`sessionSource`, `sessionMedium`, `sessionCampaignName`, `defaultChannelGroup`, `deviceCategory`, engagement/bounce/duration/events) and paginated landing-page performance using encrypted DB vault OAuth tokens or deterministic DEMO generation.
+  - **`GET /connections/marketing`**, **`PUT /connections/marketing/:provider`**, **`POST /connections/marketing/:provider/test`** (`ga4 | gsc`): Configure encrypted Google OAuth credentials (`clientId`, `clientSecret`, `refreshToken`), Property ID / Site URL, mode (`DEMO | LIVE`), and run live connectivity checks.
+- **Draft Execution & AI Preview Notice**: `POST /drafts/:id/publish` executes `BUDGET_CHANGE` and `STATUS_CHANGE` drafts (campaign/ad-group/ad/keyword status, negative keywords, and daily budget changes) via `GuardedWriteExecutor`. `/ai/recommendations` remains an explicit non-AI deterministic rules preview (`DETERMINISTIC_RULES_V1`).
+
 ---
 
 ## 8. Endpoint Index
@@ -958,6 +969,11 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | GET, POST | `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/refresh`, `/auth/logout` | 7B.8 |
 | GET, POST, DELETE | `/auth/me`, `/auth/sessions`, `/auth/sessions/:sessionId`, `/auth/change-password` | 7B.8 |
 | GET, POST, PATCH | `/auth/users`, `/auth/users/:id` | 7B.8 |
+| PATCH | `/webhooks/orders/:externalId` | 7B.9 |
+| GET, PUT | `/products`, `/products/cogs` | 7B.9 |
+| GET, PUT | `/settings/exchange-rates` | 7B.9 |
+| POST, GET | `/analytics/ga4/sync`, `/analytics/ga4/overview`, `/analytics/ga4/landing-pages` | 7B.9 |
+| GET, PUT, POST | `/connections/marketing`, `/connections/marketing/:provider`, `/connections/marketing/:provider/test` | 7B.9 |
 
 ---
 

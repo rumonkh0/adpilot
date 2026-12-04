@@ -192,11 +192,41 @@ export function ChannelCampaignsTab({
         cell: ({ row }) => fmtPct(row.original.metrics.ctr),
       },
       {
+        id: 'cpcMicros',
+        header: 'CPC',
+        sortKey: 'cpcMicros',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell micros={row.original.metrics.cpcMicros} currency={row.original.currency} />
+        ),
+      },
+      {
+        id: 'cpmMicros',
+        header: 'CPM',
+        sortKey: 'cpmMicros',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell micros={row.original.metrics.cpmMicros} currency={row.original.currency} />
+        ),
+      },
+      {
         id: 'conversions',
         header: 'Conv.',
         sortKey: 'conversions',
         align: 'right',
         cell: ({ row }) => fmtDecimal(row.original.metrics.conversions),
+      },
+      {
+        id: 'conversionValueMicros',
+        header: 'Conv. Val',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell
+            micros={row.original.metrics.conversionValueMicros}
+            currency={row.original.currency}
+            compact
+          />
+        ),
       },
       {
         id: 'cpaMicros',

@@ -22,7 +22,7 @@ export function ApprovalsInboxView(): React.ReactElement {
   return (
     <PageShell
       title="Approvals Inbox"
-      description="Unified review queue for campaign drafts and optimization recommendations."
+      description="Manual write approval queue and deterministic rule-based recommendation preview (no AI agent active yet)."
       hideCompareFilter
       actions={
         <Button asChild size="sm">
@@ -36,7 +36,7 @@ export function ApprovalsInboxView(): React.ReactElement {
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="drafts">Draft Pipeline</TabsTrigger>
-          <TabsTrigger value="recommendations">AI Recommendations</TabsTrigger>
+          <TabsTrigger value="recommendations">Recommendations (Demo Preview)</TabsTrigger>
         </TabsList>
 
         <TabsContent value="drafts">

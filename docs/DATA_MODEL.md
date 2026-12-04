@@ -352,6 +352,7 @@ The generator (`adapters/mock/generator`) writes through the **same sync pipelin
 | `0004_ingestion_and_phase_b` | `CreativeType.RESPONSIVE_DISPLAY`, `Customer` hash fields, `Order` attribution fields, and `website_leads` table | Phase A/B |
 | `0005_auth_admin_foundation` | `UserRole` (`ADMIN`), `users`, `auth_sessions`, and optional user ID attribution on `drafts` & `audit_log` | Auth |
 | `0006_refresh_token_reuse_history` | `previousRefreshHashes` + GIN index on `auth_sessions` for refresh token replay detection | Auth |
+| `0007_unit_economics_and_full_ga4` | `OrderStatus`, `MarketingProvider`, `orders` financial/COGS/signed `grossProfitMicros` columns, `products`, `order_items`, `marketing_integrations`, `ga4_traffic_daily`, `ga4_landing_pages_daily`, `exchange_rates` | Phase 3 |
 
 Rules: migrations are additive and reviewed; never edit an applied migration; every migration runs in CI against a fresh database.
 

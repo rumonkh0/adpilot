@@ -9,7 +9,10 @@ import {
   DraftValidateResponseSchema,
   IngestOrdersResponseSchema,
   IngestWebsiteLeadsResponseSchema,
+  ProductsListResponseSchema,
   PublishDraftResponseSchema,
+  UpdateOrderStatusResponseSchema,
+  UpsertProductsCogsResponseSchema,
   WebsiteLeadsListResponseSchema,
 } from '@adpilot/shared';
 import { INestApplication } from '@nestjs/common';
@@ -48,6 +51,9 @@ describe('Webhook Ingestion & Phase B (YouTube Metrics, Display Banners & Live B
     });
     await prisma.order.deleteMany({
       where: { externalId: { startsWith: 'gb-ord-' } },
+    });
+    await prisma.product.deleteMany({
+      where: { sku: { startsWith: 'GB-TEST-' } },
     });
     await prisma.customer.deleteMany({
       where: { externalId: { startsWith: 'cust_sha256_' } },
@@ -248,6 +254,100 @@ describe('Webhook Ingestion & Phase B (YouTube Metrics, Display Banners & Live B
       .set('Authorization', authHeader)
       .expect(200);
     expect(AttributionResponseSchema.parse(attrRes.body).channels.length).toBeGreaterThan(0);
+  });
+
+  it('1b. Resolves SKU COGS, updates order lifecycle to CANCELLED/REFUNDED, and excludes cancelled orders from recognized unit economics & CAPI', async () => {
+    const cogsRes = await request(app.getHttpServer())
+      .put('/api/v1/products/cogs')
+      .set('Authorization', authHeader)
+      .send({
+        products: [
+          {
+            sku: 'GB-TEST-001',
+            name: 'Test Wireless Router',
+            currency: 'USD',
+            priceMicros: '100000000',
+            unitCogsMicros: '45000000',
+            isActive: true,
+          },
+        ],
+      })
+      .expect(200);
+    expect(UpsertProductsCogsResponseSchema.parse(cogsRes.body).upserted).toBe(1);
+
+    const listProdRes = await request(app.getHttpServer())
+      .get('/api/v1/products')
+      .set('Authorization', authHeader)
+      .expect(200);
+    expect(ProductsListResponseSchema.parse(listProdRes.body).data.some((p) => p.sku === 'GB-TEST-001')).toBe(true);
+
+    // Ingest 1 COMPLETED order with SKU + 1 pre-CANCELLED order (CANCELLED must NOT forward to CAPI)
+    const skuOrderPayload = {
+      orders: [
+        {
+          externalId: 'gb-ord-cogs-1',
+          orderedAt: `${dateTo}T08:00:00.000Z`,
+          status: 'COMPLETED',
+          revenueMicros: '100000000',
+          grossRevenueMicros: '100000000',
+          shippingCostMicros: '5000000',
+          paymentFeeMicros: '2000000',
+          currency: 'USD',
+          email: 'cogs.buyer@globalbrand.com.bd',
+          gclid: 'gclid_cogs_1',
+          items: [
+            {
+              sku: 'GB-TEST-001',
+              name: 'Test Wireless Router',
+              quantity: 1,
+              unitPriceMicros: '100000000',
+            },
+          ],
+        },
+        {
+          externalId: 'gb-ord-cancelled-1',
+          orderedAt: `${dateTo}T09:00:00.000Z`,
+          status: 'CANCELLED',
+          revenueMicros: '0',
+          grossRevenueMicros: '90000000',
+          currency: 'USD',
+          email: 'cancelled.buyer@globalbrand.com.bd',
+          gclid: 'gclid_cancelled_1',
+        },
+      ],
+      forwardConversions: {
+        enabled: true,
+        googleTrackerId,
+        consent: { adUserData: 'GRANTED', adPersonalization: 'GRANTED' },
+      },
+    };
+
+    const ingRes = await request(app.getHttpServer())
+      .post('/api/v1/webhooks/orders')
+      .set('X-Webhook-Signature', signBody(skuOrderPayload))
+      .send(skuOrderPayload)
+      .expect(200);
+    const parsedIng = IngestOrdersResponseSchema.parse(ingRes.body);
+    expect(parsedIng.ordersUpserted).toBe(2);
+    // Only the COMPLETED order forwarded; pre-CANCELLED order skipped CAPI
+    expect(parsedIng.conversionsForwarded.googleSent).toBe(1);
+
+    const savedOrder = await prisma.order.findUnique({ where: { externalId: 'gb-ord-cogs-1' } });
+    expect(savedOrder?.cogsMicros).toBe(45_000_000n);
+    expect(savedOrder?.isEstimatedCogs).toBe(false);
+    // 100M - 45M COGS - 5M shipping - 2M fee = 48M gross profit
+    expect(savedOrder?.grossProfitMicros).toBe(48_000_000n);
+
+    // Transition COMPLETED order to CANCELLED -> recognized revenue & grossProfit zero out
+    const patchRes = await request(app.getHttpServer())
+      .patch('/api/v1/webhooks/orders/gb-ord-cogs-1')
+      .set('X-Webhook-Signature', signBody({ status: 'CANCELLED', reason: 'Customer cancelled before dispatch' }))
+      .send({ status: 'CANCELLED', reason: 'Customer cancelled before dispatch' })
+      .expect(200);
+    const parsedPatch = UpdateOrderStatusResponseSchema.parse(patchRes.body);
+    expect(parsedPatch.status).toBe('CANCELLED');
+    expect(parsedPatch.revenueMicros).toBe('0');
+    expect(parsedPatch.grossProfitMicros).toBe('0');
   });
 
   it('2. Ingests first-party website leads idempotently via HMAC and lists them without raw PII', async () => {

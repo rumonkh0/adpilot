@@ -4,15 +4,16 @@ import { PageShell } from '@/shared/patterns';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui';
 import { AttributionTab } from '../components/AttributionTab';
 import { FunnelTab } from '../components/FunnelTab';
+import { Ga4TrafficTab } from '../components/Ga4TrafficTab';
 import { SeoTab } from '../components/SeoTab';
 
-type WebsiteTabId = 'funnel' | 'seo' | 'attribution';
+type WebsiteTabId = 'traffic' | 'funnel' | 'seo' | 'attribution';
 
 function parseWebsiteTab(raw: string | null): WebsiteTabId {
-  if (raw === 'seo' || raw === 'attribution') {
+  if (raw === 'funnel' || raw === 'seo' || raw === 'attribution') {
     return raw;
   }
-  return 'funnel';
+  return 'traffic';
 }
 
 export function WebsiteIntelligenceView(): React.ReactElement {
@@ -34,11 +35,15 @@ export function WebsiteIntelligenceView(): React.ReactElement {
     >
       <Tabs value={activeTab} onValueChange={handleTabChange}>
         <TabsList>
+          <TabsTrigger value="traffic">GA4 Traffic &amp; Landing Pages</TabsTrigger>
           <TabsTrigger value="funnel">GA4 Funnel</TabsTrigger>
           <TabsTrigger value="seo">SEO vs. Paid Search</TabsTrigger>
           <TabsTrigger value="attribution">Multi-Touch Attribution</TabsTrigger>
         </TabsList>
 
+        <TabsContent value="traffic">
+          <Ga4TrafficTab />
+        </TabsContent>
         <TabsContent value="funnel">
           <FunnelTab />
         </TabsContent>
