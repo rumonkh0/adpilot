@@ -7,3 +7,4 @@ export * from './advanced.schemas';
 export * from './phase2.schemas';
 export * from './ingestion.schemas';
 export * from './auth.schemas';
+export * from './agent.schemas';

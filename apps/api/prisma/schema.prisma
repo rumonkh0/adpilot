@@ -187,6 +187,36 @@ enum MarketingProvider {
   GSC
 }
 
+enum AgentExecutionMode {
+  OFF
+  SHADOW
+  APPROVAL_REQUIRED
+  AUTO_SAFE
+}
+
+enum AutonomyTier {
+  TIER_A_AUTO
+  TIER_B_APPROVAL
+  TIER_C_ALERT
+}
+
+enum ProposalStatus {
+  SHADOW_LOGGED
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  AUTO_EXECUTED
+  BLOCKED
+  EXPIRED
+}
+
+enum OutcomeEvalStatus {
+  PENDING
+  IMPROVED
+  NEUTRAL
+  DEGRADED
+}
+
 // ───────────────────── CONNECTIONS & ACCOUNTS ─────────────────────
 
 model Connection {
@@ -239,6 +269,9 @@ model AdAccount {
   extensions         AdExtension[]
   catalogs           ProductCatalog[]
   experiments        Experiment[]
+  budgetPlans        BudgetPlan[]
+  feedSnapshots      FeedHealthSnapshot[]
+  agentRuleConfig    AgentRuleConfig?
 
   @@unique([platform, externalId])
   @@index([connectionId])
@@ -344,8 +377,9 @@ model Ad {
   createdAt         DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
 
-  adGroup  AdGroup   @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
-  creative Creative? @relation(fields: [creativeId], references: [id], onDelete: SetNull)
+  adGroup      AdGroup         @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+  creative     Creative?       @relation(fields: [creativeId], references: [id], onDelete: SetNull)
+  productLinks AdProductLink[]
 
   @@unique([adGroupId, externalId])
   @@index([creativeId])
@@ -558,11 +592,14 @@ model Product {
   currency       String   @default("USD")
   priceMicros    BigInt
   unitCogsMicros BigInt
+  stockQuantity  Int      @default(100)
+  category       String?
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 
   orderItems OrderItem[]
+  adLinks    AdProductLink[]
 
   @@map("products")
 }
@@ -621,6 +658,7 @@ model TouchPoint {
   channel    String // google_ads | meta_ads | organic | email | direct
   platform   Platform?
   campaignId String?
+  adId       String?
   touchType  TouchType @default(CLICK)
   touchedAt  DateTime  @db.Timestamptz(3)
   position   Int // Touch index in the customer journey
@@ -630,6 +668,7 @@ model TouchPoint {
   @@index([orderId, position])
   @@index([platform, touchedAt])
   @@index([campaignId])
+  @@index([adId])
   @@map("touchpoints")
 }
 
@@ -738,6 +777,170 @@ model ExchangeRate {
 
   @@unique([fromCurrency, toCurrency])
   @@map("exchange_rates")
+}
+
+// ───────────────────── COMPLETE METRICS, STOCK LINKS & GUARDED AI AGENT (Phase 4) ─────────────────────
+
+model AdProductLink {
+  id                String   @id @default(uuid())
+  adId              String
+  productId         String
+  sku               String
+  isPrimary         Boolean  @default(true)
+  autoPausedByStock Boolean  @default(false)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  ad      Ad      @relation(fields: [adId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([adId, productId])
+  @@index([sku])
+  @@index([autoPausedByStock])
+  @@map("ad_product_links")
+}
+
+model BudgetPlan {
+  id                        String    @id @default(uuid())
+  yearMonth                 String // "YYYY-MM"
+  platform                  Platform?
+  accountId                 String?
+  currency                  String    @default("USD")
+  monthlyBudgetMicros       BigInt
+  targetMarginPct           Decimal?  @db.Decimal(5, 2)
+  vatTaxPct                 Decimal   @default(0) @db.Decimal(5, 2)
+  defaultShippingCostMicros BigInt    @default(0)
+  paymentGatewayFeePct      Decimal   @default(0) @db.Decimal(5, 2)
+  updatedAt                 DateTime  @updatedAt @db.Timestamptz(3)
+
+  account AdAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([yearMonth, platform, accountId])
+  @@index([yearMonth])
+  @@map("budgets")
+}
+
+model FeedHealthSnapshot {
+  id                String   @id @default(uuid())
+  date              DateTime @db.Date
+  platform          Platform
+  accountId         String
+  catalogExternalId String
+  name              String
+  totalItems        Int      @default(0)
+  approvedItems     Int      @default(0)
+  disapprovedItems  Int      @default(0)
+  approvalPct       Decimal  @default(100) @db.Decimal(6, 2)
+  emqScore          Decimal? @db.Decimal(4, 2)
+  capiDedupRatePct  Decimal? @db.Decimal(6, 2)
+  issues            Json?
+  syncedAt          DateTime @default(now()) @db.Timestamptz(3)
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([platform, catalogExternalId, date])
+  @@index([accountId, date])
+  @@map("feed_status")
+}
+
+model AgentRuleConfig {
+  id                           String             @id @default(uuid())
+  scope                        GuardrailScope     @default(GLOBAL)
+  accountId                    String?            @unique
+  killSwitch                   Boolean            @default(false)
+  executionMode                AgentExecutionMode @default(SHADOW)
+  workspaceDailySpendCapMicros BigInt             @default(500000000)
+  currency                     String             @default("USD")
+  minCampaignAgeDays           Int                @default(7)
+  minClicksForDecision         Int                @default(50)
+  minConversionsForScale       Int                @default(5)
+  attributionLagHoldoutDays    Int                @default(2)
+  actionCooldownHours          Int                @default(72)
+  updatedAt                    DateTime           @updatedAt @db.Timestamptz(3)
+
+  account AdAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@map("agent_rules")
+}
+
+model AgentRun {
+  id                    String             @id @default(uuid())
+  trigger               String
+  executionMode         AgentExecutionMode
+  llmProvider           String
+  status                String // RUNNING | SUCCESS | FAILED | KILLED
+  evaluatedEntities     Int                @default(0)
+  skippedCooldownOrData Int                @default(0)
+  proposalsCreated      Int                @default(0)
+  autoExecutedCount     Int                @default(0)
+  summary               Json?
+  error                 String?
+  startedAt             DateTime           @default(now()) @db.Timestamptz(3)
+  finishedAt            DateTime?          @db.Timestamptz(3)
+
+  proposals AgentProposal[]
+
+  @@index([startedAt])
+  @@map("agent_runs")
+}
+
+model AgentProposal {
+  id               String         @id @default(uuid())
+  agentRunId       String
+  dedupeKey        String
+  autonomyTier     AutonomyTier
+  category         String
+  status           ProposalStatus
+  platform         Platform?
+  accountId        String?
+  targetEntityType EntityType?
+  targetEntityId   String?
+  actionType       String
+  proposedPayload  Json
+  evidence         Json
+  rationale        String
+  llmExplanation   String?
+  confidence       Decimal        @db.Decimal(4, 3)
+  riskLevel        String
+  draftId          String?
+  auditLogId       String?
+  rejectionReason  String?
+  createdAt        DateTime       @default(now()) @db.Timestamptz(3)
+  decidedAt        DateTime?      @db.Timestamptz(3)
+
+  agentRun AgentRun        @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+  outcomes ActionOutcome[]
+
+  @@index([status, autonomyTier, createdAt])
+  @@index([targetEntityId, createdAt])
+  @@index([dedupeKey])
+  @@map("proposals")
+}
+
+model ActionOutcome {
+  id              String            @id @default(uuid())
+  proposalId      String?
+  draftId         String?
+  auditLogId      String
+  platform        Platform
+  accountId       String
+  entityType      EntityType
+  entityId        String
+  actionType      String
+  executedAt      DateTime          @db.Timestamptz(3)
+  evalWindowDays  Int               @default(7)
+  status          OutcomeEvalStatus @default(PENDING)
+  baselineMetrics Json
+  postMetrics     Json?
+  trueRoasDelta   Decimal?          @db.Decimal(10, 4)
+  poasDelta       Decimal?          @db.Decimal(10, 4)
+  evaluatedAt     DateTime?         @db.Timestamptz(3)
+
+  proposal AgentProposal? @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+
+  @@index([status, executedAt])
+  @@index([entityType, entityId, executedAt])
+  @@map("action_outcomes")
 }
 
 // ───────────────────── WRITE PATH: DRAFT → VALIDATE → PUBLISH ─────────────────────

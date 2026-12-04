@@ -730,6 +730,8 @@ function mapProductDto(p: Product): ProductDto {
     currency: p.currency,
     priceMicros: p.priceMicros.toString(),
     unitCogsMicros: p.unitCogsMicros.toString(),
+    stockQuantity: p.stockQuantity,
+    category: p.category,
     isActive: p.isActive,
     createdAt: p.createdAt.toISOString(),
     updatedAt: p.updatedAt.toISOString(),

@@ -345,4 +345,157 @@ describe('Prisma Schema, Migrations & DB Invariants (integration)', () => {
       await prisma.customer.delete({ where: { id: customer.id } });
     }
   });
+
+  it('Phase 4 invariants: enforces stock, budget, feed EMQ, agent_rules partial unique, proposal confidence, and outcome window constraints', async () => {
+    await expect(
+      prisma.product.create({
+        data: {
+          sku: `SKU-NEG-STOCK-${runSuffix}`,
+          name: 'Negative Stock Product',
+          currency: 'USD',
+          priceMicros: 10_000_000n,
+          unitCogsMicros: 5_000_000n,
+          stockQuantity: -1,
+        },
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      prisma.budgetPlan.create({
+        data: {
+          yearMonth: '2026-12',
+          currency: 'USD',
+          monthlyBudgetMicros: 0n,
+        },
+      }),
+    ).rejects.toThrow();
+
+    const ymTest = `2099-${String((Number(runSuffix.slice(-2)) % 12) + 1).padStart(2, '0')}`;
+    const b1 = await prisma.budgetPlan.create({
+      data: {
+        yearMonth: ymTest,
+        currency: 'USD',
+        monthlyBudgetMicros: 100_000_000n,
+        vatTaxPct: 15,
+      },
+    });
+    try {
+      await expect(
+        prisma.budgetPlan.create({
+          data: {
+            yearMonth: ymTest,
+            currency: 'USD',
+            monthlyBudgetMicros: 200_000_000n,
+          },
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await prisma.budgetPlan.delete({ where: { id: b1.id } });
+    }
+
+    const existingGlobalAgentRule = await prisma.agentRuleConfig.findFirst({
+      where: { scope: 'GLOBAL', accountId: null },
+    });
+    if (existingGlobalAgentRule) {
+      await expect(
+        prisma.agentRuleConfig.create({
+          data: { scope: 'GLOBAL', accountId: null },
+        }),
+      ).rejects.toThrow();
+    } else {
+      const rule = await prisma.agentRuleConfig.create({
+        data: { scope: 'GLOBAL', accountId: null },
+      });
+      try {
+        await expect(
+          prisma.agentRuleConfig.create({
+            data: { scope: 'GLOBAL', accountId: null },
+          }),
+        ).rejects.toThrow();
+      } finally {
+        await prisma.agentRuleConfig.delete({ where: { id: rule.id } });
+      }
+    }
+
+    const run = await prisma.agentRun.create({
+      data: {
+        trigger: 'TEST',
+        executionMode: 'SHADOW',
+        llmProvider: 'none',
+        status: 'SUCCESS',
+      },
+    });
+    try {
+      await expect(
+        prisma.agentProposal.create({
+          data: {
+            agentRunId: run.id,
+            dedupeKey: `bad-conf-${runSuffix}`,
+            autonomyTier: 'TIER_B_APPROVAL',
+            category: 'PROFITABLE_BUDGET_SCALE',
+            status: 'SHADOW_LOGGED',
+            actionType: 'UPDATE_BUDGET',
+            proposedPayload: {},
+            evidence: {},
+            rationale: 'Test',
+            confidence: 1.5,
+            riskLevel: 'LOW',
+          },
+        }),
+      ).rejects.toThrow();
+
+      await expect(
+        prisma.actionOutcome.create({
+          data: {
+            auditLogId: randomUUID(),
+            platform: 'META',
+            accountId: randomUUID(),
+            entityType: 'CAMPAIGN',
+            entityId: randomUUID(),
+            actionType: 'UPDATE_BUDGET',
+            executedAt: new Date(),
+            evalWindowDays: 0,
+            baselineMetrics: {},
+          },
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await prisma.agentRun.delete({ where: { id: run.id } });
+    }
+
+    const conn = await prisma.connection.create({
+      data: {
+        platform: 'META',
+        mode: 'DEMO',
+        label: `feed-inv-${runSuffix}`,
+        status: 'HEALTHY',
+      },
+    });
+    try {
+      const acc = await prisma.adAccount.create({
+        data: {
+          connectionId: conn.id,
+          platform: 'META',
+          externalId: `act_inv_${runSuffix}`,
+          name: 'Feed Inv Account',
+          currency: 'USD',
+          timezone: 'Asia/Dhaka',
+        },
+      });
+      await expect(
+        prisma.feedHealthSnapshot.create({
+          data: {
+            date: new Date('2026-11-29T00:00:00.000Z'),
+            platform: 'META',
+            accountId: acc.id,
+            catalogExternalId: 'cat-1',
+            name: 'Catalog',
+            emqScore: 11,
+          },
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await prisma.connection.delete({ where: { id: conn.id } });
+    }
+  });
 });

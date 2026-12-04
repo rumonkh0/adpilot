@@ -819,6 +819,10 @@ export class AnalyticsService {
           return Number(r.metrics.cpmMicros ?? '0');
         case 'cpaMicros':
           return Number(r.metrics.cpaMicros);
+        case 'trueRoas':
+          return r.trueMetrics?.trueRoas ?? -1;
+        case 'truePoas':
+          return r.trueMetrics?.truePoas ?? -1;
         case 'impressionShare':
           return r.metrics.impressionShare ?? -1;
         case 'frequency':

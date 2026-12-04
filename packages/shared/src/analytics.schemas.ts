@@ -49,6 +49,8 @@ export const CampaignsAnalyticsQuerySchema = BaseAnalyticsFilterSchema.extend({
       'cpcMicros',
       'cpmMicros',
       'cpaMicros',
+      'trueRoas',
+      'truePoas',
       'impressionShare',
       'frequency',
       'qualityScore',
@@ -291,6 +293,23 @@ export const TimeseriesResponseSchema = z.object({
 });
 export type TimeseriesResponse = z.infer<typeof TimeseriesResponseSchema>;
 
+export const SampleConfidenceSchema = z.enum(['INSUFFICIENT', 'LOW', 'MEDIUM', 'HIGH']);
+export type SampleConfidence = z.infer<typeof SampleConfidenceSchema>;
+
+export const TruePerformanceMetricsSchema = z.object({
+  validOrders: z.number().int(),
+  trueRevenueMicros: MicrosStringSchema,
+  trueGrossProfitMicros: SignedMicrosStringSchema,
+  trueRoas: z.number(),
+  truePoas: z.number(),
+  trueCpaMicros: MicrosStringSchema,
+  breakEvenRoas: z.number().nullable(),
+  breakEvenCpaMicros: MicrosStringSchema,
+  platformOverClaimPct: z.number().nullable(),
+  sampleConfidence: SampleConfidenceSchema,
+});
+export type TruePerformanceMetrics = z.infer<typeof TruePerformanceMetricsSchema>;
+
 export const CampaignTableRowSchema = z.object({
   id: z.string().uuid(),
   externalId: z.string(),
@@ -335,6 +354,7 @@ export const CampaignTableRowSchema = z.object({
     videoP75: z.number().int().nullable().optional(),
     videoP100: z.number().int().nullable().optional(),
   }),
+  trueMetrics: TruePerformanceMetricsSchema.optional(),
   deltaPct: z
     .object({
       costMicros: z.number().nullable(),
@@ -579,6 +599,7 @@ export const AttributionResponseSchema = z.object({
       grossProfitMicros: SignedMicrosStringSchema,
       roas: z.number().nullable(),
       poas: z.number().nullable(),
+      breakEvenRoas: z.number().nullable().optional(),
     }),
   ),
   topPaths: z.array(

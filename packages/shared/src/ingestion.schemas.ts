@@ -15,6 +15,7 @@ export const TouchpointInputSchema = z.object({
   channel: z.string().min(1).max(80),
   platform: PlatformSchema.nullable().optional(),
   campaignExternalId: z.string().min(1).max(128).nullable().optional(),
+  adExternalId: z.string().min(1).max(128).nullable().optional(),
   touchType: z.enum(['CLICK', 'VIEW']).default('CLICK'),
   touchedAt: z.string().datetime({ offset: true }),
 });
@@ -191,6 +192,8 @@ export const ProductCogsItemSchema = z.object({
   currency: CurrencyCodeSchema.default('USD'),
   priceMicros: NonNegativeMicrosStringSchema,
   unitCogsMicros: NonNegativeMicrosStringSchema,
+  stockQuantity: z.number().int().min(0).optional(),
+  category: z.string().max(120).nullable().optional(),
   isActive: z.boolean().default(true),
 });
 export type ProductCogsItem = z.infer<typeof ProductCogsItemSchema>;
@@ -202,11 +205,60 @@ export const ProductDtoSchema = z.object({
   currency: CurrencyCodeSchema,
   priceMicros: NonNegativeMicrosStringSchema,
   unitCogsMicros: NonNegativeMicrosStringSchema,
+  stockQuantity: z.number().int().min(0),
+  category: z.string().nullable(),
   isActive: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 export type ProductDto = z.infer<typeof ProductDtoSchema>;
+
+export const ProductStockUpdateItemSchema = z.object({
+  sku: z.string().min(1).max(128),
+  stockQuantity: z.number().int().min(0).max(10_000_000),
+});
+export type ProductStockUpdateItem = z.infer<typeof ProductStockUpdateItemSchema>;
+
+export const UpdateProductsStockRequestSchema = z.object({
+  products: z.array(ProductStockUpdateItemSchema).min(1).max(500),
+});
+export type UpdateProductsStockRequest = z.infer<typeof UpdateProductsStockRequestSchema>;
+
+export const UpdateProductsStockResponseSchema = z.object({
+  updated: z.number().int(),
+  products: z.array(ProductDtoSchema),
+});
+export type UpdateProductsStockResponse = z.infer<typeof UpdateProductsStockResponseSchema>;
+
+export const AdProductLinkItemSchema = z.object({
+  id: z.string().uuid(),
+  adId: z.string().uuid(),
+  productId: z.string().uuid(),
+  sku: z.string(),
+  productName: z.string(),
+  stockQuantity: z.number().int().min(0),
+  isPrimary: z.boolean(),
+  autoPausedByStock: z.boolean(),
+});
+export type AdProductLinkItem = z.infer<typeof AdProductLinkItemSchema>;
+
+export const AdProductLinksResponseSchema = z.object({
+  adId: z.string().uuid(),
+  data: z.array(AdProductLinkItemSchema),
+});
+export type AdProductLinksResponse = z.infer<typeof AdProductLinksResponseSchema>;
+
+export const UpsertAdProductLinksRequestSchema = z.object({
+  links: z
+    .array(
+      z.object({
+        sku: z.string().min(1).max(128),
+        isPrimary: z.boolean().default(true),
+      }),
+    )
+    .max(50),
+});
+export type UpsertAdProductLinksRequest = z.infer<typeof UpsertAdProductLinksRequestSchema>;
 
 export const UpsertProductsCogsRequestSchema = z.object({
   products: z.array(ProductCogsItemSchema).min(1).max(500),

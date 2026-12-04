@@ -380,6 +380,8 @@ export class IngestionRepository {
             priceMicros: BigInt(item.priceMicros),
             unitCogsMicros: BigInt(item.unitCogsMicros),
             isActive: item.isActive,
+            ...(item.stockQuantity !== undefined ? { stockQuantity: item.stockQuantity } : {}),
+            ...(item.category !== undefined ? { category: item.category } : {}),
           },
           create: {
             sku: item.sku,
@@ -387,6 +389,8 @@ export class IngestionRepository {
             currency: item.currency,
             priceMicros: BigInt(item.priceMicros),
             unitCogsMicros: BigInt(item.unitCogsMicros),
+            stockQuantity: item.stockQuantity ?? 100,
+            category: item.category ?? null,
             isActive: item.isActive,
           },
         });

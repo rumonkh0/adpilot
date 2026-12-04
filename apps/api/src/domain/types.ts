@@ -221,6 +221,7 @@ export interface TouchPointDomain {
   readonly channel: string;
   readonly platform?: Platform | null;
   readonly campaignExternalId?: string | null;
+  readonly adExternalId?: string | null;
   readonly touchType: TouchTypeDomain;
   readonly touchedAt: string; // ISO UTC
   readonly position: number;
@@ -232,6 +233,8 @@ export interface ProductDomain {
   readonly currency: string;
   readonly priceMicros: bigint;
   readonly unitCogsMicros: bigint;
+  readonly stockQuantity?: number;
+  readonly category?: string | null;
   readonly isActive: boolean;
 }
 

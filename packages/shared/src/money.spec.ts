@@ -12,6 +12,14 @@ import {
   subtractMoney,
 } from './money';
 import {
+  AgentExecutionModeSchema,
+  AgentProposalItemSchema,
+  KillSwitchRequestSchema,
+  TruePerformanceMetricsSchema,
+  UpdateProductsStockRequestSchema,
+  UpsertBudgetPlanRequestSchema,
+} from './index';
+import {
   CommonAnalyticsQuerySchema,
   HealthResponseSchema,
   MarketingProviderSchema,
@@ -88,5 +96,68 @@ describe('Money utilities (BigInt micros)', () => {
     const query = CommonAnalyticsQuerySchema.parse({ limit: '25' });
     expect(query.limit).toBe(25);
     expect(query.compareTo).toBe('previous');
+
+    expect(
+      TruePerformanceMetricsSchema.parse({
+        validOrders: 12,
+        trueRevenueMicros: '120000000',
+        trueGrossProfitMicros: '-5000000',
+        trueRoas: 1.5,
+        truePoas: -0.06,
+        trueCpaMicros: '6666666',
+        breakEvenRoas: 2.5,
+        breakEvenCpaMicros: '4000000',
+        platformOverClaimPct: 35.2,
+        sampleConfidence: 'HIGH',
+      }).sampleConfidence,
+    ).toBe('HIGH');
+
+    expect(
+      UpsertBudgetPlanRequestSchema.parse({
+        yearMonth: '2026-12',
+        monthlyBudgetMicros: '1500000000',
+        vatTaxPct: 15,
+      }).vatTaxPct,
+    ).toBe(15);
+    expect(() =>
+      UpsertBudgetPlanRequestSchema.parse({
+        yearMonth: '2026-12',
+        monthlyBudgetMicros: '0',
+      }),
+    ).toThrow();
+
+    expect(AgentExecutionModeSchema.parse('SHADOW')).toBe('SHADOW');
+    expect(KillSwitchRequestSchema.parse({ killSwitch: true, reason: 'Emergency stop' }).killSwitch).toBe(true);
+    expect(
+      UpdateProductsStockRequestSchema.parse({
+        products: [{ sku: 'GB-GPU-001', stockQuantity: 0 }],
+      }).products[0]?.stockQuantity,
+    ).toBe(0);
+    expect(
+      AgentProposalItemSchema.parse({
+        id: '11111111-1111-4111-8111-111111111111',
+        agentRunId: '22222222-2222-4222-8222-222222222222',
+        dedupeKey: 'TIER_A_AUTO:STOCK_OUT:ad-1',
+        autonomyTier: 'TIER_A_AUTO',
+        category: 'STOCK_OUT_PAUSE',
+        status: 'AUTO_EXECUTED',
+        platform: 'META',
+        accountId: '33333333-3333-4333-8333-333333333333',
+        targetEntityType: 'AD',
+        targetEntityId: '44444444-4444-4444-8444-444444444444',
+        actionType: 'PAUSE_AD',
+        proposedPayload: { status: 'PAUSED' },
+        evidence: { stockQuantity: 0 },
+        rationale: 'SKU stock reached 0.',
+        llmExplanation: null,
+        confidence: 0.99,
+        riskLevel: 'LOW',
+        draftId: null,
+        auditLogId: null,
+        rejectionReason: null,
+        createdAt: '2026-12-04T00:00:00.000Z',
+        decidedAt: null,
+      }).autonomyTier,
+    ).toBe('TIER_A_AUTO');
   });
 });
