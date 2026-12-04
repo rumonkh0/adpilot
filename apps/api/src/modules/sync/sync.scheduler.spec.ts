@@ -1,12 +1,14 @@
+import { Connection } from '@prisma/client';
 import { validateEnvConfig } from '../../common/config/env.config';
-import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
+import { addDaysUtc, formatIsoDateInTz } from '../../common/dates/date.utils';
+import { AlertsService } from '../alerts/alerts.service';
 import { Phase2AnalyticsService } from '../analytics/phase2-analytics.service';
 import { SyncRepository } from './sync.repository';
 import { SyncScheduler } from './sync.scheduler';
 import { SyncService } from './sync.service';
 
-describe('SyncScheduler (GA4 & GSC Phase 2 Cron)', () => {
-  const yesterday = addDaysUtc(formatIsoDateUtc(new Date()), -1);
+describe('SyncScheduler (GA4 & GSC Phase 2 Cron + Attribution Refresh + Alerts)', () => {
+  const yesterday = addDaysUtc(formatIsoDateInTz(new Date(), 'Asia/Dhaka'), -1);
   const expectedGa4From = addDaysUtc(yesterday, -2);
   const expectedGscFrom = addDaysUtc(yesterday, -4);
 
@@ -82,5 +84,54 @@ describe('SyncScheduler (GA4 & GSC Phase 2 Cron)', () => {
     );
     await disabledScheduler.scheduledPhase2Ga4AndGscSync(true);
     expect(skippedPhase2.syncFullFromGa4).not.toHaveBeenCalled();
+  });
+
+  it('triggers AlertsService after hourly incremental sync and runs 28-day nightly attribution refresh', async () => {
+    const connections = [
+      { id: 'conn-g', platform: 'GOOGLE', status: 'HEALTHY', mode: 'LIVE' },
+      { id: 'conn-m', platform: 'META', status: 'HEALTHY', mode: 'LIVE' },
+      { id: 'conn-bad', platform: 'META', status: 'EXPIRED', mode: 'LIVE' },
+    ] as unknown as Connection[];
+
+    const syncRepo = {
+      listConnections: jest.fn().mockResolvedValue(connections),
+    } as unknown as SyncRepository;
+    const runSync = jest.fn().mockResolvedValue({ runIds: ['r1'] });
+    const syncService = {
+      runSync,
+      getDefaultEndDate: jest.fn().mockReturnValue('2026-11-29'),
+    } as unknown as SyncService;
+    const detectAndUpsertAlerts = jest.fn().mockResolvedValue({ detected: 2 });
+    const alertsService = { detectAndUpsertAlerts } as unknown as AlertsService;
+
+    const scheduler = new SyncScheduler(
+      syncRepo,
+      syncService,
+      {} as Phase2AnalyticsService,
+      validateEnvConfig({ SYNC_ATTRIBUTION_REFRESH_DAYS: '28' }),
+      alertsService,
+    );
+
+    await scheduler.scheduledIncrementalMetricsSync(true);
+    expect(runSync).toHaveBeenCalledTimes(2);
+    expect(detectAndUpsertAlerts).toHaveBeenCalledTimes(1);
+
+    runSync.mockClear();
+    detectAndUpsertAlerts.mockClear();
+
+    await scheduler.scheduledNightlyAttributionRefresh(true);
+    expect(runSync).toHaveBeenCalledWith({
+      connectionId: 'conn-g',
+      jobs: ['METRICS_DAILY', 'SEARCH_TERMS'],
+      from: '2026-11-02',
+      to: '2026-11-29',
+    });
+    expect(runSync).toHaveBeenCalledWith({
+      connectionId: 'conn-m',
+      jobs: ['METRICS_DAILY'],
+      from: '2026-11-02',
+      to: '2026-11-29',
+    });
+    expect(detectAndUpsertAlerts).toHaveBeenCalledTimes(1);
   });
 });

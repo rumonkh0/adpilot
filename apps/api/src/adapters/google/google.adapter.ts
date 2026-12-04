@@ -62,7 +62,9 @@ import {
   ValidationIssue,
   ValidationResult,
 } from '../../domain';
+import { aggregateBreakdownRows } from '../breakdown-aggregator';
 import { PlatformAdapter } from '../platform-adapter.interface';
+import { supportsBreakdownType } from '../platform-capabilities';
 import { GoogleAdsClient, GoogleAdsClientOptions, stripGoogleCustomerId } from './google.client';
 import {
   mapEntityStatusToGoogle,
@@ -309,23 +311,38 @@ export class GoogleAdapter implements PlatformAdapter {
 
   async fetchBreakdown(q: BreakdownQuery): Promise<BreakdownRow[]> {
     const breakdownType = q.breakdownType ?? 'DEVICE';
-    const segmentField =
-      breakdownType === 'NETWORK'
-        ? 'segments.ad_network_type'
-        : breakdownType === 'HOUR_OF_DAY'
-          ? 'segments.hour'
-          : breakdownType === 'DAY_OF_WEEK'
-            ? 'segments.day_of_week'
-            : breakdownType === 'HOUR_X_DAY'
-              ? 'segments.day_of_week, segments.hour'
-              : 'segments.device';
+    if (!supportsBreakdownType('GOOGLE', breakdownType)) {
+      throw new NotSupportedError(`${breakdownType} breakdown is not supported on platform GOOGLE.`, {
+        platform: 'GOOGLE',
+        breakdownType,
+      });
+    }
 
-    const gaql = `SELECT campaign.id, segments.date, ${segmentField}, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${q.from}' AND '${q.to}'`;
+    let gaql: string;
+    if (breakdownType === 'COUNTRY') {
+      gaql = `SELECT campaign.id, segments.date, geographic_view.country_criterion_id, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM geographic_view WHERE segments.date BETWEEN '${q.from}' AND '${q.to}' AND geographic_view.location_type = 'LOCATION_OF_INTEREST'`;
+    } else if (breakdownType === 'REGION') {
+      gaql = `SELECT campaign.id, segments.date, segments.geo_target_region, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM geographic_view WHERE segments.date BETWEEN '${q.from}' AND '${q.to}' AND geographic_view.location_type = 'LOCATION_OF_INTEREST'`;
+    } else {
+      const segmentField =
+        breakdownType === 'NETWORK'
+          ? 'segments.ad_network_type'
+          : breakdownType === 'HOUR_OF_DAY'
+            ? 'segments.hour'
+            : breakdownType === 'DAY_OF_WEEK'
+              ? 'segments.day_of_week'
+              : breakdownType === 'HOUR_X_DAY'
+                ? 'segments.day_of_week, segments.hour'
+                : 'segments.device';
+      gaql = `SELECT campaign.id, segments.date, ${segmentField}, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${q.from}' AND '${q.to}'`;
+    }
+
     const rows = await this.client.searchStream(q.accountExternalId, gaql);
 
-    return rows
+    const normalized = rows
       .map((r) => normalizeGoogleBreakdownRow(r, q.accountExternalId, breakdownType))
       .filter((r): r is BreakdownRow => r !== null);
+    return aggregateBreakdownRows(normalized);
   }
 
   async fetchSearchTerms(q: SearchTermQuery): Promise<SearchTermRow[]> {

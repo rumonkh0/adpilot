@@ -1,4 +1,5 @@
 import { BreakdownType, decimalStringToMicros, EntityStatus, EntityType } from '@adpilot/shared';
+import { getDayOfWeekCodeUtc } from '../../common/dates/date.utils';
 import {
   AdAccountDomain,
   AdDomain,
@@ -312,6 +313,12 @@ export function normalizeMetaBreakdownRow(
   } else if (breakdownType === 'HOUR_OF_DAY') {
     const range = raw.hourly_stats_aggregated_by_advertiser_time_zone ?? '00:00:00';
     breakdownValue = range.slice(0, 2);
+  } else if (breakdownType === 'DAY_OF_WEEK') {
+    breakdownValue = getDayOfWeekCodeUtc(date);
+  } else if (breakdownType === 'HOUR_X_DAY') {
+    const dow = getDayOfWeekCodeUtc(date);
+    const range = raw.hourly_stats_aggregated_by_advertiser_time_zone ?? '00:00:00';
+    breakdownValue = `${dow}|${range.slice(0, 2)}`;
   }
 
   const impressions = Math.max(0, Number.parseInt(raw.impressions ?? '0', 10) || 0);

@@ -8,9 +8,26 @@ describe('validateEnvConfig', () => {
     expect(cfg.GUARDRAIL_MAX_DAILY_BUDGET_MICROS).toBe('50000000');
     expect(cfg.GUARDRAIL_MAX_CHANGE_PCT).toBe(20);
     expect(cfg.ENABLE_PHASE2_CRON).toBe('true');
+    expect(cfg.WORKSPACE_TIMEZONE).toBe('Asia/Dhaka');
+    expect(cfg.SYNC_INCREMENTAL_LOOKBACK_DAYS).toBe(7);
+    expect(cfg.SYNC_ATTRIBUTION_REFRESH_DAYS).toBe(28);
     expect(cfg.ACCESS_TOKEN_TTL_SECONDS).toBe(900);
     expect(cfg.REFRESH_TOKEN_TTL_DAYS).toBe(30);
     expect(cfg.AUTH_ALLOW_STATIC_API_TOKEN).toBe('true');
+  });
+
+  it('validates timezone and sync lookback env overrides', () => {
+    expect(() => validateEnvConfig({ WORKSPACE_TIMEZONE: 'Mars/Olympus' })).toThrow(
+      'WORKSPACE_TIMEZONE',
+    );
+    const cfg = validateEnvConfig({
+      WORKSPACE_TIMEZONE: 'America/New_York',
+      SYNC_INCREMENTAL_LOOKBACK_DAYS: '10',
+      SYNC_ATTRIBUTION_REFRESH_DAYS: '30',
+    });
+    expect(cfg.WORKSPACE_TIMEZONE).toBe('America/New_York');
+    expect(cfg.SYNC_INCREMENTAL_LOOKBACK_DAYS).toBe(10);
+    expect(cfg.SYNC_ATTRIBUTION_REFRESH_DAYS).toBe(30);
   });
 
   it('validates auth env config constraints cleanly', () => {

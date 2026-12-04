@@ -1185,5 +1185,149 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         ),
       ).rejects.toThrow(NotSupportedError);
     });
+
+    it('normalizes Google COUNTRY/REGION geographic_view breakdowns (aggregating duplicate keys) and Meta DAY_OF_WEEK/HOUR_X_DAY breakdowns', async () => {
+      const gAdapter = new GoogleAdapter({
+        credentials: {
+          clientId: 'g-cid',
+          clientSecret: 'g-csec',
+          refreshToken: 'g-rtok',
+          developerToken: 'g-dev',
+          customerId: '123-456-7890',
+        },
+        mode: 'SANDBOX',
+        httpClient: {
+          async request(req) {
+            if (req.url.includes('oauth2.googleapis.com/token')) {
+              return jsonResp(googleFixtures.oauthToken);
+            }
+            const gaql = String(parseJsonBody(req.body)['query'] ?? '');
+            if (gaql.includes('country_criterion_id')) {
+              return jsonResp([
+                {
+                  results: [
+                    {
+                      campaign: { id: '9001' },
+                      geographicView: { countryCriterionId: '2050', locationType: 'LOCATION_OF_INTEREST' },
+                      segments: { date: '2026-11-28' },
+                      metrics: { impressions: '500', clicks: '25', costMicros: '5000000', conversions: 1, conversionsValue: '20' },
+                    },
+                    {
+                      campaign: { id: '9001' },
+                      geographicView: { countryCriterionId: '2050', locationType: 'LOCATION_OF_INTEREST' },
+                      segments: { date: '2026-11-28' },
+                      metrics: { impressions: '300', clicks: '15', costMicros: '3000000', conversions: 1, conversionsValue: '10' },
+                    },
+                  ],
+                },
+              ]);
+            }
+            return jsonResp([
+              {
+                results: [
+                  {
+                    campaign: { id: '9001' },
+                    segments: { date: '2026-11-28', geoTargetRegion: 'geoTargetConstants/20079' },
+                    metrics: { impressions: '400', clicks: '20', costMicros: '4000000', conversions: 1, conversionsValue: '25' },
+                  },
+                ],
+              },
+            ]);
+          },
+        },
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      const countries = await gAdapter.fetchBreakdown({
+        accountExternalId: '123-456-7890',
+        from: '2026-11-28',
+        to: '2026-11-28',
+        breakdownType: 'COUNTRY',
+      });
+      expect(countries).toHaveLength(1);
+      expect(countries[0]?.breakdownValue).toBe('BD');
+      expect(countries[0]?.impressions).toBe(800);
+      expect(countries[0]?.costMicros).toBe(8_000_000n);
+      expect(countries[0]?.conversions).toBe('2.0000');
+
+      const regions = await gAdapter.fetchBreakdown({
+        accountExternalId: '123-456-7890',
+        from: '2026-11-28',
+        to: '2026-11-28',
+        breakdownType: 'REGION',
+      });
+      expect(regions[0]?.breakdownValue).toBe('20079');
+
+      await expect(
+        gAdapter.fetchBreakdown({
+          accountExternalId: '123-456-7890',
+          from: '2026-11-28',
+          to: '2026-11-28',
+          breakdownType: 'PLACEMENT',
+        }),
+      ).rejects.toThrow(NotSupportedError);
+
+      const mInsightCalls: Array<Record<string, unknown>> = [];
+      const mAdapter = new MetaAdapter({
+        credentials,
+        mode: 'SANDBOX',
+        httpClient: {
+          async request(req) {
+            if (req.method === 'POST' && req.url.includes('/insights')) {
+              mInsightCalls.push(parseJsonBody(req.body));
+              return jsonResp({ report_run_id: 'run_bd_1' });
+            }
+            if (req.url.includes('/run_bd_1/insights')) {
+              return jsonResp({
+                data: [
+                  {
+                    date_start: '2026-11-28',
+                    campaign_id: '23850001',
+                    hourly_stats_aggregated_by_advertiser_time_zone: '14:00:00 - 14:59:59',
+                    impressions: '900',
+                    clicks: '45',
+                    spend: '12.50',
+                    actions: [{ action_type: 'purchase', value: '2' }],
+                    action_values: [{ action_type: 'purchase', value: '80.00' }],
+                  },
+                ],
+              });
+            }
+            return jsonResp({ id: 'run_bd_1', async_status: 'Job Completed' });
+          },
+        },
+        pollSleep: async () => undefined,
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      const dowRows = await mAdapter.fetchBreakdown({
+        accountExternalId: 'act_9876543210',
+        from: '2026-11-28',
+        to: '2026-11-28',
+        breakdownType: 'DAY_OF_WEEK',
+      });
+      expect(mInsightCalls[0]?.['breakdowns']).toBeUndefined();
+      expect(dowRows[0]?.breakdownValue).toBe('sat');
+
+      const hourDayRows = await mAdapter.fetchBreakdown({
+        accountExternalId: 'act_9876543210',
+        from: '2026-11-28',
+        to: '2026-11-28',
+        breakdownType: 'HOUR_X_DAY',
+      });
+      expect(mInsightCalls[1]?.['breakdowns']).toBe(
+        'hourly_stats_aggregated_by_advertiser_time_zone',
+      );
+      expect(hourDayRows[0]?.breakdownValue).toBe('sat|14');
+
+      await expect(
+        mAdapter.fetchBreakdown({
+          accountExternalId: 'act_9876543210',
+          from: '2026-11-28',
+          to: '2026-11-28',
+          breakdownType: 'NETWORK',
+        }),
+      ).rejects.toThrow(NotSupportedError);
+    });
   });
 });

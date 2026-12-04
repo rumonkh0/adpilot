@@ -344,6 +344,32 @@ const GOOGLE_DOW_MAP: Record<string, string> = {
   SUNDAY: 'sun',
 };
 
+const GOOGLE_COUNTRY_CRITERION_MAP: Record<string, string> = {
+  '2036': 'AU',
+  '2050': 'BD',
+  '2124': 'CA',
+  '2250': 'FR',
+  '2276': 'DE',
+  '2356': 'IN',
+  '2360': 'ID',
+  '2392': 'JP',
+  '2458': 'MY',
+  '2586': 'PK',
+  '2682': 'SA',
+  '2702': 'SG',
+  '2764': 'TH',
+  '2784': 'AE',
+  '2826': 'GB',
+  '2840': 'US',
+};
+
+function mapGoogleCountryCriterionId(raw?: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (trimmed.length === 0) return 'UNKNOWN';
+  if (/^[A-Za-z]{2}$/.test(trimmed)) return trimmed.toUpperCase();
+  return GOOGLE_COUNTRY_CRITERION_MAP[trimmed] ?? `GEO_${trimmed}`;
+}
+
 export function normalizeGoogleBreakdownRow(
   row: GoogleGaqlRow,
   accountExternalId: string,
@@ -359,6 +385,14 @@ export function normalizeGoogleBreakdownRow(
     breakdownValue = (row.segments?.device ?? 'other').toLowerCase();
   } else if (breakdownType === 'NETWORK') {
     breakdownValue = (row.segments?.adNetworkType ?? 'SEARCH').toUpperCase();
+  } else if (breakdownType === 'COUNTRY') {
+    breakdownValue = mapGoogleCountryCriterionId(row.geographicView?.countryCriterionId);
+  } else if (breakdownType === 'REGION') {
+    const rawRegion = (row.segments?.geoTargetRegion ?? '').trim();
+    const stripped = rawRegion.startsWith('geoTargetConstants/')
+      ? rawRegion.slice('geoTargetConstants/'.length)
+      : rawRegion;
+    breakdownValue = stripped.length > 0 ? stripped : 'unknown';
   } else if (breakdownType === 'HOUR_OF_DAY') {
     breakdownValue = String(row.segments?.hour ?? 0).padStart(2, '0');
   } else if (breakdownType === 'DAY_OF_WEEK') {

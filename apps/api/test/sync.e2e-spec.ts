@@ -221,9 +221,27 @@ describe('Sync Engine & Raw SQL Bulk Upsert (e2e + integration)', () => {
     for (const row of adMetrics) {
       expect(adSet.has(row.entityId)).toBe(true);
     }
+
+    // Verify multi-level metrics & platform-specific breakdown types all landed
+    const breakdownDistinct = await prisma.metricBreakdown.findMany({
+      where: { account: { connectionId: { in: [googleConnectionId, metaConnectionId] } } },
+      select: { platform: true, breakdownType: true },
+      distinct: ['platform', 'breakdownType'],
+    });
+    const googleBdTypes = new Set(
+      breakdownDistinct.filter((b) => b.platform === 'GOOGLE').map((b) => b.breakdownType),
+    );
+    const metaBdTypes = new Set(
+      breakdownDistinct.filter((b) => b.platform === 'META').map((b) => b.breakdownType),
+    );
+    expect(googleBdTypes.has('DEVICE')).toBe(true);
+    expect(googleBdTypes.has('COUNTRY')).toBe(true);
+    expect(googleBdTypes.has('NETWORK')).toBe(true);
+    expect(metaBdTypes.has('PLACEMENT')).toBe(true);
+    expect(metaBdTypes.has('AGE_GENDER')).toBe(true);
   });
 
-  it('advances SyncCursor and re-pulls last 3 days on incremental sync', async () => {
+  it('advances SyncCursor and re-pulls last 7 days on incremental sync', async () => {
     const cursorsRes = await request(app.getHttpServer())
       .get(`/api/v1/sync/cursors?connectionId=${googleConnectionId}`)
       .set('Authorization', authHeader)
@@ -233,7 +251,7 @@ describe('Sync Engine & Raw SQL Bulk Upsert (e2e + integration)', () => {
     const dailyCursor = cursors.data.find((c) => c.job === 'METRICS_DAILY');
     expect(dailyCursor?.lastSuccessfulDate).toBe('2026-11-29');
 
-    // Incremental run without from/to should start at 2026-11-29 - 3 days = 2026-11-26
+    // Incremental run without from/to should start at 2026-11-29 - 7 days = 2026-11-22
     const incRes = await request(app.getHttpServer())
       .post('/api/v1/sync/run')
       .set('Authorization', authHeader)
@@ -250,7 +268,7 @@ describe('Sync Engine & Raw SQL Bulk Upsert (e2e + integration)', () => {
 
     expect(latestRun).toBeDefined();
     expect(latestRun?.status).toBe('SUCCESS');
-    expect(latestRun?.dateFrom).toBe('2026-11-26');
+    expect(latestRun?.dateFrom).toBe('2026-11-22');
     expect(latestRun?.dateTo).toBe('2026-11-29');
     expect(latestRun?.rowsUpserted).toBeGreaterThan(0);
   });

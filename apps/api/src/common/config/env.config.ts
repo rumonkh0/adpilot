@@ -1,6 +1,7 @@
 import { createHmac } from 'crypto';
 import { CurrencyCodeSchema, PasswordStringSchema, RuntimeModeSchema } from '@adpilot/shared';
 import { z } from 'zod';
+import { isValidIanaTimeZone } from '../dates/date.utils';
 
 const RawEnvSchema = z.object({
   MODE: RuntimeModeSchema.default('demo'),
@@ -12,7 +13,15 @@ const RawEnvSchema = z.object({
     .default('postgresql://adpilot:adpilot@localhost:5433/adpilot?schema=public'),
   ENCRYPTION_KEY: z.string().optional(),
   WORKSPACE_CURRENCY: CurrencyCodeSchema.default('USD'),
+  WORKSPACE_TIMEZONE: z
+    .string()
+    .trim()
+    .min(1)
+    .default('Asia/Dhaka')
+    .refine(isValidIanaTimeZone, 'WORKSPACE_TIMEZONE must be a valid IANA timezone.'),
   DEFAULT_COGS_PCT: z.coerce.number().min(0).max(100).default(60),
+  SYNC_INCREMENTAL_LOOKBACK_DAYS: z.coerce.number().int().min(1).max(60).default(7),
+  SYNC_ATTRIBUTION_REFRESH_DAYS: z.coerce.number().int().min(7).max(90).default(28),
   CORS_ORIGINS: z.string().optional(),
   GUARDRAIL_MAX_DAILY_BUDGET_MICROS: z
     .string()

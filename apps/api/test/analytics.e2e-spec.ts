@@ -346,4 +346,68 @@ describe('Analytics, Alerts & Annotations API (e2e + planted stories)', () => {
       .set('Authorization', authHeader)
       .expect(200);
   });
+
+  it('buckets orders by account timezone (Asia/Dhaka) across UTC midnight boundaries', async () => {
+    // 2026-11-28T20:30:00.000Z === 2026-11-29 02:30:00 Asia/Dhaka (+06:00)
+    const beforeNov28 = OverviewResponseSchema.parse(
+      (
+        await request(app.getHttpServer())
+          .get('/api/v1/analytics/overview?from=2026-11-28&to=2026-11-28&compareTo=none')
+          .set('Authorization', authHeader)
+          .expect(200)
+      ).body,
+    );
+    const beforeNov29 = OverviewResponseSchema.parse(
+      (
+        await request(app.getHttpServer())
+          .get('/api/v1/analytics/overview?from=2026-11-29&to=2026-11-29&compareTo=none')
+          .set('Authorization', authHeader)
+          .expect(200)
+      ).body,
+    );
+
+    const customer = await prisma.customer.create({
+      data: { externalId: 'cust-tz-dhaka-test' },
+    });
+    try {
+      await prisma.order.create({
+        data: {
+          externalId: 'ord-tz-dhaka-test',
+          customerId: customer.id,
+          orderedAt: new Date('2026-11-28T20:30:00.000Z'),
+          status: 'COMPLETED',
+          grossRevenueMicros: 50_000_000n,
+          revenueMicros: 50_000_000n,
+          currency: 'USD',
+          cogsMicros: 25_000_000n,
+          grossProfitMicros: 25_000_000n,
+        },
+      });
+
+      const afterNov28 = OverviewResponseSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .get('/api/v1/analytics/overview?from=2026-11-28&to=2026-11-28&compareTo=none')
+            .set('Authorization', authHeader)
+            .expect(200)
+        ).body,
+      );
+      const afterNov29 = OverviewResponseSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .get('/api/v1/analytics/overview?from=2026-11-29&to=2026-11-29&compareTo=none')
+            .set('Authorization', authHeader)
+            .expect(200)
+        ).body,
+      );
+
+      expect(afterNov28.unitEconomics.validOrders).toBe(beforeNov28.unitEconomics.validOrders);
+      expect(afterNov29.unitEconomics.validOrders).toBe(beforeNov29.unitEconomics.validOrders + 1);
+      expect(BigInt(afterNov29.unitEconomics.netRevenueMicros)).toBe(
+        BigInt(beforeNov29.unitEconomics.netRevenueMicros) + 50_000_000n,
+      );
+    } finally {
+      await prisma.customer.delete({ where: { id: customer.id } });
+    }
+  });
 });

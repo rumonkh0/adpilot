@@ -29,10 +29,15 @@ import {
   UnitEconomicsSummary,
 } from '@adpilot/shared';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { CreativeType, MetricDaily, Order } from '@prisma/client';
-import { supportsCapability } from '../../adapters/platform-capabilities';
+import { AdAccount, CreativeType, MetricDaily, Order } from '@prisma/client';
+import { supportsBreakdownType, supportsCapability } from '../../adapters/platform-capabilities';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
-import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
+import {
+  addDaysUtc,
+  formatIsoDateInTz,
+  formatIsoDateUtc,
+  getUtcBoundsForLocalDateRange,
+} from '../../common/dates/date.utils';
 import { CurrencyMismatchError, NotSupportedError } from '../../common/errors/adpilot.error';
 import {
   compareBigIntDesc,
@@ -173,15 +178,24 @@ export class AnalyticsService {
     return { from, to, prevFrom, prevTo };
   }
 
+  private resolveReportingTimezone(accounts: readonly AdAccount[]): string {
+    const tzs = new Set(accounts.map((a) => a.timezone.trim()).filter((tz) => tz.length > 0));
+    if (tzs.size === 1) {
+      return tzs.values().next().value!;
+    }
+    return this.envConfig?.WORKSPACE_TIMEZONE ?? 'Asia/Dhaka';
+  }
+
   private async resolveCurrencyAndFx(
     filter: MetricScopeFilter,
     extraCurrencies: readonly string[] = [],
+    preloadedAccounts?: readonly AdAccount[],
   ): Promise<{
     currency: string;
     accountCurrencyById: Map<string, string>;
     toWorkspace: (amountMicros: bigint, srcCurrency?: string) => bigint;
   }> {
-    const accounts = await this.repo.findAccounts(filter);
+    const accounts = preloadedAccounts ?? (await this.repo.findAccounts(filter));
     const accountCurrencyById = new Map(accounts.map((a) => [a.id, a.currency]));
     const currencies = new Set<string>([...accounts.map((a) => a.currency), ...extraCurrencies]);
 
@@ -349,7 +363,12 @@ export class AnalyticsService {
   }
 
   async getOverview(query: BaseAnalyticsFilter): Promise<OverviewResponse> {
-    const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
+    const [{ from, to, prevFrom, prevTo }, accounts] = await Promise.all([
+      this.resolvePeriod(query),
+      this.repo.findAccounts(query),
+    ]);
+    const reportingTimezone = this.resolveReportingTimezone(accounts);
+    const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
 
     const [currentRows, prevRows, campaigns, alerts, orders] = await Promise.all([
       this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
@@ -363,13 +382,14 @@ export class AnalyticsService {
         : Promise.resolve([]),
       this.repo.findCampaigns(query),
       this.repo.countOpenAlerts(),
-      this.repo.findOrdersWithTouchpoints(from, to),
+      this.repo.findOrdersWithTouchpoints(startUtc, endUtc),
     ]);
 
     const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
     const { currency, accountCurrencyById, toWorkspace } = await this.resolveCurrencyAndFx(
       query,
       orderCurrencies,
+      accounts,
     );
 
     const totals = createEmptyAgg();
@@ -836,13 +856,9 @@ export class AnalyticsService {
     const { from, to } = await this.resolvePeriod(query);
     const breakdownType = query.type.toUpperCase() as BreakdownType;
 
-    if (
-      breakdownType === 'NETWORK' &&
-      query.platform &&
-      !supportsCapability(query.platform, 'NETWORK_BREAKDOWN')
-    ) {
+    if (query.platform && !supportsBreakdownType(query.platform, breakdownType)) {
       throw new NotSupportedError(
-        `Network breakdown is not supported on platform ${query.platform}.`,
+        `${breakdownType} breakdown is not supported on platform ${query.platform}.`,
       );
     }
 
@@ -1308,15 +1324,25 @@ export class AnalyticsService {
   }
 
   async getCrossChannel(query: BaseAnalyticsFilter): Promise<CrossChannelResponse> {
-    const { from, to } = await this.resolvePeriod(query);
+    const [{ from, to }, accounts] = await Promise.all([
+      this.resolvePeriod(query),
+      this.repo.findAccounts(query),
+    ]);
+    const reportingTimezone = this.resolveReportingTimezone(accounts);
+    const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
+
     const [campaignRows, campaigns, orders] = await Promise.all([
       this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
       this.repo.findCampaigns(query),
-      this.repo.findOrdersWithTouchpoints(from, to),
+      this.repo.findOrdersWithTouchpoints(startUtc, endUtc),
     ]);
 
     const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
-    const { currency, toWorkspace } = await this.resolveCurrencyAndFx(query, orderCurrencies);
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx(
+      query,
+      orderCurrencies,
+      accounts,
+    );
 
     let totalSpendMicros = 0n;
     let totalClaimedConversions = 0;
@@ -1363,7 +1389,7 @@ export class AnalyticsService {
       totalRevenueMicros += toWorkspace(order.revenueMicros, order.currency);
       if (order.isNewCustomer) newCustomers += 1;
 
-      const dateStr = formatIsoDateUtc(order.orderedAt);
+      const dateStr = formatIsoDateInTz(order.orderedAt, reportingTimezone);
       ordersByDate.set(dateStr, (ordersByDate.get(dateStr) ?? 0) + 1);
 
       const platforms = new Set(order.touchpoints.map((tp) => tp.platform).filter(Boolean));
@@ -1603,9 +1629,15 @@ export class AnalyticsService {
   }
 
   async getAttribution(query: AttributionQuery): Promise<AttributionResponse> {
-    const { from, to } = await this.resolvePeriod(query);
+    const [{ from, to }, accounts] = await Promise.all([
+      this.resolvePeriod(query),
+      this.repo.findAccounts(query),
+    ]);
+    const reportingTimezone = this.resolveReportingTimezone(accounts);
+    const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
+
     const [orders, campaignRows] = await Promise.all([
-      this.repo.findOrdersWithTouchpoints(from, to),
+      this.repo.findOrdersWithTouchpoints(startUtc, endUtc),
       this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
     ]);
 
@@ -1613,7 +1645,11 @@ export class AnalyticsService {
       (o) => o.status === 'COMPLETED' || o.status === 'PROCESSING',
     );
     const orderCurrencies = Array.from(new Set(recognizedOrders.map((o) => o.currency)));
-    const { currency, toWorkspace } = await this.resolveCurrencyAndFx(query, orderCurrencies);
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx(
+      query,
+      orderCurrencies,
+      accounts,
+    );
 
     const spendByPlatform = new Map<Platform, bigint>();
     for (const r of campaignRows) {

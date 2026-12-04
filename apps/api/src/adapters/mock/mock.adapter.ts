@@ -56,6 +56,7 @@ import {
   ValidationResult,
 } from '../../domain';
 import { PlatformAdapter } from '../platform-adapter.interface';
+import { supportsBreakdownType } from '../platform-capabilities';
 import { getCachedMockDataset, MockDataset } from './generator/mock-dataset';
 
 interface MutableStructure {
@@ -214,8 +215,14 @@ export class MockAdapter implements PlatformAdapter {
   }
 
   async fetchBreakdown(q: BreakdownQuery): Promise<BreakdownRow[]> {
-    if (q.breakdownType === 'NETWORK') {
-      this.assertGoogleOnly('NETWORK breakdown');
+    if (q.breakdownType && !supportsBreakdownType(this.platform, q.breakdownType)) {
+      throw new NotSupportedError(
+        `${q.breakdownType} breakdown is not supported on platform ${this.platform}.`,
+        {
+          platform: this.platform,
+          breakdownType: q.breakdownType,
+        },
+      );
     }
     this.assertAccountMatches(q.accountExternalId);
     const source =
@@ -223,6 +230,7 @@ export class MockAdapter implements PlatformAdapter {
     return source.filter((row) => {
       if (row.date < q.from || row.date > q.to) return false;
       if (q.breakdownType && row.breakdownType !== q.breakdownType) return false;
+      if (!q.breakdownType && !supportsBreakdownType(this.platform, row.breakdownType)) return false;
       if (q.campaignExternalId && row.campaignExternalId !== q.campaignExternalId) return false;
       return true;
     });

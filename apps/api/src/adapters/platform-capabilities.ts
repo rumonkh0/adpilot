@@ -1,4 +1,4 @@
-import { Platform, SyncJobType } from '@adpilot/shared';
+import { BreakdownType, EntityType, Platform, SyncJobType } from '@adpilot/shared';
 
 export type PlatformCapability =
   | 'SEARCH_TERMS'
@@ -6,6 +6,8 @@ export type PlatformCapability =
   | 'QUALITY_SCORE'
   | 'KEYWORD_METRICS'
   | 'NETWORK_BREAKDOWN'
+  | 'PLACEMENT_BREAKDOWN'
+  | 'AGE_GENDER_BREAKDOWN'
   | 'KEYWORDS'
   | 'NEGATIVE_KEYWORDS'
   | 'KEYWORD_IDEAS'
@@ -28,6 +30,8 @@ export const PLATFORM_CAPABILITIES: Readonly<Record<Platform, ReadonlySet<Platfo
     'EXPERIMENTS',
   ]),
   META: new Set<PlatformCapability>([
+    'PLACEMENT_BREAKDOWN',
+    'AGE_GENDER_BREAKDOWN',
     'LOOKALIKE_AUDIENCES',
     'META_INSTANT_FORM',
     'LEAD_FORMS',
@@ -37,6 +41,42 @@ export const PLATFORM_CAPABILITIES: Readonly<Record<Platform, ReadonlySet<Platfo
 
 export function supportsCapability(platform: Platform, capability: PlatformCapability): boolean {
   return PLATFORM_CAPABILITIES[platform].has(capability);
+}
+
+const GOOGLE_METRIC_LEVELS: readonly EntityType[] = ['CAMPAIGN', 'AD_GROUP', 'AD', 'KEYWORD'];
+const META_METRIC_LEVELS: readonly EntityType[] = ['CAMPAIGN', 'AD_GROUP', 'AD'];
+
+export function getSupportedMetricLevels(platform: Platform): readonly EntityType[] {
+  return platform === 'GOOGLE' ? GOOGLE_METRIC_LEVELS : META_METRIC_LEVELS;
+}
+
+const GOOGLE_BREAKDOWN_TYPES: readonly BreakdownType[] = [
+  'DEVICE',
+  'NETWORK',
+  'COUNTRY',
+  'REGION',
+  'HOUR_OF_DAY',
+  'DAY_OF_WEEK',
+  'HOUR_X_DAY',
+];
+
+const META_BREAKDOWN_TYPES: readonly BreakdownType[] = [
+  'DEVICE',
+  'PLACEMENT',
+  'AGE_GENDER',
+  'COUNTRY',
+  'REGION',
+  'HOUR_OF_DAY',
+  'DAY_OF_WEEK',
+  'HOUR_X_DAY',
+];
+
+export function getSupportedBreakdownTypes(platform: Platform): readonly BreakdownType[] {
+  return platform === 'GOOGLE' ? GOOGLE_BREAKDOWN_TYPES : META_BREAKDOWN_TYPES;
+}
+
+export function supportsBreakdownType(platform: Platform, breakdownType: BreakdownType): boolean {
+  return getSupportedBreakdownTypes(platform).includes(breakdownType);
 }
 
 const SYNC_JOB_CAPABILITY_REQUIREMENTS: Partial<Readonly<Record<SyncJobType, PlatformCapability>>> =

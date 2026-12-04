@@ -255,14 +255,14 @@ export class AnalyticsRepository {
   }
 
   async findOrdersWithTouchpoints(
-    from: string,
-    to: string,
+    startUtc: Date,
+    endUtc: Date,
   ): Promise<Array<Order & { touchpoints: TouchPoint[] }>> {
     return this.prisma.order.findMany({
       where: {
         orderedAt: {
-          gte: new Date(`${from}T00:00:00.000Z`),
-          lte: new Date(`${to}T23:59:59.999Z`),
+          gte: startUtc,
+          lte: endUtc,
         },
       },
       include: {

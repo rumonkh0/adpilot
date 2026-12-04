@@ -6,8 +6,11 @@ import { PlatformAdapter } from '../src/adapters/platform-adapter.interface';
 import {
   getDefaultSyncJobs,
   getIncrementalSyncJobs,
+  getSupportedBreakdownTypes,
+  getSupportedMetricLevels,
   PLATFORM_CAPABILITIES,
   PlatformCapability,
+  supportsBreakdownType,
   supportsCapability,
   supportsSyncJob,
 } from '../src/adapters/platform-capabilities';
@@ -45,6 +48,15 @@ function createGoogleStubHttpClient(): PlatformHttpClient {
 function createMetaStubHttpClient(): PlatformHttpClient {
   return {
     async request(req) {
+      if (req.method === 'POST' && req.url.includes('/insights')) {
+        return jsonResp({ report_run_id: 'run_cap_1' });
+      }
+      if (req.url.includes('/run_cap_1/insights')) {
+        return jsonResp({ data: [] });
+      }
+      if (req.url.includes('/run_cap_1')) {
+        return jsonResp({ id: 'run_cap_1', async_status: 'Job Completed' });
+      }
       if (req.method === 'POST') {
         return jsonResp({ id: 'meta-999' });
       }
@@ -105,6 +117,20 @@ const CAPABILITY_INVOKERS: Record<
       from: '2026-11-28',
       to: '2026-11-28',
       breakdownType: 'NETWORK',
+    }),
+  PLACEMENT_BREAKDOWN: (adapter, accountExternalId) =>
+    adapter.fetchBreakdown({
+      accountExternalId,
+      from: '2026-11-28',
+      to: '2026-11-28',
+      breakdownType: 'PLACEMENT',
+    }),
+  AGE_GENDER_BREAKDOWN: (adapter, accountExternalId) =>
+    adapter.fetchBreakdown({
+      accountExternalId,
+      from: '2026-11-28',
+      to: '2026-11-28',
+      breakdownType: 'AGE_GENDER',
     }),
   KEYWORDS: (adapter, accountExternalId, platform) =>
     adapter.addKeywords(
@@ -213,5 +239,15 @@ describe('Platform Capabilities Contract', () => {
       'QUALITY',
     ]);
     expect(getIncrementalSyncJobs('META')).toEqual(['METRICS_DAILY', 'BREAKDOWNS', 'QUALITY']);
+
+    expect(getSupportedMetricLevels('GOOGLE')).toEqual(['CAMPAIGN', 'AD_GROUP', 'AD', 'KEYWORD']);
+    expect(getSupportedMetricLevels('META')).toEqual(['CAMPAIGN', 'AD_GROUP', 'AD']);
+
+    expect(getSupportedBreakdownTypes('GOOGLE')).toContain('NETWORK');
+    expect(getSupportedBreakdownTypes('GOOGLE')).not.toContain('PLACEMENT');
+    expect(getSupportedBreakdownTypes('META')).toContain('PLACEMENT');
+    expect(getSupportedBreakdownTypes('META')).not.toContain('NETWORK');
+    expect(supportsBreakdownType('GOOGLE', 'COUNTRY')).toBe(true);
+    expect(supportsBreakdownType('META', 'HOUR_X_DAY')).toBe(true);
   });
 });

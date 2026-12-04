@@ -105,12 +105,17 @@ export interface GoogleGaqlRow {
   readonly searchTermView?: {
     readonly searchTerm?: string;
   };
+  readonly geographicView?: {
+    readonly countryCriterionId?: string;
+    readonly locationType?: string;
+  };
   readonly segments?: {
     readonly date?: string;
     readonly device?: string;
     readonly adNetworkType?: string;
     readonly dayOfWeek?: string;
     readonly hour?: number;
+    readonly geoTargetRegion?: string;
     readonly searchTermMatchType?: string;
     readonly auctionInsightDomain?: string;
   };

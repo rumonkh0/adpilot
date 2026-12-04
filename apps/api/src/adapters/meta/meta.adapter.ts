@@ -1,4 +1,5 @@
 import {
+  BreakdownType,
   EntityStatus,
   microsToDecimalString,
   Money,
@@ -54,7 +55,9 @@ import {
   ValidationIssue,
   ValidationResult,
 } from '../../domain';
+import { aggregateBreakdownRows } from '../breakdown-aggregator';
 import { PlatformAdapter } from '../platform-adapter.interface';
+import { supportsBreakdownType } from '../platform-capabilities';
 import { ensureMetaActPrefix, MetaAdsClient, MetaAdsClientOptions } from './meta.client';
 import {
   mapEntityStatusToMeta,
@@ -256,30 +259,34 @@ export class MetaAdapter implements PlatformAdapter {
 
   async fetchBreakdown(q: BreakdownQuery): Promise<BreakdownRow[]> {
     const breakdownType = q.breakdownType ?? 'PLACEMENT';
-    if (breakdownType === 'NETWORK') {
-      throw new NotSupportedError('NETWORK breakdown is not supported on platform META.');
+    if (!supportsBreakdownType('META', breakdownType)) {
+      throw new NotSupportedError(`${breakdownType} breakdown is not supported on platform META.`, {
+        platform: 'META',
+        breakdownType,
+      });
     }
 
-    const metaBreakdowns: Record<string, string> = {
+    const metaBreakdowns: Partial<Record<BreakdownType, string>> = {
       DEVICE: 'device_platform',
       PLACEMENT: 'publisher_platform,platform_position',
       AGE_GENDER: 'age,gender',
       COUNTRY: 'country',
       REGION: 'region',
       HOUR_OF_DAY: 'hourly_stats_aggregated_by_advertiser_time_zone',
+      HOUR_X_DAY: 'hourly_stats_aggregated_by_advertiser_time_zone',
     };
-    const breakdownParam = metaBreakdowns[breakdownType] ?? 'publisher_platform,platform_position';
+    const breakdownParam = metaBreakdowns[breakdownType];
 
     const actId = ensureMetaActPrefix(q.accountExternalId);
     const rowsRaw = await this.client.fetchInsightsAsync(actId, {
       level: 'campaign',
       time_increment: 1,
       time_range: { since: q.from, until: q.to },
-      breakdowns: breakdownParam,
+      ...(breakdownParam ? { breakdowns: breakdownParam } : {}),
       fields: 'date_start,campaign_id,impressions,clicks,spend,actions,action_values',
     });
 
-    return rowsRaw
+    const normalized = rowsRaw
       .map((r) =>
         normalizeMetaBreakdownRow(
           r,
@@ -289,6 +296,7 @@ export class MetaAdapter implements PlatformAdapter {
         ),
       )
       .filter((r): r is BreakdownRow => r !== null);
+    return aggregateBreakdownRows(normalized);
   }
 
   async fetchSearchTerms(): Promise<SearchTermRow[]> {

@@ -89,7 +89,7 @@ export function generateBusinessData(
     for (let oi = 0; oi < baseOrdersToday; oi += 1) {
       const hour = String(rng.int(0, 23)).padStart(2, '0');
       const minute = String(rng.int(0, 59)).padStart(2, '0');
-      const orderedAt = `${date}T${hour}:${minute}:00.000Z`;
+      const orderedAt = `${date}T${hour}:${minute}:00+06:00`;
 
       // ~60% new customers, ~40% returning customers (once pool exists)
       const isNewCustomer = nextNewCustomerIdx <= 50 || rng.chance(0.58);
@@ -184,7 +184,7 @@ export function generateBusinessData(
             platform: 'META',
             campaignExternalId: metaCmp,
             touchType: rng.chance(0.65) ? 'CLICK' : 'VIEW',
-            touchedAt: `${date}T04:15:00.000Z`,
+            touchedAt: `${date}T04:15:00+06:00`,
             position: 1,
           },
           {

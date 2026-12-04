@@ -583,32 +583,35 @@ export class SyncRepository {
     rows: readonly MetricRow[],
     batchSize = DEFAULT_BATCH_SIZE,
   ): Promise<number> {
-    const resolved: Array<{
-      id: string;
-      accountId: string;
-      platform: Platform;
-      entityType: MetricRow['entityType'];
-      entityId: string;
-      campaignId: string | null;
-      date: string;
-      currency: string;
-      impressions: number;
-      clicks: number;
-      costMicros: bigint;
-      conversions: string;
-      conversionValueMicros: bigint;
-      reach: number | null;
-      frequency: string | null;
-      videoViews3s: number | null;
-      thruPlays: number | null;
-      videoP25: number | null;
-      videoP50: number | null;
-      videoP75: number | null;
-      videoP100: number | null;
-      impressionShare: string | null;
-      lostIsBudget: string | null;
-      lostIsRank: string | null;
-    }> = [];
+    const resolvedByKey = new Map<
+      string,
+      {
+        id: string;
+        accountId: string;
+        platform: Platform;
+        entityType: MetricRow['entityType'];
+        entityId: string;
+        campaignId: string | null;
+        date: string;
+        currency: string;
+        impressions: number;
+        clicks: number;
+        costMicros: bigint;
+        conversions: string;
+        conversionValueMicros: bigint;
+        reach: number | null;
+        frequency: string | null;
+        videoViews3s: number | null;
+        thruPlays: number | null;
+        videoP25: number | null;
+        videoP50: number | null;
+        videoP75: number | null;
+        videoP100: number | null;
+        impressionShare: string | null;
+        lostIsBudget: string | null;
+        lostIsRank: string | null;
+      }
+    >();
 
     for (const row of rows) {
       let entityId: string | undefined;
@@ -626,7 +629,8 @@ export class SyncRepository {
           ? entityId
           : null;
 
-      resolved.push({
+      const dedupeKey = `${row.platform}|${row.entityType}|${entityId}|${row.date}`;
+      resolvedByKey.set(dedupeKey, {
         id: randomUUID(),
         accountId: maps.accountId,
         platform: row.platform,
@@ -653,6 +657,8 @@ export class SyncRepository {
         lostIsRank: row.lostIsRank ?? null,
       });
     }
+
+    const resolved = Array.from(resolvedByKey.values());
 
     for (const batch of chunkArray(resolved, batchSize)) {
       const values = batch.map(
@@ -711,22 +717,25 @@ export class SyncRepository {
     rows: readonly BreakdownRow[],
     batchSize = DEFAULT_BATCH_SIZE,
   ): Promise<number> {
-    const resolved: Array<{
-      id: string;
-      accountId: string;
-      platform: Platform;
-      entityType: BreakdownRow['entityType'];
-      entityId: string;
-      campaignId: string | null;
-      date: string;
-      breakdownType: BreakdownRow['breakdownType'];
-      breakdownValue: string;
-      impressions: number;
-      clicks: number;
-      costMicros: bigint;
-      conversions: string;
-      conversionValueMicros: bigint;
-    }> = [];
+    const resolvedByKey = new Map<
+      string,
+      {
+        id: string;
+        accountId: string;
+        platform: Platform;
+        entityType: BreakdownRow['entityType'];
+        entityId: string;
+        campaignId: string | null;
+        date: string;
+        breakdownType: BreakdownRow['breakdownType'];
+        breakdownValue: string;
+        impressions: number;
+        clicks: number;
+        costMicros: bigint;
+        conversions: string;
+        conversionValueMicros: bigint;
+      }
+    >();
 
     for (const row of rows) {
       let entityId: string | undefined;
@@ -742,7 +751,8 @@ export class SyncRepository {
           ? entityId
           : null;
 
-      resolved.push({
+      const dedupeKey = `${row.platform}|${row.entityType}|${entityId}|${row.date}|${row.breakdownType}|${row.breakdownValue}`;
+      resolvedByKey.set(dedupeKey, {
         id: randomUUID(),
         accountId: maps.accountId,
         platform: row.platform,
@@ -759,6 +769,8 @@ export class SyncRepository {
         conversionValueMicros: row.conversionValueMicros,
       });
     }
+
+    const resolved = Array.from(resolvedByKey.values());
 
     for (const batch of chunkArray(resolved, batchSize)) {
       const values = batch.map(

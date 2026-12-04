@@ -12,16 +12,25 @@ import {
 import { Inject, Injectable } from '@nestjs/common';
 import { Connection, SyncCursor, SyncRun } from '@prisma/client';
 import { AdapterFactory } from '../../adapters/adapter.factory';
-import { getDefaultSyncJobs, supportsSyncJob } from '../../adapters/platform-capabilities';
+import {
+  getDefaultSyncJobs,
+  getSupportedBreakdownTypes,
+  getSupportedMetricLevels,
+  supportsSyncJob,
+} from '../../adapters/platform-capabilities';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
-import { addDaysUtc, formatIsoDateUtc, splitDateChunks } from '../../common/dates/date.utils';
+import {
+  addDaysUtc,
+  formatIsoDateInTz,
+  formatIsoDateUtc,
+  splitDateChunks,
+} from '../../common/dates/date.utils';
 import { NotFoundError, NotSupportedError } from '../../common/errors/adpilot.error';
 import { ConnectionAdapterResolver } from '../connections/connection-adapter.resolver';
 import { SyncRepository } from './sync.repository';
 
 const DATE_RANGED_JOBS = new Set<SyncJobType>(['METRICS_DAILY', 'BREAKDOWNS', 'SEARCH_TERMS']);
 const BACKFILL_CHUNK_DAYS = 14;
-const INCREMENTAL_LOOKBACK_DAYS = 3;
 
 function mapSyncRun(run: SyncRun): SyncRunItem {
   return {
@@ -76,11 +85,11 @@ export class SyncService {
     return { googleConnection, metaConnection };
   }
 
-  private getDefaultEndDate(connection: Connection): string {
+  getDefaultEndDate(connection: Connection): string {
     if (connection.mode === 'DEMO') {
       return this.adapterFactory.getMockDataset().endDate;
     }
-    return addDaysUtc(formatIsoDateUtc(new Date()), -1);
+    return addDaysUtc(formatIsoDateInTz(new Date(), this.envConfig.WORKSPACE_TIMEZONE), -1);
   }
 
   private async resolveDateRange(
@@ -99,7 +108,7 @@ export class SyncService {
     const cursor = await this.syncRepo.getSyncCursor(connection.id, job);
     if (cursor) {
       const cursorDate = formatIsoDateUtc(cursor.lastSuccessfulDate);
-      const from = addDaysUtc(cursorDate, -INCREMENTAL_LOOKBACK_DAYS);
+      const from = addDaysUtc(cursorDate, -this.envConfig.SYNC_INCREMENTAL_LOOKBACK_DAYS);
       return { from: from <= to ? from : to, to };
     }
 
@@ -198,19 +207,27 @@ export class SyncService {
             const maps = await this.syncRepo.loadEntityIdMaps(acc);
 
             if (job === 'METRICS_DAILY') {
-              const rows = await adapter.fetchMetrics({
-                accountExternalId: acc.externalId,
-                from: chunk.from,
-                to: chunk.to,
-              });
-              totalRowsUpserted += await this.syncRepo.bulkUpsertMetricsDaily(maps, rows);
+              const levels = getSupportedMetricLevels(connection.platform);
+              for (const level of levels) {
+                const rows = await adapter.fetchMetrics({
+                  accountExternalId: acc.externalId,
+                  from: chunk.from,
+                  to: chunk.to,
+                  level,
+                });
+                totalRowsUpserted += await this.syncRepo.bulkUpsertMetricsDaily(maps, rows);
+              }
             } else if (job === 'BREAKDOWNS') {
-              const rows = await adapter.fetchBreakdown({
-                accountExternalId: acc.externalId,
-                from: chunk.from,
-                to: chunk.to,
-              });
-              totalRowsUpserted += await this.syncRepo.bulkUpsertMetricsBreakdown(maps, rows);
+              const breakdownTypes = getSupportedBreakdownTypes(connection.platform);
+              for (const breakdownType of breakdownTypes) {
+                const rows = await adapter.fetchBreakdown({
+                  accountExternalId: acc.externalId,
+                  from: chunk.from,
+                  to: chunk.to,
+                  breakdownType,
+                });
+                totalRowsUpserted += await this.syncRepo.bulkUpsertMetricsBreakdown(maps, rows);
+              }
             } else if (job === 'SEARCH_TERMS') {
               const searchTerms = await adapter.fetchSearchTerms({
                 accountExternalId: acc.externalId,
