@@ -3,10 +3,12 @@ import {
   parseMicros,
   Platform,
   UpdateGuardrailPolicyRequest,
+  UpsertBudgetPlanRequest,
   UpsertExchangeRateRequest,
 } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
-import { ExchangeRate, GuardrailPolicy, GuardrailScope } from '@prisma/client';
+import { BudgetPlan, ExchangeRate, GuardrailPolicy, GuardrailScope } from '@prisma/client';
+import { NotFoundError, ValidationError } from '../../common/errors/adpilot.error';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -94,6 +96,68 @@ export class GuardrailsRepository {
         toCurrency: input.toCurrency,
         rateMicros: parseMicros(input.rateMicros),
       },
+    });
+  }
+
+  async listBudgetPlans(yearMonth?: string): Promise<BudgetPlan[]> {
+    return this.prisma.budgetPlan.findMany({
+      where: yearMonth ? { yearMonth } : undefined,
+      orderBy: [{ yearMonth: 'desc' }, { platform: 'asc' }, { updatedAt: 'desc' }],
+    });
+  }
+
+  async upsertBudgetPlan(
+    input: UpsertBudgetPlanRequest,
+  ): Promise<{ before: BudgetPlan | null; saved: BudgetPlan }> {
+    return this.prisma.$transaction(async (tx) => {
+      const accountId = input.accountId ?? null;
+      let platform: Platform | null = input.platform ?? null;
+
+      if (accountId !== null) {
+        const account = await tx.adAccount.findUnique({ where: { id: accountId } });
+        if (!account) {
+          throw new NotFoundError(`Ad account ${accountId} was not found.`);
+        }
+        if (platform !== null && platform !== account.platform) {
+          throw new ValidationError(
+            `BudgetPlan platform ${platform} does not match ad account platform ${account.platform}.`,
+          );
+        }
+        platform = account.platform;
+      }
+
+      const existing = await tx.budgetPlan.findFirst({
+        where: {
+          yearMonth: input.yearMonth,
+          platform,
+          accountId,
+        },
+      });
+
+      const payload = {
+        currency: input.currency,
+        monthlyBudgetMicros: parseMicros(input.monthlyBudgetMicros),
+        targetMarginPct: input.targetMarginPct ?? null,
+        vatTaxPct: input.vatTaxPct,
+        defaultShippingCostMicros: parseMicros(input.defaultShippingCostMicros),
+        paymentGatewayFeePct: input.paymentGatewayFeePct,
+      };
+
+      const saved = existing
+        ? await tx.budgetPlan.update({
+            where: { id: existing.id },
+            data: payload,
+          })
+        : await tx.budgetPlan.create({
+            data: {
+              yearMonth: input.yearMonth,
+              platform,
+              accountId,
+              ...payload,
+            },
+          });
+
+      return { before: existing, saved };
     });
   }
 }

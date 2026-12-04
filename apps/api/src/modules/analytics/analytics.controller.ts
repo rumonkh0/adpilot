@@ -5,16 +5,22 @@ import {
   BaseAnalyticsFilterSchema,
   BreakdownAnalyticsQuerySchema,
   BreakdownResponse,
+  BudgetForecastQuerySchema,
+  BudgetForecastResponse,
   BudgetSimulatorRequestSchema,
   BudgetSimulatorResponse,
   CampaignsAnalyticsQuerySchema,
   CampaignsAnalyticsResponse,
+  CohortLtvQuerySchema,
+  CohortLtvResponse,
   CreativeFatigueQuerySchema,
   CreativeFatigueResponse,
   CreativesAnalyticsQuerySchema,
   CreativesAnalyticsResponse,
   CrossChannelResponse,
   OverviewResponse,
+  ProductProfitabilityQuerySchema,
+  ProductsProfitabilityResponse,
   QualityScoreResponse,
   SearchTermsAnalyticsQuerySchema,
   SearchTermsResponse,
@@ -142,5 +148,33 @@ export class AnalyticsController {
   ): Promise<AttributionResponse> {
     const parsed = AttributionQuerySchema.parse(query);
     return this.analyticsService.getAttribution(parsed);
+  }
+
+  @Get('products-profitability')
+  @ApiOperation({ summary: 'SKU-level revenue, COGS, direct ad spend via ad_product_links, and net profit after ads' })
+  @ApiOkResponse({ description: 'SKU ad profitability breakdown.' })
+  async getProductsProfitability(
+    @Query() query: Record<string, unknown>,
+  ): Promise<ProductsProfitabilityResponse> {
+    const parsed = ProductProfitabilityQuerySchema.parse(query);
+    return this.analyticsService.getProductsProfitability(parsed);
+  }
+
+  @Get('budget-forecast')
+  @ApiOperation({ summary: 'Monthly budget plan pacing with VAT, 3/7/14-day moving averages, and month-end forecast' })
+  @ApiOkResponse({ description: 'Budget pacing & forecast report.' })
+  async getBudgetForecast(
+    @Query() query: Record<string, unknown>,
+  ): Promise<BudgetForecastResponse> {
+    const parsed = BudgetForecastQuerySchema.parse(query);
+    return this.analyticsService.getBudgetForecast(parsed);
+  }
+
+  @Get('cohorts')
+  @ApiOperation({ summary: 'Customer acquisition cohort retention matrix, LTV, blended nCAC, and CAC payback days' })
+  @ApiOkResponse({ description: 'Cohort LTV and retention matrix.' })
+  async getCohorts(@Query() query: Record<string, unknown>): Promise<CohortLtvResponse> {
+    const parsed = CohortLtvQuerySchema.parse(query);
+    return this.analyticsService.getCohorts(parsed);
   }
 }

@@ -178,6 +178,7 @@ describe('Webhook Ingestion & Phase B (YouTube Metrics, Display Banners & Live B
           country: 'BD',
           utmSource: 'google_ads',
           utmCampaign: 'Brand - Search',
+          utmContent: 'google-ad-01-1-1',
           gclid: 'gclid_gb_1001',
           landingPage: 'https://www.globalbrand.com.bd/laptops',
         },
@@ -232,6 +233,18 @@ describe('Webhook Ingestion & Phase B (YouTube Metrics, Display Banners & Live B
     expect(parsed2.conversionsForwarded.googleSent).toBe(0);
     expect(parsed2.conversionsForwarded.metaSent).toBe(0);
     expect(parsed2.conversionsForwarded.deduplicatedSkipped).toBe(4);
+
+    // Verify TouchPoint.adId resolution via utmContent ('google-ad-01-1-1')
+    const savedOrder = await prisma.order.findUnique({
+      where: { externalId: 'gb-ord-1001' },
+      include: { touchpoints: true },
+    });
+    const expectedAd = await prisma.ad.findFirst({
+      where: { externalId: 'google-ad-01-1-1' },
+      select: { id: true },
+    });
+    expect(expectedAd).not.toBeNull();
+    expect(savedOrder?.touchpoints[0]?.adId).toBe(expectedAd!.id);
 
     // Verify audit_log NEVER contains raw PII
     const auditRes = await request(app.getHttpServer())

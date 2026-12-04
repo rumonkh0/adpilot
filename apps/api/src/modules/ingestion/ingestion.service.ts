@@ -116,17 +116,20 @@ export class IngestionService {
     return this.envConfig.MODE.toUpperCase() as DbMode;
   }
 
-  private resolveCampaignId(
+  private resolveEntityId(
     maps: { byExternalId: Map<string, string>; byNameLower: Map<string, string> },
-    campaignExternalId?: string | null,
-    utmCampaign?: string | null,
+    externalId?: string | null,
+    fallbackName?: string | null,
   ): string | null {
-    if (campaignExternalId) {
-      const byExt = maps.byExternalId.get(campaignExternalId);
+    if (externalId) {
+      const byExt = maps.byExternalId.get(externalId);
       if (byExt) return byExt;
     }
-    if (utmCampaign) {
-      const byName = maps.byNameLower.get(utmCampaign.trim().toLowerCase());
+    if (fallbackName) {
+      const normalized = fallbackName.trim().toLowerCase();
+      const byExtFallback = maps.byExternalId.get(fallbackName.trim());
+      if (byExtFallback) return byExtFallback;
+      const byName = maps.byNameLower.get(normalized);
       if (byName) return byName;
     }
     return null;
@@ -239,7 +242,10 @@ export class IngestionService {
         .map((c) => [c.sha256Phone!, c]),
     );
 
-    const campaignMaps = await this.repo.findCampaignMaps();
+    const [campaignMaps, adMaps] = await Promise.all([
+      this.repo.findCampaignMaps(),
+      this.repo.findAdMaps(),
+    ]);
     const skus = Array.from(
       new Set(
         body.orders.flatMap((o) => (o.items ?? []).map((li) => li.sku)),
@@ -307,6 +313,7 @@ export class IngestionService {
         orderedAtDate,
         inferredSignal,
         campaignMaps,
+        adMaps,
       );
 
       const status = item.status ?? 'COMPLETED';
@@ -478,12 +485,14 @@ export class IngestionService {
     orderedAtDate: Date,
     inferredSignal: { channel: string; platform: Platform | null },
     campaignMaps: { byExternalId: Map<string, string>; byNameLower: Map<string, string> },
+    adMaps: { byExternalId: Map<string, string>; byNameLower: Map<string, string> },
   ): TouchpointInsertRecord[] {
     if (item.touchpoints && item.touchpoints.length > 0) {
       return item.touchpoints.map((tp, idx) => ({
         channel: tp.channel,
         platform: tp.platform ?? null,
-        campaignId: this.resolveCampaignId(campaignMaps, tp.campaignExternalId ?? null, item.utmCampaign),
+        campaignId: this.resolveEntityId(campaignMaps, tp.campaignExternalId ?? null, item.utmCampaign),
+        adId: this.resolveEntityId(adMaps, tp.adExternalId ?? null, item.utmContent ?? null),
         touchType: tp.touchType,
         touchedAt: new Date(tp.touchedAt),
         position: idx,
@@ -495,7 +504,8 @@ export class IngestionService {
         {
           channel: inferredSignal.channel,
           platform: inferredSignal.platform,
-          campaignId: this.resolveCampaignId(campaignMaps, null, item.utmCampaign),
+          campaignId: this.resolveEntityId(campaignMaps, null, item.utmCampaign),
+          adId: this.resolveEntityId(adMaps, null, item.utmContent ?? null),
           touchType: 'CLICK',
           touchedAt: orderedAtDate,
           position: 0,
@@ -526,7 +536,7 @@ export class IngestionService {
         source: item.source,
       });
 
-      const campaignId = this.resolveCampaignId(
+      const campaignId = this.resolveEntityId(
         campaignMaps,
         item.campaignExternalId,
         item.utmCampaign,

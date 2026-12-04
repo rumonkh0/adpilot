@@ -976,13 +976,15 @@ export class SyncRepository {
       const productValues = products.map(
         (p) => Prisma.sql`(
           ${randomUUID()}, ${p.sku}, ${p.name}, ${p.currency},
-          ${p.priceMicros}::int8, ${p.unitCogsMicros}::int8, ${p.isActive}::boolean,
+          ${p.priceMicros}::int8, ${p.unitCogsMicros}::int8,
+          ${p.stockQuantity ?? 100}::int4, ${p.category ?? null}, ${p.isActive}::boolean,
           NOW(), NOW()
         )`,
       );
       await this.prisma.$executeRaw`
         INSERT INTO "products" (
-          "id", "sku", "name", "currency", "priceMicros", "unitCogsMicros", "isActive", "createdAt", "updatedAt"
+          "id", "sku", "name", "currency", "priceMicros", "unitCogsMicros",
+          "stockQuantity", "category", "isActive", "createdAt", "updatedAt"
         )
         VALUES ${Prisma.join(productValues)}
         ON CONFLICT ("sku")
@@ -991,6 +993,7 @@ export class SyncRepository {
           "currency" = EXCLUDED."currency",
           "priceMicros" = EXCLUDED."priceMicros",
           "unitCogsMicros" = EXCLUDED."unitCogsMicros",
+          "category" = COALESCE(EXCLUDED."category", "products"."category"),
           "isActive" = EXCLUDED."isActive",
           "updatedAt" = NOW()
       `;
@@ -998,8 +1001,48 @@ export class SyncRepository {
 
     const dbProducts = await this.prisma.product.findMany({
       select: { id: true, sku: true },
+      orderBy: { sku: 'asc' },
     });
     const productIdMap = new Map(dbProducts.map((p) => [p.sku, p.id]));
+
+    const dbAds = await this.prisma.ad.findMany({
+      select: { id: true, externalId: true },
+      orderBy: { externalId: 'asc' },
+    });
+    const adMap = new Map(dbAds.map((a) => [a.externalId, a.id]));
+
+    // Seed initial ad_product_links for ads that have no links yet (preserving user/test edits)
+    if (dbProducts.length > 0 && dbAds.length > 0) {
+      const existingLinkedAds = await this.prisma.adProductLink.findMany({
+        select: { adId: true },
+        distinct: ['adId'],
+      });
+      const linkedAdSet = new Set(existingLinkedAds.map((l) => l.adId));
+      const ssdProduct = dbProducts.find((p) => p.sku === 'GB-SSD-001');
+      const linkValues: Prisma.Sql[] = [];
+      for (let ai = 0; ai < dbAds.length; ai += 1) {
+        const ad = dbAds[ai]!;
+        if (linkedAdSet.has(ad.id)) continue;
+        const targetProduct =
+          ad.externalId.startsWith('meta-ad-05-') && ssdProduct
+            ? ssdProduct
+            : dbProducts[ai % dbProducts.length]!;
+        linkValues.push(
+          Prisma.sql`(
+            ${randomUUID()}, ${ad.id}, ${targetProduct.id}, ${targetProduct.sku}, true, false, NOW(), NOW()
+          )`,
+        );
+      }
+      if (linkValues.length > 0) {
+        await this.prisma.$executeRaw`
+          INSERT INTO "ad_product_links" (
+            "id", "adId", "productId", "sku", "isPrimary", "autoPausedByStock", "createdAt", "updatedAt"
+          )
+          VALUES ${Prisma.join(linkValues)}
+          ON CONFLICT ("adId", "productId") DO NOTHING
+        `;
+      }
+    }
     for (const batch of chunkArray(customers, batchSize)) {
       const values = batch.map(
         (c) => Prisma.sql`(
@@ -1102,10 +1145,11 @@ export class SyncRepository {
           const campaignId = tp.campaignExternalId
             ? (campaignMap.get(tp.campaignExternalId) ?? null)
             : null;
+          const adId = tp.adExternalId ? (adMap.get(tp.adExternalId) ?? null) : null;
           tpValues.push(
             Prisma.sql`(
               ${randomUUID()}, ${orderId}, ${tp.channel},
-              ${tp.platform ?? null}::"Platform", ${campaignId},
+              ${tp.platform ?? null}::"Platform", ${campaignId}, ${adId},
               ${tp.touchType}::"TouchType", ${tp.touchedAt}::timestamptz, ${tp.position}::int4
             )`,
           );
@@ -1134,7 +1178,7 @@ export class SyncRepository {
         if (tpValues.length > 0) {
           await tx.$executeRaw`
             INSERT INTO "touchpoints" (
-              "id", "orderId", "channel", "platform", "campaignId",
+              "id", "orderId", "channel", "platform", "campaignId", "adId",
               "touchType", "touchedAt", "position"
             )
             VALUES ${Prisma.join(tpValues)}

@@ -6,11 +6,16 @@ import {
   BreakdownAnalyticsQuery,
   BreakdownResponse,
   BreakdownType,
+  BudgetForecastQuery,
+  BudgetForecastResponse,
   BudgetSimulatorRequest,
   BudgetSimulatorResponse,
   CampaignsAnalyticsQuery,
   CampaignsAnalyticsResponse,
   CampaignTableRow,
+  CohortLtvQuery,
+  CohortLtvResponse,
+  CohortRetentionRow,
   CreativeFatigueItem,
   CreativeFatigueQuery,
   CreativeFatigueResponse,
@@ -18,14 +23,19 @@ import {
   CreativesAnalyticsResponse,
   CrossChannelResponse,
   EntityType,
+  MovingAveragesWindow,
   OverviewResponse,
   parseMicros,
   Platform,
+  ProductProfitabilityItem,
+  ProductProfitabilityQuery,
+  ProductsProfitabilityResponse,
   QualityScoreResponse,
   SearchTermsAnalyticsQuery,
   SearchTermsResponse,
   TimeseriesQuery,
   TimeseriesResponse,
+  TruePerformanceMetrics,
   UnitEconomicsSummary,
 } from '@adpilot/shared';
 import { Inject, Injectable, Optional } from '@nestjs/common';
@@ -34,15 +44,20 @@ import { supportsBreakdownType, supportsCapability } from '../../adapters/platfo
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import {
   addDaysUtc,
+  enumerateDatesUtc,
   formatIsoDateInTz,
   formatIsoDateUtc,
   getUtcBoundsForLocalDateRange,
 } from '../../common/dates/date.utils';
 import { CurrencyMismatchError, NotSupportedError } from '../../common/errors/adpilot.error';
 import {
+  applyVatMicros,
+  classifySampleConfidence,
   compareBigIntDesc,
   computeAovMicros,
   computeBigIntDeltaPct,
+  computeBreakEvenCpaMicros,
+  computeBreakEvenRoas,
   computeCpaMicros,
   computeCpcMicros,
   computeCpmMicros,
@@ -51,6 +66,7 @@ import {
   computeGrossProfitMicros,
   computeLinearSlope,
   computeMarginPct,
+  computeMovingAverages,
   computeNetProfitMicros,
   computePoas,
   computeRoas,
@@ -149,6 +165,49 @@ function daysInclusive(from: string, to: string): number {
   const startMs = new Date(`${from}T00:00:00.000Z`).getTime();
   const endMs = new Date(`${to}T00:00:00.000Z`).getTime();
   return Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1);
+}
+
+function monthDiff(fromYm: string, toYm: string): number {
+  const [fy, fm] = fromYm.split('-').map((v) => Number.parseInt(v, 10));
+  const [ty, tm] = toYm.split('-').map((v) => Number.parseInt(v, 10));
+  return ((ty ?? 0) - (fy ?? 0)) * 12 + ((tm ?? 0) - (fm ?? 0));
+}
+
+function shiftYearMonth(ym: string, deltaMonths: number): string {
+  const [yStr, mStr] = ym.split('-');
+  const total =
+    Number.parseInt(yStr ?? '2026', 10) * 12 + (Number.parseInt(mStr ?? '1', 10) - 1) + deltaMonths;
+  const year = Math.floor(total / 12);
+  const month = (((total % 12) + 12) % 12) + 1;
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+}
+
+function buildTrueMetrics(
+  agg: AggregatedMetric,
+  attributed: { validOrders: number; revenueMicros: bigint; grossProfitMicros: bigint },
+): TruePerformanceMetrics {
+  const grossMarginPct = computeMarginPct(attributed.grossProfitMicros, attributed.revenueMicros);
+  const aovMicros = computeAovMicros(attributed.revenueMicros, attributed.validOrders);
+  const breakEvenRoas = attributed.validOrders > 0 ? computeBreakEvenRoas(grossMarginPct) : null;
+  const breakEvenCpaMicros =
+    attributed.validOrders > 0 ? computeBreakEvenCpaMicros(aovMicros, grossMarginPct) : 0n;
+  const platformOverClaimPct =
+    attributed.validOrders > 0
+      ? roundTo(((agg.conversions - attributed.validOrders) / attributed.validOrders) * 100, 1)
+      : null;
+
+  return {
+    validOrders: attributed.validOrders,
+    trueRevenueMicros: attributed.revenueMicros.toString(),
+    trueGrossProfitMicros: attributed.grossProfitMicros.toString(),
+    trueRoas: computeRoas(attributed.revenueMicros, agg.costMicros),
+    truePoas: computePoas(attributed.grossProfitMicros, agg.costMicros),
+    trueCpaMicros: computeCpaMicros(agg.costMicros, attributed.validOrders).toString(),
+    breakEvenRoas,
+    breakEvenCpaMicros: breakEvenCpaMicros.toString(),
+    platformOverClaimPct,
+    sampleConfidence: classifySampleConfidence(agg.clicks, attributed.validOrders),
+  };
 }
 
 @Injectable()
@@ -250,6 +309,48 @@ export class AnalyticsService {
         if (!srcCurrency || srcCurrency === targetCurrency) return amountMicros;
         return convertMicrosFx(amountMicros, factorByCurrency.get(srcCurrency) ?? 1_000_000n);
       },
+    };
+  }
+
+  private async buildPairConverter(
+    currencies: Iterable<string>,
+  ): Promise<(amountMicros: bigint, fromCurrency: string, toCurrency: string) => bigint> {
+    const distinct = new Set(Array.from(currencies).filter((c) => c.length > 0));
+    if (distinct.size <= 1) {
+      return (amountMicros) => amountMicros;
+    }
+
+    const rates = await this.repo.findExchangeRates();
+    const rateMap = new Map<string, bigint>();
+    for (const r of rates) {
+      rateMap.set(`${r.fromCurrency}->${r.toCurrency}`, r.rateMicros);
+    }
+
+    const getFactor = (fromCurrency: string, toCurrency: string): bigint | null => {
+      if (fromCurrency === toCurrency) return 1_000_000n;
+      const direct = rateMap.get(`${fromCurrency}->${toCurrency}`);
+      if (direct && direct > 0n) return direct;
+      const reverse = rateMap.get(`${toCurrency}->${fromCurrency}`);
+      if (reverse && reverse > 0n) return (1_000_000n * 1_000_000n) / reverse;
+      return null;
+    };
+
+    const workspaceCur = this.envConfig?.WORKSPACE_CURRENCY ?? 'USD';
+    return (amountMicros: bigint, fromCurrency: string, toCurrency: string): bigint => {
+      if (amountMicros === 0n || fromCurrency === toCurrency) return amountMicros;
+      const directFactor = getFactor(fromCurrency, toCurrency);
+      if (directFactor !== null) return convertMicrosFx(amountMicros, directFactor);
+
+      const toWs = getFactor(fromCurrency, workspaceCur);
+      const fromWs = getFactor(workspaceCur, toCurrency);
+      if (toWs !== null && fromWs !== null) {
+        return convertMicrosFx(convertMicrosFx(amountMicros, toWs), fromWs);
+      }
+
+      throw new CurrencyMismatchError(
+        `Cannot convert ${fromCurrency} to ${toCurrency} without a configured exchange rate.`,
+        { fromCurrency, toCurrency },
+      );
     };
   }
 
@@ -625,13 +726,44 @@ export class AnalyticsService {
       keyword: 'KEYWORD',
     };
     const entityType = levelToEntityType[query.level];
+    const needsTrueMetrics = query.level === 'campaign' || query.level === 'ad';
 
-    const [curMetrics, prevMetrics] = await Promise.all([
+    const [curMetrics, prevMetrics, accounts] = await Promise.all([
       this.repo.findMetricDailyRows({ filter: query, entityType, from, to }),
       query.compareTo === 'previous'
         ? this.repo.findMetricDailyRows({ filter: query, entityType, from: prevFrom, to: prevTo })
         : Promise.resolve([]),
+      needsTrueMetrics ? this.repo.findAccounts(query) : Promise.resolve([]),
     ]);
+
+    const orders = needsTrueMetrics
+      ? await (() => {
+          const tz = this.resolveReportingTimezone(accounts);
+          const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, tz);
+          return this.repo.findOrdersWithTouchpoints(startUtc, endUtc);
+        })()
+      : [];
+
+    const convertCurrency = needsTrueMetrics
+      ? await this.buildPairConverter([
+          ...accounts.map((a) => a.currency),
+          ...orders.map((o) => o.currency),
+        ])
+      : (amount: bigint) => amount;
+
+    const recognizedOrders = needsTrueMetrics
+      ? orders.filter((o) => o.status === 'COMPLETED' || o.status === 'PROCESSING')
+      : [];
+
+    const entityCurrencyMap = new Map<string, string>();
+    const attributedByCampaign = new Map<
+      string,
+      { validOrders: number; revenueMicros: bigint; grossProfitMicros: bigint }
+    >();
+    const attributedByAd = new Map<
+      string,
+      { validOrders: number; revenueMicros: bigint; grossProfitMicros: bigint }
+    >();
 
     const curMap = new Map<string, AggregatedMetric>();
     for (const r of curMetrics) {
@@ -687,10 +819,35 @@ export class AnalyticsService {
 
     if (query.level === 'campaign') {
       const campaigns = await this.repo.findCampaigns(query, query.status, query.q);
+      for (const c of campaigns) entityCurrencyMap.set(c.id, c.account.currency);
+      for (const order of recognizedOrders) {
+        const lastTp = order.touchpoints[order.touchpoints.length - 1];
+        if (!lastTp?.campaignId) continue;
+        const targetCurrency = entityCurrencyMap.get(lastTp.campaignId) ?? order.currency;
+        const bucket = attributedByCampaign.get(lastTp.campaignId) ?? {
+          validOrders: 0,
+          revenueMicros: 0n,
+          grossProfitMicros: 0n,
+        };
+        bucket.validOrders += 1;
+        bucket.revenueMicros += convertCurrency(order.revenueMicros, order.currency, targetCurrency);
+        bucket.grossProfitMicros += convertCurrency(
+          order.grossProfitMicros,
+          order.currency,
+          targetCurrency,
+        );
+        attributedByCampaign.set(lastTp.campaignId, bucket);
+      }
+
       rows = campaigns.map((c) => {
         const agg = curMap.get(c.id) ?? createEmptyAgg();
         const prev = prevMap.get(c.id) ?? createEmptyAgg();
         const metrics = toMetricsObj(agg, c.platform);
+        const attributed = attributedByCampaign.get(c.id) ?? {
+          validOrders: 0,
+          revenueMicros: 0n,
+          grossProfitMicros: 0n,
+        };
         return {
           id: c.id,
           externalId: c.externalId,
@@ -706,6 +863,7 @@ export class AnalyticsService {
           channelType: c.channelType,
           biddingStrategy: c.biddingStrategy,
           metrics,
+          trueMetrics: buildTrueMetrics(agg, attributed),
           ...(query.compareTo === 'previous'
             ? {
                 deltaPct: {
@@ -742,9 +900,34 @@ export class AnalyticsService {
       });
     } else if (query.level === 'ad') {
       const ads = await this.repo.findAds(query, query.parentId, query.status, query.q);
+      for (const a of ads) entityCurrencyMap.set(a.id, a.adGroup.campaign.account.currency);
+      for (const order of recognizedOrders) {
+        const lastTp = order.touchpoints[order.touchpoints.length - 1];
+        if (!lastTp?.adId) continue;
+        const targetCurrency = entityCurrencyMap.get(lastTp.adId) ?? order.currency;
+        const bucket = attributedByAd.get(lastTp.adId) ?? {
+          validOrders: 0,
+          revenueMicros: 0n,
+          grossProfitMicros: 0n,
+        };
+        bucket.validOrders += 1;
+        bucket.revenueMicros += convertCurrency(order.revenueMicros, order.currency, targetCurrency);
+        bucket.grossProfitMicros += convertCurrency(
+          order.grossProfitMicros,
+          order.currency,
+          targetCurrency,
+        );
+        attributedByAd.set(lastTp.adId, bucket);
+      }
+
       rows = ads.map((a) => {
         const agg = curMap.get(a.id) ?? createEmptyAgg();
         const metrics = toMetricsObj(agg, a.platform);
+        const attributed = attributedByAd.get(a.id) ?? {
+          validOrders: 0,
+          revenueMicros: 0n,
+          grossProfitMicros: 0n,
+        };
         return {
           id: a.id,
           externalId: a.externalId,
@@ -767,6 +950,7 @@ export class AnalyticsService {
                 }
               : null,
           metrics,
+          trueMetrics: buildTrueMetrics(agg, attributed),
         };
       });
     } else {
@@ -1727,6 +1911,7 @@ export class AnalyticsService {
     const channels = Array.from(channelAgg.entries())
       .map(([channel, agg]) => {
         const spend = agg.platform ? (spendByPlatform.get(agg.platform) ?? 0n) : 0n;
+        const grossMarginPct = computeMarginPct(agg.grossProfitMicros, agg.revenueMicros);
         return {
           channel,
           platform: agg.platform,
@@ -1735,6 +1920,7 @@ export class AnalyticsService {
           grossProfitMicros: agg.grossProfitMicros.toString(),
           roas: agg.platform && spend > 0n ? computeRoas(agg.revenueMicros, spend) : null,
           poas: agg.platform && spend > 0n ? computePoas(agg.grossProfitMicros, spend) : null,
+          breakEvenRoas: agg.revenueMicros > 0n ? computeBreakEvenRoas(grossMarginPct) : null,
         };
       })
       .sort((a, b) =>
@@ -1755,6 +1941,556 @@ export class AnalyticsService {
       currency,
       channels,
       topPaths,
+    };
+  }
+
+  async getProductsProfitability(
+    query: ProductProfitabilityQuery,
+  ): Promise<ProductsProfitabilityResponse> {
+    const accounts = await this.repo.findAccounts({});
+    const { from, to } = await this.resolvePeriod({
+      compareTo: 'none',
+      ...(query.from ? { from: query.from } : {}),
+      ...(query.to ? { to: query.to } : {}),
+    });
+    const reportingTimezone = this.resolveReportingTimezone(accounts);
+    const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
+
+    const [products, orderItems, adLinks, adMetricRows] = await Promise.all([
+      this.repo.findAllActiveProducts(),
+      this.repo.findRecognizedOrderItemsInRange(startUtc, endUtc),
+      this.repo.findAdProductLinks(),
+      this.repo.findMetricDailyRows({ filter: {}, entityType: 'AD', from, to }),
+    ]);
+
+    const extraCurrencies = Array.from(
+      new Set([...products.map((p) => p.currency), ...orderItems.map((i) => i.order.currency)]),
+    );
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx({}, extraCurrencies, accounts);
+
+    const adSpendByAdId = new Map<string, bigint>();
+    for (const r of adMetricRows) {
+      adSpendByAdId.set(
+        r.entityId,
+        (adSpendByAdId.get(r.entityId) ?? 0n) + toWorkspace(r.costMicros, r.currency),
+      );
+    }
+
+    const skuMap = new Map<
+      string,
+      {
+        productId: string | null;
+        sku: string;
+        name: string;
+        stockQuantity: number;
+        unitsSold: number;
+        netRevenueMicros: bigint;
+        cogsMicros: bigint;
+        directAdSpendMicros: bigint;
+        activeAdIds: Set<string>;
+      }
+    >();
+
+    for (const p of products) {
+      skuMap.set(p.sku, {
+        productId: p.id,
+        sku: p.sku,
+        name: p.name,
+        stockQuantity: p.stockQuantity,
+        unitsSold: 0,
+        netRevenueMicros: 0n,
+        cogsMicros: 0n,
+        directAdSpendMicros: 0n,
+        activeAdIds: new Set(),
+      });
+    }
+
+    for (const li of orderItems) {
+      let bucket = skuMap.get(li.sku);
+      if (!bucket) {
+        bucket = {
+          productId: li.productId ?? li.product?.id ?? null,
+          sku: li.sku,
+          name: li.product?.name ?? li.name,
+          stockQuantity: li.product?.stockQuantity ?? 0,
+          unitsSold: 0,
+          netRevenueMicros: 0n,
+          cogsMicros: 0n,
+          directAdSpendMicros: 0n,
+          activeAdIds: new Set(),
+        };
+        skuMap.set(li.sku, bucket);
+      }
+      bucket.unitsSold += li.quantity;
+      bucket.netRevenueMicros += toWorkspace(li.lineNetMicros, li.order.currency);
+      bucket.cogsMicros += toWorkspace(li.lineCogsMicros, li.order.currency);
+    }
+
+    const linksByAdId = new Map<string, typeof adLinks>();
+    for (const link of adLinks) {
+      const list = linksByAdId.get(link.adId) ?? [];
+      list.push(link);
+      linksByAdId.set(link.adId, list);
+    }
+
+    for (const [adId, links] of linksByAdId.entries()) {
+      const spend = adSpendByAdId.get(adId) ?? 0n;
+      const perSkuSpend = links.length > 0 ? spend / BigInt(links.length) : 0n;
+      for (const link of links) {
+        let bucket = skuMap.get(link.sku);
+        if (!bucket) {
+          bucket = {
+            productId: link.productId,
+            sku: link.sku,
+            name: link.product.name,
+            stockQuantity: link.product.stockQuantity,
+            unitsSold: 0,
+            netRevenueMicros: 0n,
+            cogsMicros: 0n,
+            directAdSpendMicros: 0n,
+            activeAdIds: new Set(),
+          };
+          skuMap.set(link.sku, bucket);
+        }
+        bucket.directAdSpendMicros += perSkuSpend;
+        if (link.ad.status === 'ACTIVE') {
+          bucket.activeAdIds.add(adId);
+        }
+      }
+    }
+
+    const items: ProductProfitabilityItem[] = Array.from(skuMap.values())
+      .map((entry) => {
+        const grossProfitMicros = entry.netRevenueMicros - entry.cogsMicros;
+        const netProfitAfterAdsMicros = grossProfitMicros - entry.directAdSpendMicros;
+        return {
+          productId: entry.productId,
+          sku: entry.sku,
+          name: entry.name,
+          currency,
+          stockQuantity: entry.stockQuantity,
+          unitsSold: entry.unitsSold,
+          netRevenueMicros: entry.netRevenueMicros.toString(),
+          cogsMicros: entry.cogsMicros.toString(),
+          directAdSpendMicros: entry.directAdSpendMicros.toString(),
+          grossProfitMicros: grossProfitMicros.toString(),
+          netProfitAfterAdsMicros: netProfitAfterAdsMicros.toString(),
+          activeAdsCount: entry.activeAdIds.size,
+        };
+      })
+      .sort(
+        (a, b) =>
+          compareBigIntDesc(BigInt(a.netRevenueMicros), BigInt(b.netRevenueMicros)) ||
+          compareBigIntDesc(BigInt(a.directAdSpendMicros), BigInt(b.directAdSpendMicros)) ||
+          a.sku.localeCompare(b.sku),
+      )
+      .slice(0, query.limit);
+
+    return {
+      period: { from, to },
+      currency,
+      data: items,
+    };
+  }
+
+  async getBudgetForecast(query: BudgetForecastQuery): Promise<BudgetForecastResponse> {
+    const scopeFilter: MetricScopeFilter = {
+      ...(query.platform ? { platform: query.platform } : {}),
+      ...(query.accountId ? { accountId: query.accountId } : {}),
+    };
+    const accounts = await this.repo.findAccounts(scopeFilter);
+    const reportingTimezone = this.resolveReportingTimezone(accounts);
+    const todayLocal = formatIsoDateInTz(new Date(), reportingTimezone);
+
+    let yearMonth = query.yearMonth;
+    if (!yearMonth) {
+      const latestOverall = await this.repo.findLatestMetricDate(scopeFilter);
+      yearMonth = latestOverall
+        ? formatIsoDateUtc(latestOverall).slice(0, 7)
+        : todayLocal.slice(0, 7);
+    }
+
+    const [yStr, mStr] = yearMonth.split('-');
+    const year = Number.parseInt(yStr ?? '2026', 10);
+    const month = Number.parseInt(mStr ?? '11', 10);
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const monthStart = `${yearMonth}-01`;
+    const monthEnd = `${yearMonth}-${String(daysInMonth).padStart(2, '0')}`;
+
+    const latestInMonth = await this.repo.findLatestMetricDateInRange(
+      scopeFilter,
+      monthStart,
+      monthEnd,
+    );
+    let asOfDate: string;
+    if (latestInMonth) {
+      const latestIso = formatIsoDateUtc(latestInMonth);
+      asOfDate =
+        yearMonth === todayLocal.slice(0, 7) && todayLocal > latestIso
+          ? todayLocal <= monthEnd
+            ? todayLocal
+            : monthEnd
+          : latestIso;
+    } else if (yearMonth < todayLocal.slice(0, 7)) {
+      asOfDate = monthEnd;
+    } else if (yearMonth === todayLocal.slice(0, 7)) {
+      asOfDate = todayLocal <= monthEnd ? todayLocal : monthEnd;
+    } else {
+      asOfDate = addDaysUtc(monthStart, -1);
+    }
+
+    const elapsedDays = asOfDate >= monthStart ? Number.parseInt(asOfDate.slice(8, 10), 10) : 0;
+    const remainingDays = Math.max(0, daysInMonth - elapsedDays);
+    const maStartDate = addDaysUtc(asOfDate, -13);
+    const fetchFrom = elapsedDays > 0 ? (monthStart < maStartDate ? monthStart : maStartDate) : monthStart;
+
+    const [budgetPlans, campaigns, metricRows, orders] = await Promise.all([
+      this.repo.findBudgetPlansForMonth(yearMonth),
+      this.repo.findCampaigns(scopeFilter),
+      elapsedDays > 0
+        ? this.repo.findMetricDailyRows({
+            filter: scopeFilter,
+            entityType: 'CAMPAIGN',
+            from: fetchFrom,
+            to: asOfDate,
+          })
+        : Promise.resolve([]),
+      elapsedDays > 0
+        ? (() => {
+            const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(
+              fetchFrom,
+              asOfDate,
+              reportingTimezone,
+            );
+            return this.repo.findOrdersWithTouchpoints(startUtc, endUtc);
+          })()
+        : Promise.resolve([]),
+    ]);
+
+    const extraCurrencies = Array.from(
+      new Set([...budgetPlans.map((b) => b.currency), ...orders.map((o) => o.currency)]),
+    );
+    const { currency, accountCurrencyById, toWorkspace } = await this.resolveCurrencyAndFx(
+      scopeFilter,
+      extraCurrencies,
+      accounts,
+    );
+
+    const scopedAccount = query.accountId
+      ? accounts.find((a) => a.id === query.accountId)
+      : undefined;
+    const effectivePlatform = query.platform ?? scopedAccount?.platform ?? null;
+
+    const exactPlan = query.accountId
+      ? budgetPlans.find((b) => b.accountId === query.accountId)
+      : query.platform
+        ? budgetPlans.find((b) => b.platform === query.platform && b.accountId === null)
+        : budgetPlans.find((b) => b.platform === null && b.accountId === null);
+
+    const platformPlan = effectivePlatform
+      ? budgetPlans.find((b) => b.platform === effectivePlatform && b.accountId === null)
+      : undefined;
+    const globalPlan = budgetPlans.find((b) => b.platform === null && b.accountId === null);
+
+    const vatTaxPct = Number(
+      exactPlan?.vatTaxPct ?? platformPlan?.vatTaxPct ?? globalPlan?.vatTaxPct ?? 0,
+    );
+
+    const activeCampaignDailySum = campaigns
+      .filter((c) => c.status === 'ACTIVE')
+      .reduce(
+        (sum, c) =>
+          sum + toWorkspace(c.dailyBudgetMicros ?? 0n, accountCurrencyById.get(c.accountId)),
+        0n,
+      );
+
+    const monthlyBudgetMicros = exactPlan
+      ? toWorkspace(exactPlan.monthlyBudgetMicros, exactPlan.currency)
+      : activeCampaignDailySum * BigInt(daysInMonth);
+
+    const byDateSpend = new Map<string, bigint>();
+    for (const r of metricRows) {
+      const dateIso = formatIsoDateUtc(r.date);
+      byDateSpend.set(
+        dateIso,
+        (byDateSpend.get(dateIso) ?? 0n) + toWorkspace(r.costMicros, r.currency),
+      );
+    }
+
+    const scopedCampaignIds = new Set(campaigns.map((c) => c.id));
+    const isScoped = Boolean(query.platform || query.accountId);
+    const byDateRev = new Map<string, bigint>();
+    for (const o of orders) {
+      if (o.status !== 'COMPLETED' && o.status !== 'PROCESSING') continue;
+      if (isScoped) {
+        const lastTp = o.touchpoints[o.touchpoints.length - 1];
+        if (!lastTp) continue;
+        if (query.platform && lastTp.platform !== query.platform) continue;
+        if (query.accountId && (!lastTp.campaignId || !scopedCampaignIds.has(lastTp.campaignId))) {
+          continue;
+        }
+      }
+      const dateIso = formatIsoDateInTz(o.orderedAt, reportingTimezone);
+      byDateRev.set(
+        dateIso,
+        (byDateRev.get(dateIso) ?? 0n) + toWorkspace(o.revenueMicros, o.currency),
+      );
+    }
+
+    let spentToDateMicros = 0n;
+    let mtdRevenueMicros = 0n;
+    if (elapsedDays > 0) {
+      for (const d of enumerateDatesUtc(monthStart, asOfDate)) {
+        spentToDateMicros += byDateSpend.get(d) ?? 0n;
+        mtdRevenueMicros += byDateRev.get(d) ?? 0n;
+      }
+    }
+
+    const spentWithVatToDateMicros = applyVatMicros(spentToDateMicros, vatTaxPct);
+    const expectedToDateMicros =
+      elapsedDays > 0 ? (monthlyBudgetMicros * BigInt(elapsedDays)) / BigInt(daysInMonth) : 0n;
+    const pacingRatio =
+      expectedToDateMicros > 0n
+        ? roundTo(Number(spentToDateMicros) / Number(expectedToDateMicros), 3)
+        : 1;
+    const pacingStatus: 'UNDER' | 'ON_TRACK' | 'OVER' =
+      pacingRatio < 0.9 ? 'UNDER' : pacingRatio > 1.1 ? 'OVER' : 'ON_TRACK';
+
+    const earliestMetricDate = Array.from(byDateSpend.keys()).sort()[0];
+    const effectiveMaStart =
+      earliestMetricDate && earliestMetricDate > maStartDate ? earliestMetricDate : maStartDate;
+    const maDates =
+      elapsedDays > 0 && effectiveMaStart <= asOfDate
+        ? enumerateDatesUtc(effectiveMaStart, asOfDate)
+        : [];
+    const spendSeries = maDates.map((d) => Number(byDateSpend.get(d) ?? 0n));
+    const revSeries = maDates.map((d) => Number(byDateRev.get(d) ?? 0n));
+    const roasSeries = maDates.map((_, idx) =>
+      spendSeries[idx]! > 0 ? revSeries[idx]! / spendSeries[idx]! : 0,
+    );
+
+    const windows = [3, 7, 14] as const;
+    const spendMa = computeMovingAverages(spendSeries, windows);
+    const revMa = computeMovingAverages(revSeries, windows);
+    const roasMa = computeMovingAverages(roasSeries, windows);
+
+    const movingAverages: MovingAveragesWindow[] = windows.map((w) => ({
+      windowDays: w,
+      avgDailySpendMicros: BigInt(Math.max(0, Math.round(spendMa[w] ?? 0))).toString(),
+      avgDailyRevenueMicros: BigInt(Math.max(0, Math.round(revMa[w] ?? 0))).toString(),
+      avgTrueRoas: roundTo(roasMa[w] ?? 0, 2),
+    }));
+
+    const dailyRunRateSpend = BigInt(Math.max(0, Math.round(spendMa[7] ?? 0)));
+    const dailyRunRateRev = BigInt(Math.max(0, Math.round(revMa[7] ?? 0)));
+    const projectedMonthEndSpendMicros =
+      spentToDateMicros + dailyRunRateSpend * BigInt(remainingDays);
+    const projectedMonthEndSpendWithVatMicros = applyVatMicros(
+      projectedMonthEndSpendMicros,
+      vatTaxPct,
+    );
+    const projectedMonthEndRevenueMicros =
+      mtdRevenueMicros + dailyRunRateRev * BigInt(remainingDays);
+
+    return {
+      yearMonth,
+      currency,
+      daysInMonth,
+      elapsedDays,
+      remainingDays,
+      monthlyBudgetMicros: monthlyBudgetMicros.toString(),
+      vatTaxPct,
+      spentToDateMicros: spentToDateMicros.toString(),
+      spentWithVatToDateMicros: spentWithVatToDateMicros.toString(),
+      expectedToDateMicros: expectedToDateMicros.toString(),
+      pacingRatio,
+      pacingStatus,
+      projectedMonthEndSpendMicros: projectedMonthEndSpendMicros.toString(),
+      projectedMonthEndSpendWithVatMicros: projectedMonthEndSpendWithVatMicros.toString(),
+      projectedMonthEndRevenueMicros: projectedMonthEndRevenueMicros.toString(),
+      movingAverages,
+    };
+  }
+
+  async getCohorts(query: CohortLtvQuery): Promise<CohortLtvResponse> {
+    const accounts = await this.repo.findAccounts({});
+    const reportingTimezone = this.resolveReportingTimezone(accounts);
+
+    let to = query.to;
+    if (!to) {
+      const latest = await this.repo.findLatestMetricDate({});
+      to = latest ? formatIsoDateUtc(latest) : addDaysUtc(formatIsoDateUtc(new Date()), -1);
+    }
+    const toMonth = to.slice(0, 7);
+    const fromMonthDefault = shiftYearMonth(toMonth, -(query.months - 1));
+    const from = query.from ?? `${fromMonthDefault}-01`;
+    const fromMonth = from.slice(0, 7);
+
+    const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
+
+    const [cohortOrders, periodOrders, campaignRows] = await Promise.all([
+      this.repo.findCohortOrders(startUtc, endUtc),
+      this.repo.findRecognizedOrdersInPeriod(startUtc, endUtc),
+      this.repo.findMetricDailyRows({ filter: {}, entityType: 'CAMPAIGN', from, to }),
+    ]);
+
+    const extraCurrencies = Array.from(
+      new Set([
+        ...cohortOrders.map((o) => o.currency),
+        ...periodOrders.map((o) => o.currency),
+      ]),
+    );
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx({}, extraCurrencies, accounts);
+
+    let totalAdSpendMicros = 0n;
+    for (const r of campaignRows) {
+      totalAdSpendMicros += toWorkspace(r.costMicros, r.currency);
+    }
+
+    const newOrdersInPeriod = periodOrders.filter((o) => o.isNewCustomer).length;
+    const totalOrdersInPeriod = periodOrders.length;
+    const newCustomerOrderSharePct =
+      totalOrdersInPeriod > 0 ? roundTo((newOrdersInPeriod / totalOrdersInPeriod) * 100, 1) : 0;
+
+    const cohortMap = new Map<
+      string,
+      {
+        customerOrderCounts: Map<string, number>;
+        repeatFlaggedCustomers: Set<string>;
+        newOrdersCount: number;
+        repeatOrdersCount: number;
+        cumulativeNetRevenueMicros: bigint;
+        cumulativeGrossProfitMicros: bigint;
+        revenueByOffset: Map<number, bigint>;
+      }
+    >();
+
+    for (const order of cohortOrders) {
+      const firstAt = order.customer.firstOrderAt ?? order.orderedAt;
+      const cohortMonth = formatIsoDateInTz(firstAt, reportingTimezone).slice(0, 7);
+      if (cohortMonth < fromMonth || cohortMonth > toMonth) continue;
+
+      const orderMonth = formatIsoDateInTz(order.orderedAt, reportingTimezone).slice(0, 7);
+      const offset = Math.max(0, monthDiff(cohortMonth, orderMonth));
+
+      let bucket = cohortMap.get(cohortMonth);
+      if (!bucket) {
+        bucket = {
+          customerOrderCounts: new Map(),
+          repeatFlaggedCustomers: new Set(),
+          newOrdersCount: 0,
+          repeatOrdersCount: 0,
+          cumulativeNetRevenueMicros: 0n,
+          cumulativeGrossProfitMicros: 0n,
+          revenueByOffset: new Map(),
+        };
+        cohortMap.set(cohortMonth, bucket);
+      }
+
+      bucket.customerOrderCounts.set(
+        order.customerId,
+        (bucket.customerOrderCounts.get(order.customerId) ?? 0) + 1,
+      );
+      if (!order.isNewCustomer || offset > 0) {
+        bucket.repeatFlaggedCustomers.add(order.customerId);
+        bucket.repeatOrdersCount += 1;
+      } else {
+        bucket.newOrdersCount += 1;
+      }
+
+      const fxRev = toWorkspace(order.revenueMicros, order.currency);
+      const fxGp = toWorkspace(order.grossProfitMicros, order.currency);
+      bucket.cumulativeNetRevenueMicros += fxRev;
+      bucket.cumulativeGrossProfitMicros += fxGp;
+      bucket.revenueByOffset.set(offset, (bucket.revenueByOffset.get(offset) ?? 0n) + fxRev);
+    }
+
+    const sortedCohortMonths = Array.from(cohortMap.keys())
+      .sort((a, b) => a.localeCompare(b))
+      .slice(-query.months);
+
+    let totalCustomers = 0;
+    let totalRepeatCustomers = 0;
+    let totalCohortGpMicros = 0n;
+    let weightedAgeDaysSum = 0;
+
+    const cohorts: CohortRetentionRow[] = sortedCohortMonths.map((cohortMonth) => {
+      const b = cohortMap.get(cohortMonth)!;
+      const customersCount = b.customerOrderCounts.size;
+      let repeatCustomersInCohort = 0;
+      for (const [custId, count] of b.customerOrderCounts.entries()) {
+        if (count >= 2 || b.repeatFlaggedCustomers.has(custId)) {
+          repeatCustomersInCohort += 1;
+        }
+      }
+      totalCustomers += customersCount;
+      totalRepeatCustomers += repeatCustomersInCohort;
+      totalCohortGpMicros += b.cumulativeGrossProfitMicros;
+      const obsDays = Math.max(30, daysInclusive(`${cohortMonth}-01`, to));
+      weightedAgeDaysSum += obsDays * customersCount;
+
+      const revenueByMonthOffset: Record<string, string> = {};
+      for (const reqOffset of [0, 1, 2, 3, 6]) {
+        revenueByMonthOffset[`+${reqOffset}m`] = (
+          b.revenueByOffset.get(reqOffset) ?? 0n
+        ).toString();
+      }
+      for (const [offset, rev] of b.revenueByOffset.entries()) {
+        revenueByMonthOffset[`+${offset}m`] = rev.toString();
+      }
+
+      const repeatRatePct =
+        customersCount > 0 ? roundTo((repeatCustomersInCohort / customersCount) * 100, 1) : 0;
+      const ltvGrossProfitMicros =
+        customersCount > 0 ? b.cumulativeGrossProfitMicros / BigInt(customersCount) : 0n;
+
+      return {
+        cohortMonth,
+        customersCount,
+        newOrdersCount: b.newOrdersCount,
+        repeatOrdersCount: b.repeatOrdersCount,
+        repeatRatePct,
+        cumulativeNetRevenueMicros: b.cumulativeNetRevenueMicros.toString(),
+        cumulativeGrossProfitMicros: b.cumulativeGrossProfitMicros.toString(),
+        ltvGrossProfitMicros: ltvGrossProfitMicros.toString(),
+        revenueByMonthOffset,
+      };
+    });
+
+    const repeatCustomerRatePct =
+      totalCustomers > 0 ? roundTo((totalRepeatCustomers / totalCustomers) * 100, 1) : 0;
+    const averageLtvGrossProfitMicros =
+      totalCustomers > 0 ? totalCohortGpMicros / BigInt(totalCustomers) : 0n;
+    const blendedNcacMicros =
+      newOrdersInPeriod > 0 ? totalAdSpendMicros / BigInt(newOrdersInPeriod) : 0n;
+    const ltvToCacRatio =
+      blendedNcacMicros > 0n
+        ? roundTo(Number(averageLtvGrossProfitMicros) / Number(blendedNcacMicros), 2)
+        : null;
+    const avgObservationDays = totalCustomers > 0 ? weightedAgeDaysSum / totalCustomers : 30;
+    const estimatedPaybackDays =
+      blendedNcacMicros > 0n && averageLtvGrossProfitMicros > 0n
+        ? Math.max(
+            1,
+            Math.round(
+              (Number(blendedNcacMicros) / Number(averageLtvGrossProfitMicros)) *
+                avgObservationDays,
+            ),
+          )
+        : null;
+
+    return {
+      currency,
+      summary: {
+        totalCustomers,
+        newCustomerOrderSharePct,
+        repeatCustomerRatePct,
+        averageLtvGrossProfitMicros: averageLtvGrossProfitMicros.toString(),
+        blendedNcacMicros: blendedNcacMicros.toString(),
+        ltvToCacRatio,
+        estimatedPaybackDays,
+      },
+      cohorts,
     };
   }
 }

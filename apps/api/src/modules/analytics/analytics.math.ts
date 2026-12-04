@@ -1,3 +1,5 @@
+import { SampleConfidence } from '@adpilot/shared';
+
 export function roundTo(val: number, digits = 2): number {
   if (!Number.isFinite(val)) return 0;
   const factor = Math.pow(10, digits);
@@ -207,4 +209,70 @@ export function convertMicrosFx(amountMicros: bigint, rateMicros: bigint): bigin
 export function compareBigIntDesc(a: bigint, b: bigint): number {
   if (a === b) return 0;
   return a > b ? -1 : 1;
+}
+
+export function computeBreakEvenRoas(grossMarginPct: number): number | null {
+  if (!Number.isFinite(grossMarginPct) || grossMarginPct <= 0) return null;
+  return roundTo(100 / grossMarginPct, 2);
+}
+
+export function computeBreakEvenCpaMicros(aovMicros: bigint, grossMarginPct: number): bigint {
+  if (aovMicros <= 0n || !Number.isFinite(grossMarginPct) || grossMarginPct <= 0) {
+    return 0n;
+  }
+  return (aovMicros * BigInt(Math.round(grossMarginPct * 100))) / 10_000n;
+}
+
+export function applyVatMicros(spendMicros: bigint, vatTaxPct: number): bigint {
+  if (spendMicros <= 0n) return 0n;
+  const safeVat = Number.isFinite(vatTaxPct) ? Math.max(0, vatTaxPct) : 0;
+  return (spendMicros * BigInt(10_000 + Math.round(safeVat * 100))) / 10_000n;
+}
+
+export function computeMovingAverages(
+  series: readonly number[],
+  windows: readonly number[],
+): Record<number, number> {
+  const result: Record<number, number> = {};
+  for (const w of windows) {
+    if (w <= 0 || series.length === 0) {
+      result[w] = 0;
+      continue;
+    }
+    const slice = series.slice(-w);
+    const sum = slice.reduce((acc, v) => acc + (Number.isFinite(v) ? v : 0), 0);
+    result[w] = sum / slice.length;
+  }
+  return result;
+}
+
+export function computeZScore(
+  current: number,
+  baseline: readonly number[],
+): { mean: number; stdDev: number; zScore: number } | null {
+  if (baseline.length < 7 || !Number.isFinite(current)) return null;
+  const n = baseline.length;
+  const mean = baseline.reduce((acc, v) => acc + v, 0) / n;
+  let varianceSum = 0;
+  for (const v of baseline) {
+    const diff = v - mean;
+    varianceSum += diff * diff;
+  }
+  const stdDev = Math.sqrt(varianceSum / n);
+  if (!Number.isFinite(stdDev) || stdDev <= 1e-9) return null;
+  return {
+    mean: roundTo(mean, 4),
+    stdDev: roundTo(stdDev, 4),
+    zScore: roundTo((current - mean) / stdDev, 4),
+  };
+}
+
+export function classifySampleConfidence(
+  clicks: number,
+  validOrders: number,
+): SampleConfidence {
+  if (clicks < 30) return 'INSUFFICIENT';
+  if (clicks < 100 || validOrders < 3) return 'LOW';
+  if (validOrders < 10) return 'MEDIUM';
+  return 'HIGH';
 }

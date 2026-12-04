@@ -17,6 +17,7 @@ export interface TouchpointInsertRecord {
   readonly channel: string;
   readonly platform: Platform | null;
   readonly campaignId: string | null;
+  readonly adId: string | null;
   readonly touchType: 'CLICK' | 'VIEW';
   readonly touchedAt: Date;
   readonly position: number;
@@ -145,6 +146,22 @@ export class IngestionRepository {
     for (const c of campaigns) {
       byExternalId.set(c.externalId, c.id);
       byNameLower.set(c.name.trim().toLowerCase(), c.id);
+    }
+    return { byExternalId, byNameLower };
+  }
+
+  async findAdMaps(): Promise<{
+    byExternalId: Map<string, string>;
+    byNameLower: Map<string, string>;
+  }> {
+    const ads = await this.prisma.ad.findMany({
+      select: { id: true, externalId: true, name: true },
+    });
+    const byExternalId = new Map<string, string>();
+    const byNameLower = new Map<string, string>();
+    for (const a of ads) {
+      byExternalId.set(a.externalId, a.id);
+      byNameLower.set(a.name.trim().toLowerCase(), a.id);
     }
     return { byExternalId, byNameLower };
   }
@@ -295,6 +312,7 @@ export class IngestionRepository {
               ${tp.channel},
               ${tp.platform}::"Platform",
               ${tp.campaignId},
+              ${tp.adId},
               ${tp.touchType}::"TouchType",
               ${tp.touchedAt.toISOString()}::timestamptz,
               ${tp.position}::int4
@@ -332,7 +350,7 @@ export class IngestionRepository {
         if (tpValues.length > 0) {
           await tx.$executeRaw`
             INSERT INTO "touchpoints" (
-              "id", "orderId", "channel", "platform", "campaignId",
+              "id", "orderId", "channel", "platform", "campaignId", "adId",
               "touchType", "touchedAt", "position"
             )
             VALUES ${Prisma.join(tpValues)}

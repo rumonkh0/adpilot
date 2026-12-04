@@ -917,6 +917,14 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
   - **`GET /connections/marketing`**, **`PUT /connections/marketing/:provider`**, **`POST /connections/marketing/:provider/test`** (`ga4 | gsc`): Configure encrypted Google OAuth credentials (`clientId`, `clientSecret`, `refreshToken`), Property ID / Site URL, mode (`DEMO | LIVE`), and run live connectivity checks.
 - **Draft Execution & AI Preview Notice**: `POST /drafts/:id/publish` executes `BUDGET_CHANGE` and `STATUS_CHANGE` drafts (campaign/ad-group/ad/keyword status, negative keywords, and daily budget changes) via `GuardedWriteExecutor`. `/ai/recommendations` remains an explicit non-AI deterministic rules preview (`DETERMINISTIC_RULES_V1`).
 
+### 7B.10 True Performance, SKU Ad Profitability, Budget Plans/VAT & Cohort LTV (Phase 4 M4-3)
+- **Campaign & Ad-Level True Performance (`GET /analytics/campaigns?level=campaign|ad`)**: Attaches `trueMetrics` (`validOrders`, `trueRevenueMicros`, `trueGrossProfitMicros`, `trueRoas`, `truePoas`, `trueCpaMicros`, `breakEvenRoas`, `breakEvenCpaMicros`, `platformOverClaimPct`, `sampleConfidence`) via last-touch attribution over `COMPLETED | PROCESSING` orders and supports `sort=trueRoas|truePoas`. `GET /analytics/attribution` includes channel `breakEvenRoas`.
+- **SKU-Level Ad Profitability (`GET /analytics/products-profitability → 200`)**: Joins recognized `order_items` (`COMPLETED | PROCESSING`) with `ad_product_links` and `AD`-level `metrics_daily` spend to return `netRevenueMicros`, `cogsMicros`, `directAdSpendMicros`, `grossProfitMicros`, `netProfitAfterAdsMicros`, `stockQuantity`, and `activeAdsCount` per SKU.
+- **Monthly Budget Plans, Billing VAT & Forecast**:
+  - **`GET /settings/budgets` & `PUT /settings/budgets` (`@Roles('ADMIN')`, audited) → `200`**: Manage monthly `BudgetPlan` targets (`monthlyBudgetMicros`, `vatTaxPct`, `targetMarginPct`, `defaultShippingCostMicros`, `paymentGatewayFeePct`) scoped by workspace, platform, or account.
+  - **`GET /analytics/budget-forecast → 200`**: Computes MTD pacing against the active `BudgetPlan` (or active campaign daily budgets × days in month), applies `vatTaxPct` (`spentWithVatToDateMicros`, `projectedMonthEndSpendWithVatMicros`), 3/7/14-day trailing moving averages (`avgDailySpendMicros`, `avgDailyRevenueMicros`, `avgTrueRoas`), and 7-day run-rate month-end projections.
+- **Customer Cohort LTV & Retention (`GET /analytics/cohorts → 200`)**: Buckets customers by `firstOrderAt` month (`YYYY-MM` in reporting timezone) and aggregates recognized order revenue across `+0m`, `+1m`, `+2m`, `+3m`, `+6m` offsets alongside `newCustomerOrderSharePct`, `repeatCustomerRatePct`, `averageLtvGrossProfitMicros`, `blendedNcacMicros`, `ltvToCacRatio`, and `estimatedPaybackDays`.
+
 ---
 
 ## 8. Endpoint Index
@@ -974,6 +982,8 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | GET, PUT | `/settings/exchange-rates` | 7B.9 |
 | POST, GET | `/analytics/ga4/sync`, `/analytics/ga4/overview`, `/analytics/ga4/landing-pages` | 7B.9 |
 | GET, PUT, POST | `/connections/marketing`, `/connections/marketing/:provider`, `/connections/marketing/:provider/test` | 7B.9 |
+| GET, PUT | `/settings/budgets` | 7B.10 |
+| GET | `/analytics/products-profitability`, `/analytics/budget-forecast`, `/analytics/cohorts` | 7B.10 |
 
 ---
 

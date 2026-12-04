@@ -1,4 +1,6 @@
 import {
+  BudgetPlanItem,
+  BudgetsListResponse,
   CreateGuardrailPolicyRequest,
   DbMode,
   ExchangeRateItem,
@@ -10,10 +12,11 @@ import {
   parseMicros,
   Platform,
   UpdateGuardrailPolicyRequest,
+  UpsertBudgetPlanRequest,
   UpsertExchangeRateRequest,
 } from '@adpilot/shared';
 import { Inject, Injectable } from '@nestjs/common';
-import { ExchangeRate, GuardrailPolicy } from '@prisma/client';
+import { BudgetPlan, ExchangeRate, GuardrailPolicy } from '@prisma/client';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import {
   GuardrailBlockedError,
@@ -532,6 +535,54 @@ export class GuardrailsService {
       platform: null,
       mode: this.envConfig.MODE.toUpperCase() as DbMode,
       outcome: 'SUCCESS',
+      after: mapped,
+    });
+
+    return mapped;
+  }
+
+  private mapBudgetPlan(row: BudgetPlan): BudgetPlanItem {
+    return {
+      id: row.id,
+      yearMonth: row.yearMonth,
+      platform: row.platform,
+      accountId: row.accountId,
+      currency: row.currency,
+      monthlyBudgetMicros: row.monthlyBudgetMicros.toString(),
+      targetMarginPct: row.targetMarginPct !== null ? Number(row.targetMarginPct) : null,
+      vatTaxPct: Number(row.vatTaxPct),
+      defaultShippingCostMicros: row.defaultShippingCostMicros.toString(),
+      paymentGatewayFeePct: Number(row.paymentGatewayFeePct),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  async listBudgetPlans(yearMonth?: string): Promise<BudgetsListResponse> {
+    const rows = await this.repo.listBudgetPlans(yearMonth);
+    return {
+      workspaceCurrency: this.envConfig.WORKSPACE_CURRENCY,
+      data: rows.map((r) => this.mapBudgetPlan(r)),
+    };
+  }
+
+  async upsertBudgetPlan(
+    body: UpsertBudgetPlanRequest,
+    ctx: RequestContext,
+  ): Promise<BudgetPlanItem> {
+    const { before, saved } = await this.repo.upsertBudgetPlan(body);
+    const mapped = this.mapBudgetPlan(saved);
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      actorUserId: ctx.actorUserId ?? null,
+      action: 'budget_plan.upsert',
+      entityType: 'BUDGET_PLAN',
+      entityId: saved.id,
+      platform: saved.platform,
+      mode: this.envConfig.MODE.toUpperCase() as DbMode,
+      outcome: 'SUCCESS',
+      before: before ? this.mapBudgetPlan(before) : null,
       after: mapped,
     });
 

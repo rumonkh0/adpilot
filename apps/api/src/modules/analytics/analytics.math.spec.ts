@@ -1,14 +1,20 @@
 import {
+  applyVatMicros,
+  classifySampleConfidence,
   compareBigIntDesc,
   computeAovMicros,
+  computeBreakEvenCpaMicros,
+  computeBreakEvenRoas,
   computeCpaMicros,
   computeCpcMicros,
   computeCpmMicros,
   computeGrossProfitMicros,
   computeLinearSlope,
   computeMarginPct,
+  computeMovingAverages,
   computeNetProfitMicros,
   computePoas,
+  computeZScore,
   convertMicrosFx,
   fitDiminishingReturnsCurve,
   suggestNegativeKeyword,
@@ -76,5 +82,44 @@ describe('analytics.math', () => {
       text: 'unrelated brand query',
       matchType: 'EXACT',
     });
+  });
+
+  it('computes break-even ROAS, break-even CPA, VAT micros, moving averages, Z-scores, and sample confidence (M4-3)', () => {
+    // Break-even ROAS & CPA
+    expect(computeBreakEvenRoas(25)).toBe(4);
+    expect(computeBreakEvenRoas(33.33)).toBe(3);
+    expect(computeBreakEvenRoas(0)).toBeNull();
+    expect(computeBreakEvenRoas(-5)).toBeNull();
+
+    expect(computeBreakEvenCpaMicros(100_000_000n, 35)).toBe(35_000_000n);
+    expect(computeBreakEvenCpaMicros(100_000_000n, 0)).toBe(0n);
+
+    // Billing VAT (e.g. 15% BD VAT)
+    expect(applyVatMicros(100_000_000n, 15)).toBe(115_000_000n);
+    expect(applyVatMicros(200_000_000n, 0)).toBe(200_000_000n);
+    expect(applyVatMicros(0n, 15)).toBe(0n);
+
+    // Moving averages (3, 7, 14 trailing days)
+    const series = [10, 10, 10, 10, 10, 10, 10, 20, 20, 20, 20, 30, 30, 30];
+    const ma = computeMovingAverages(series, [3, 7, 14]);
+    expect(ma[3]).toBeCloseTo(30, 5);
+    expect(ma[7]).toBeCloseTo((20 * 4 + 30 * 3) / 7, 5);
+    expect(ma[14]).toBeCloseTo((10 * 7 + 20 * 4 + 30 * 3) / 14, 5);
+    expect(computeMovingAverages([], [3, 7])).toEqual({ 3: 0, 7: 0 });
+
+    // Z-score requires >= 7 observations and non-zero stdDev
+    expect(computeZScore(50, [10, 12, 11, 9, 10, 11])).toBeNull();
+    expect(computeZScore(50, [10, 10, 10, 10, 10, 10, 10])).toBeNull();
+    const zRes = computeZScore(24, [8, 10, 12, 10, 9, 11, 10]);
+    expect(zRes).not.toBeNull();
+    expect(zRes!.mean).toBeCloseTo(10, 3);
+    expect(zRes!.zScore).toBeGreaterThan(3);
+
+    // Sample confidence thresholds
+    expect(classifySampleConfidence(29, 10)).toBe('INSUFFICIENT');
+    expect(classifySampleConfidence(30, 2)).toBe('LOW');
+    expect(classifySampleConfidence(99, 5)).toBe('LOW');
+    expect(classifySampleConfidence(100, 9)).toBe('MEDIUM');
+    expect(classifySampleConfidence(100, 10)).toBe('HIGH');
   });
 });

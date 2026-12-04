@@ -60,4 +60,8 @@ export const PLANTED_STORIES = {
   /** Story 5: Peak double-claim day where Google and Meta both claim overlapping orders */
   DOUBLE_CLAIM_SPIKE_DATE: '2026-11-12',
   EID_SALE_DATE: '2026-04-02',
+
+  /** Story 6: "False Winner" Meta campaign (~4.2x platform ROAS vs ~1.9x True ROAS below ~3.0x break-even due to ~45% cancels/refunds) */
+  FALSE_WINNER_CAMPAIGN_EXTERNAL_ID: 'meta-cmp-05',
+  FALSE_WINNER_CAMPAIGN_NAME: 'Catalog - Best Sellers Carousel',
 } as const;

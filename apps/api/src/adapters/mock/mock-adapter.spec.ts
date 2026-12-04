@@ -186,6 +186,37 @@ describe('Mock Data Generator & MockAdapter (M2)', () => {
 
       expect(doubleClaimed.length).toBeGreaterThanOrEqual(40);
     });
+
+    it('Story 6: False Winner Meta campaign has >3.8x platform ROAS but ~44% cancels/refunds & adExternalId links', () => {
+      const trailing30Dates = new Set(dataset.dates.slice(-30));
+      const metrics = dataset.metaMetrics.filter(
+        (r) =>
+          r.entityType === 'CAMPAIGN' &&
+          r.entityExternalId === PLANTED_STORIES.FALSE_WINNER_CAMPAIGN_EXTERNAL_ID &&
+          trailing30Dates.has(r.date),
+      );
+      expect(metrics).toHaveLength(30);
+      const totalCost = metrics.reduce((sum, r) => sum + r.costMicros, 0n);
+      const totalVal = metrics.reduce((sum, r) => sum + r.conversionValueMicros, 0n);
+      const platformRoas = Number(totalVal) / Number(totalCost);
+      expect(platformRoas).toBeGreaterThan(3.8);
+
+      const cmpOrders = dataset.orders.filter((o) =>
+        o.touchpoints.some(
+          (tp) => tp.campaignExternalId === PLANTED_STORIES.FALSE_WINNER_CAMPAIGN_EXTERNAL_ID,
+        ),
+      );
+      expect(cmpOrders.length).toBeGreaterThanOrEqual(1000);
+      const failedCount = cmpOrders.filter(
+        (o) => o.status === 'CANCELLED' || o.status === 'REFUNDED',
+      ).length;
+      const cancelRate = failedCount / cmpOrders.length;
+      expect(cancelRate).toBeGreaterThan(0.4);
+      expect(cancelRate).toBeLessThan(0.5);
+      expect(
+        cmpOrders.every((o) => o.touchpoints.every((tp) => Boolean(tp.adExternalId))),
+      ).toBe(true);
+    });
   });
 
   describe('MockAdapter Contract & Stateful Writes', () => {

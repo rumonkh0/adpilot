@@ -4,12 +4,15 @@ import {
   Ad,
   AdAccount,
   AdGroup,
+  AdProductLink,
   Annotation,
   AuctionInsight,
   BreakdownType as PrismaBreakdownType,
+  BudgetPlan,
   Campaign,
   Creative,
   CreativeType,
+  Customer,
   EntityStatus as PrismaEntityStatus,
   EntityType as PrismaEntityType,
   ExchangeRate,
@@ -17,7 +20,9 @@ import {
   MetricBreakdown,
   MetricDaily,
   Order,
+  OrderItem,
   Prisma,
+  Product,
   SearchTerm,
   TouchPoint,
 } from '@prisma/client';
@@ -47,6 +52,27 @@ export class AnalyticsRepository {
   async findLatestMetricDate(filter: MetricScopeFilter): Promise<Date | null> {
     const agg = await this.prisma.metricDaily.aggregate({
       where: {
+        ...(filter.platform ? { platform: filter.platform } : {}),
+        ...(filter.accountId ? { accountId: filter.accountId } : {}),
+        ...(filter.campaignId ? { campaignId: filter.campaignId } : {}),
+      },
+      _max: { date: true },
+    });
+    return agg._max.date;
+  }
+
+  async findLatestMetricDateInRange(
+    filter: MetricScopeFilter,
+    from: string,
+    to: string,
+  ): Promise<Date | null> {
+    const agg = await this.prisma.metricDaily.aggregate({
+      where: {
+        entityType: PrismaEntityType.CAMPAIGN,
+        date: {
+          gte: new Date(`${from}T00:00:00.000Z`),
+          lte: new Date(`${to}T00:00:00.000Z`),
+        },
         ...(filter.platform ? { platform: filter.platform } : {}),
         ...(filter.accountId ? { accountId: filter.accountId } : {}),
         ...(filter.campaignId ? { campaignId: filter.campaignId } : {}),
@@ -297,6 +323,83 @@ export class AnalyticsRepository {
   async findExchangeRates(): Promise<ExchangeRate[]> {
     return this.prisma.exchangeRate.findMany({
       orderBy: [{ fromCurrency: 'asc' }, { toCurrency: 'asc' }],
+    });
+  }
+
+  async findRecognizedOrderItemsInRange(
+    startUtc: Date,
+    endUtc: Date,
+  ): Promise<Array<OrderItem & { order: { currency: string }; product: Product | null }>> {
+    return this.prisma.orderItem.findMany({
+      where: {
+        order: {
+          status: { in: ['COMPLETED', 'PROCESSING'] },
+          orderedAt: { gte: startUtc, lte: endUtc },
+        },
+      },
+      include: {
+        order: { select: { currency: true } },
+        product: true,
+      },
+    });
+  }
+
+  async findAllActiveProducts(): Promise<Product[]> {
+    return this.prisma.product.findMany({
+      where: { isActive: true },
+      orderBy: { sku: 'asc' },
+    });
+  }
+
+  async findAdProductLinks(): Promise<
+    Array<
+      AdProductLink & {
+        ad: { id: string; status: PrismaEntityStatus };
+        product: Product;
+      }
+    >
+  > {
+    return this.prisma.adProductLink.findMany({
+      include: {
+        ad: { select: { id: true, status: true } },
+        product: true,
+      },
+    });
+  }
+
+  async findBudgetPlansForMonth(yearMonth: string): Promise<BudgetPlan[]> {
+    return this.prisma.budgetPlan.findMany({
+      where: { yearMonth },
+    });
+  }
+
+  async findCohortOrders(
+    cohortStartUtc: Date,
+    endUtc: Date,
+  ): Promise<Array<Order & { customer: Customer }>> {
+    return this.prisma.order.findMany({
+      where: {
+        status: { in: ['COMPLETED', 'PROCESSING'] },
+        orderedAt: { lte: endUtc },
+        customer: {
+          firstOrderAt: { gte: cohortStartUtc, lte: endUtc },
+        },
+      },
+      include: { customer: true },
+      orderBy: { orderedAt: 'asc' },
+    });
+  }
+
+  async findRecognizedOrdersInPeriod(
+    startUtc: Date,
+    endUtc: Date,
+  ): Promise<Array<{ isNewCustomer: boolean; currency: string }>> {
+    return this.prisma.order.findMany({
+      where: {
+        status: { in: ['COMPLETED', 'PROCESSING'] },
+        orderedAt: { gte: startUtc, lte: endUtc },
+      },
+      select: { isNewCustomer: true, currency: true },
     });
   }
 }
