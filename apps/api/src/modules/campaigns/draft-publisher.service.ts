@@ -1,14 +1,18 @@
 import {
+  createMoney,
   DbMode,
+  EntityStatus,
   parseMicros,
   PublishDraftRequest,
   PublishDraftResponse,
 } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { supportsCapability } from '../../adapters/platform-capabilities';
 import {
   InvalidStateError,
   NotFoundError,
+  NotSupportedError,
   ValidationError,
 } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
@@ -80,10 +84,22 @@ export class DraftPublisherService {
       ctx,
       before: { draftStatus: draft.status },
       guard: async () => {
+        let currentBudgetMicros: bigint | null = null;
+        if (draft.kind === 'BUDGET_CHANGE' && typeof payload['campaignId'] === 'string') {
+          const targetCampaign = await this.repo.findCampaignById(payload['campaignId']);
+          if (targetCampaign && targetCampaign.accountId === draft.accountId) {
+            currentBudgetMicros =
+              payload['lifetimeBudgetMicros'] !== undefined
+                ? targetCampaign.lifetimeBudgetMicros
+                : targetCampaign.dailyBudgetMicros;
+          }
+        }
+
         const evalRes = await evaluateDraftBudgetGuardrail(
           this.guardrailsService,
           draft,
           payload,
+          currentBudgetMicros,
         );
         if (!evalRes.passed) {
           return {
@@ -93,6 +109,23 @@ export class DraftPublisherService {
             blockedBefore: { status: draft.status },
           };
         }
+
+        if (draft.kind === 'STATUS_CHANGE' && payload['status'] === 'ACTIVE') {
+          const actRes = await this.guardrailsService.evaluateActivation({
+            accountId: draft.accountId,
+            platform: draft.platform,
+            confirm: payload['confirm'] === true || draft.status === 'APPROVED',
+          });
+          if (!actRes.passed) {
+            return {
+              passed: false,
+              reason: actRes.reason ?? 'Activation confirmation required.',
+              details: actRes.details,
+              blockedBefore: { status: draft.status },
+            };
+          }
+        }
+
         return { passed: true };
       },
       onFailure: async (err) => {
@@ -111,6 +144,12 @@ export class DraftPublisherService {
         }
         if (draft.kind === 'AD') {
           return this.publishAdDraft(draft, payload, body.version);
+        }
+        if (draft.kind === 'BUDGET_CHANGE') {
+          return this.publishBudgetChangeDraft(draft, payload, body.version);
+        }
+        if (draft.kind === 'STATUS_CHANGE') {
+          return this.publishStatusChangeDraft(draft, payload, body.version);
         }
         throw new ValidationError(`Unsupported draft kind for publish: ${draft.kind}`);
       },
@@ -136,13 +175,22 @@ export class DraftPublisherService {
       draft.accountId,
       draft.externalRef,
     );
+    const payload = (draft.payload as Record<string, unknown>) ?? {};
+    const payloadCampaignId =
+      typeof payload['campaignId'] === 'string' ? payload['campaignId'] : null;
+    const fallbackCampaign =
+      !existingCampaign && payloadCampaignId
+        ? await this.repo.findCampaignById(payloadCampaignId)
+        : null;
+    const targetCampaign = existingCampaign ?? fallbackCampaign;
+
     return {
       status: 'PUBLISHED',
       version: draft.version,
       externalRef: draft.externalRef,
-      campaignId: existingCampaign?.id ?? null,
-      entityId: existingCampaign?.id ?? draft.id,
-      platformStatus: 'PAUSED',
+      campaignId: targetCampaign?.id ?? null,
+      entityId: targetCampaign?.id ?? draft.id,
+      platformStatus: targetCampaign?.status ?? 'PAUSED',
     };
   }
 
@@ -437,6 +485,330 @@ export class DraftPublisherService {
         campaignId: adGroup.campaignId,
         entityId: ad.id,
         platformStatus: 'PAUSED',
+      },
+    };
+  }
+
+  private async publishBudgetChangeDraft(
+    draft: DraftWithAccount,
+    payload: Record<string, unknown>,
+    version: number,
+  ): Promise<PublishExecutionResult> {
+    const campaignId = String(payload['campaignId'] ?? '');
+    const campaign = await this.repo.findCampaignById(campaignId);
+    if (!campaign || campaign.accountId !== draft.accountId) {
+      throw new NotFoundError(`Target campaign ${campaignId} was not found on this account.`);
+    }
+
+    const isLifetime = payload['lifetimeBudgetMicros'] !== undefined;
+    const budgetKind: 'DAILY' | 'LIFETIME' = isLifetime ? 'LIFETIME' : 'DAILY';
+    const rawMicros = isLifetime ? payload['lifetimeBudgetMicros'] : payload['dailyBudgetMicros'];
+    if (typeof rawMicros !== 'string' && typeof rawMicros !== 'bigint') {
+      throw new ValidationError('BUDGET_CHANGE draft requires dailyBudgetMicros or lifetimeBudgetMicros.');
+    }
+
+    const proposedMicros = parseMicros(rawMicros);
+    const currency =
+      typeof payload['currency'] === 'string' ? payload['currency'] : campaign.account.currency;
+
+    const adapter = this.adapterResolver.forConnection(draft.account.connection);
+    await adapter.updateBudget(
+      {
+        platform: draft.platform,
+        accountExternalId: draft.account.externalId,
+        entityType: 'CAMPAIGN',
+        externalId: campaign.externalId,
+      },
+      createMoney(proposedMicros, currency),
+      budgetKind,
+    );
+
+    const updatedCampaign = await this.repo.updateCampaignBudget(
+      campaign.id,
+      isLifetime
+        ? { lifetimeBudgetMicros: proposedMicros }
+        : { dailyBudgetMicros: proposedMicros },
+    );
+
+    const updatedDraft = await this.repo.updateDraftWithVersion(draft.id, version, {
+      status: 'PUBLISHED',
+      externalRef: campaign.externalId,
+      publishedAt: new Date(),
+      errorMessage: null,
+    });
+
+    return {
+      entityType: 'CAMPAIGN',
+      entityId: campaign.id,
+      after: {
+        draftStatus: 'PUBLISHED',
+        campaignId: campaign.id,
+        externalRef: campaign.externalId,
+        budgetKind,
+        dailyBudgetMicros: updatedCampaign.dailyBudgetMicros,
+        lifetimeBudgetMicros: updatedCampaign.lifetimeBudgetMicros,
+      },
+      response: {
+        status: 'PUBLISHED',
+        version: updatedDraft.version,
+        externalRef: campaign.externalId,
+        campaignId: campaign.id,
+        entityId: campaign.id,
+        platformStatus: updatedCampaign.status,
+      },
+    };
+  }
+
+  private async publishStatusChangeDraft(
+    draft: DraftWithAccount,
+    payload: Record<string, unknown>,
+    version: number,
+  ): Promise<PublishExecutionResult> {
+    const adapter = this.adapterResolver.forConnection(draft.account.connection);
+
+    // Case 1: Add negative keywords (e.g. from Search Term waste recommendations)
+    if (payload['action'] === 'ADD_NEGATIVE_KEYWORDS') {
+      const campaignId = String(payload['campaignId'] ?? '');
+      const campaign = await this.repo.findCampaignById(campaignId);
+      if (!campaign || campaign.accountId !== draft.accountId) {
+        throw new NotFoundError(`Target campaign ${campaignId} was not found on this account.`);
+      }
+      if (!supportsCapability(draft.platform, 'NEGATIVE_KEYWORDS')) {
+        throw new NotSupportedError(
+          `Negative keywords are not supported on platform ${draft.platform}.`,
+        );
+      }
+
+      const rawKeywords = Array.isArray(payload['keywords']) ? payload['keywords'] : [];
+      const keywords = rawKeywords
+        .filter((k): k is Record<string, unknown> => typeof k === 'object' && k !== null)
+        .map((k) => {
+          const matchType: 'EXACT' | 'PHRASE' | 'BROAD' =
+            k['matchType'] === 'EXACT'
+              ? 'EXACT'
+              : k['matchType'] === 'BROAD'
+                ? 'BROAD'
+                : 'PHRASE';
+          return {
+            text: String(k['text'] ?? '').trim(),
+            matchType,
+          };
+        })
+        .filter((k) => k.text.length > 0);
+
+      if (keywords.length === 0) {
+        throw new ValidationError('ADD_NEGATIVE_KEYWORDS draft has no valid keywords.');
+      }
+
+      const source =
+        typeof payload['source'] === 'string' && payload['source'] === 'search_term_report'
+          ? 'search_term_report'
+          : 'manual';
+
+      const refs = await adapter.addNegativeKeywords(
+        {
+          platform: draft.platform,
+          accountExternalId: draft.account.externalId,
+          entityType: 'CAMPAIGN',
+          externalId: campaign.externalId,
+        },
+        keywords.map((k) => ({ ...k, source })),
+      );
+
+      await this.repo.upsertNegativeKeywords(
+        campaign.id,
+        keywords.map((k, idx) => ({
+          externalId: refs[idx]?.externalId ?? `neg-${Date.now()}-${idx}`,
+          text: k.text,
+          matchType: k.matchType,
+          source,
+        })),
+      );
+
+      const updatedDraft = await this.repo.updateDraftWithVersion(draft.id, version, {
+        status: 'PUBLISHED',
+        externalRef: campaign.externalId,
+        publishedAt: new Date(),
+        errorMessage: null,
+      });
+
+      return {
+        entityType: 'CAMPAIGN',
+        entityId: campaign.id,
+        after: {
+          draftStatus: 'PUBLISHED',
+          action: 'ADD_NEGATIVE_KEYWORDS',
+          campaignId: campaign.id,
+          keywords,
+        },
+        response: {
+          status: 'PUBLISHED',
+          version: updatedDraft.version,
+          externalRef: campaign.externalId,
+          campaignId: campaign.id,
+          entityId: campaign.id,
+          platformStatus: campaign.status,
+        },
+      };
+    }
+
+    const rawStatus = typeof payload['status'] === 'string' ? payload['status'].toUpperCase() : 'PAUSED';
+    const targetStatus: EntityStatus =
+      rawStatus === 'ACTIVE' || rawStatus === 'REMOVED' ? rawStatus : 'PAUSED';
+
+    // Case 2: Pause/update keyword by campaignId + keywordText (e.g. SEO cannibalization draft)
+    if (typeof payload['keywordText'] === 'string' && typeof payload['campaignId'] === 'string') {
+      const campaignId = payload['campaignId'];
+      const keyword = await this.repo.findKeywordInCampaignByText(campaignId, payload['keywordText']);
+      if (!keyword) {
+        throw new NotFoundError(
+          `Keyword "${payload['keywordText']}" was not found on campaign ${campaignId}.`,
+        );
+      }
+
+      await adapter.setStatus(
+        {
+          platform: draft.platform,
+          accountExternalId: draft.account.externalId,
+          entityType: 'KEYWORD',
+          externalId: keyword.externalId,
+        },
+        targetStatus,
+      );
+      const updatedKeyword = await this.repo.updateKeywordStatus(keyword.id, targetStatus);
+      const updatedDraft = await this.repo.updateDraftWithVersion(draft.id, version, {
+        status: 'PUBLISHED',
+        externalRef: keyword.externalId,
+        publishedAt: new Date(),
+        errorMessage: null,
+      });
+
+      return {
+        entityType: 'KEYWORD',
+        entityId: keyword.id,
+        after: { draftStatus: 'PUBLISHED', keywordId: keyword.id, status: updatedKeyword.status },
+        response: {
+          status: 'PUBLISHED',
+          version: updatedDraft.version,
+          externalRef: keyword.externalId,
+          campaignId,
+          entityId: keyword.id,
+          platformStatus: updatedKeyword.status,
+        },
+      };
+    }
+
+    // Case 3: Ad status update (e.g. Creative Fatigue pause)
+    if (typeof payload['adId'] === 'string') {
+      const ad = await this.repo.findAdById(payload['adId']);
+      if (!ad || ad.adGroup.campaign.accountId !== draft.accountId) {
+        throw new NotFoundError(`Ad ${payload['adId']} was not found on this account.`);
+      }
+      await adapter.setStatus(
+        {
+          platform: draft.platform,
+          accountExternalId: draft.account.externalId,
+          entityType: 'AD',
+          externalId: ad.externalId,
+        },
+        targetStatus,
+      );
+      const updatedAd = await this.repo.updateAdStatus(ad.id, targetStatus);
+      const updatedDraft = await this.repo.updateDraftWithVersion(draft.id, version, {
+        status: 'PUBLISHED',
+        externalRef: ad.externalId,
+        publishedAt: new Date(),
+        errorMessage: null,
+      });
+
+      return {
+        entityType: 'AD',
+        entityId: ad.id,
+        after: { draftStatus: 'PUBLISHED', adId: ad.id, status: updatedAd.status },
+        response: {
+          status: 'PUBLISHED',
+          version: updatedDraft.version,
+          externalRef: ad.externalId,
+          campaignId: ad.adGroup.campaignId,
+          entityId: ad.id,
+          platformStatus: updatedAd.status,
+        },
+      };
+    }
+
+    // Case 4: AdGroup / AdSet status update
+    if (typeof payload['adGroupId'] === 'string') {
+      const ag = await this.repo.findAdGroupById(payload['adGroupId']);
+      if (!ag || ag.campaign.accountId !== draft.accountId) {
+        throw new NotFoundError(`AdGroup ${payload['adGroupId']} was not found on this account.`);
+      }
+      await adapter.setStatus(
+        {
+          platform: draft.platform,
+          accountExternalId: draft.account.externalId,
+          entityType: 'AD_GROUP',
+          externalId: ag.externalId,
+        },
+        targetStatus,
+      );
+      const updatedAg = await this.repo.updateAdGroupStatus(ag.id, targetStatus);
+      const updatedDraft = await this.repo.updateDraftWithVersion(draft.id, version, {
+        status: 'PUBLISHED',
+        externalRef: ag.externalId,
+        publishedAt: new Date(),
+        errorMessage: null,
+      });
+
+      return {
+        entityType: 'AD_GROUP',
+        entityId: ag.id,
+        after: { draftStatus: 'PUBLISHED', adGroupId: ag.id, status: updatedAg.status },
+        response: {
+          status: 'PUBLISHED',
+          version: updatedDraft.version,
+          externalRef: ag.externalId,
+          campaignId: ag.campaignId,
+          entityId: ag.id,
+          platformStatus: updatedAg.status,
+        },
+      };
+    }
+
+    // Case 5: Campaign status update
+    const campaignId = String(payload['campaignId'] ?? '');
+    const campaign = await this.repo.findCampaignById(campaignId);
+    if (!campaign || campaign.accountId !== draft.accountId) {
+      throw new NotFoundError(`Target campaign ${campaignId} was not found on this account.`);
+    }
+
+    await adapter.setStatus(
+      {
+        platform: draft.platform,
+        accountExternalId: draft.account.externalId,
+        entityType: 'CAMPAIGN',
+        externalId: campaign.externalId,
+      },
+      targetStatus,
+    );
+    const updatedCampaign = await this.repo.updateCampaignStatus(campaign.id, targetStatus);
+    const updatedDraft = await this.repo.updateDraftWithVersion(draft.id, version, {
+      status: 'PUBLISHED',
+      externalRef: campaign.externalId,
+      publishedAt: new Date(),
+      errorMessage: null,
+    });
+
+    return {
+      entityType: 'CAMPAIGN',
+      entityId: campaign.id,
+      after: { draftStatus: 'PUBLISHED', campaignId: campaign.id, status: updatedCampaign.status },
+      response: {
+        status: 'PUBLISHED',
+        version: updatedDraft.version,
+        externalRef: campaign.externalId,
+        campaignId: campaign.id,
+        entityId: campaign.id,
+        platformStatus: updatedCampaign.status,
       },
     };
   }

@@ -5,6 +5,8 @@ import {
   DraftDetailSchema,
   DraftSummarySchema,
   DraftValidateResponseSchema,
+  ExchangeRateItemSchema,
+  ExchangeRatesListResponseSchema,
   GuardrailPolicyItemSchema,
   PublishDraftResponseSchema,
 } from '@adpilot/shared';
@@ -374,5 +376,156 @@ describe('Draft Publish Characterization (e2e)', () => {
 
   it('keeps metaAccountId clean and available for account-scoped draft checks', async () => {
     expect(metaAccountId).toBeTruthy();
+  });
+
+  it('publishes BUDGET_CHANGE and STATUS_CHANGE drafts (including guardrail check & negative keywords) and manages exchange rates', async () => {
+    // Find an existing synced Google campaign to target
+    const targetCampaign = await prisma.campaign.findFirst({
+      where: { accountId: googleAccountId },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(targetCampaign).not.toBeNull();
+    const initialBudget = targetCampaign!.dailyBudgetMicros ?? 20_000_000n;
+    const validIncreasedBudget = ((initialBudget * 115n) / 100n).toString();
+    const excessiveBudget = ((initialBudget * 160n) / 100n).toString();
+
+    // 1. Oversized BUDGET_CHANGE draft should be blocked on validate (maxChangePct = 20%)
+    const badBudgetCreate = await request(app.getHttpServer())
+      .post('/api/v1/drafts')
+      .set('Authorization', authHeader)
+      .send({
+        accountId: googleAccountId,
+        kind: 'BUDGET_CHANGE',
+        payload: {
+          campaignId: targetCampaign!.id,
+          dailyBudgetMicros: excessiveBudget,
+          currency: 'USD',
+        },
+      })
+      .expect(201);
+    const badBudgetDraft = DraftSummarySchema.parse(badBudgetCreate.body);
+    createdDraftIds.push(badBudgetDraft.id);
+
+    const badValRes = await request(app.getHttpServer())
+      .post(`/api/v1/drafts/${badBudgetDraft.id}/validate`)
+      .set('Authorization', authHeader)
+      .expect(422);
+    expect(ApiErrorResponseSchema.parse(badValRes.body).code).toBe('GUARDRAIL_BLOCKED');
+
+    // 2. Compliant +15% BUDGET_CHANGE draft validates, approves, publishes, and updates DB
+    const goodBudgetCreate = await request(app.getHttpServer())
+      .post('/api/v1/drafts')
+      .set('Authorization', authHeader)
+      .send({
+        accountId: googleAccountId,
+        kind: 'BUDGET_CHANGE',
+        payload: {
+          campaignId: targetCampaign!.id,
+          dailyBudgetMicros: validIncreasedBudget,
+          currency: 'USD',
+        },
+      })
+      .expect(201);
+    const goodBudgetDraft = DraftSummarySchema.parse(goodBudgetCreate.body);
+    createdDraftIds.push(goodBudgetDraft.id);
+
+    const goodVal = DraftValidateResponseSchema.parse(
+      (
+        await request(app.getHttpServer())
+          .post(`/api/v1/drafts/${goodBudgetDraft.id}/validate`)
+          .set('Authorization', authHeader)
+          .expect(200)
+      ).body,
+    );
+    const goodApp = DraftDetailSchema.parse(
+      (
+        await request(app.getHttpServer())
+          .post(`/api/v1/drafts/${goodBudgetDraft.id}/approve`)
+          .set('Authorization', authHeader)
+          .send({ version: goodVal.version })
+          .expect(200)
+      ).body,
+    );
+    const goodPub = PublishDraftResponseSchema.parse(
+      (
+        await request(app.getHttpServer())
+          .post(`/api/v1/drafts/${goodBudgetDraft.id}/publish`)
+          .set('Authorization', authHeader)
+          .send({ version: goodApp.version })
+          .expect(200)
+      ).body,
+    );
+    expect(goodPub.status).toBe('PUBLISHED');
+    expect(goodPub.campaignId).toBe(targetCampaign!.id);
+
+    const updatedCmp = await prisma.campaign.findUnique({ where: { id: targetCampaign!.id } });
+    expect(updatedCmp?.dailyBudgetMicros?.toString()).toBe(validIncreasedBudget);
+
+    // 3. STATUS_CHANGE ADD_NEGATIVE_KEYWORDS draft executes cleanly
+    const negDraftCreate = await request(app.getHttpServer())
+      .post('/api/v1/drafts')
+      .set('Authorization', authHeader)
+      .send({
+        accountId: googleAccountId,
+        kind: 'STATUS_CHANGE',
+        payload: {
+          campaignId: targetCampaign!.id,
+          action: 'ADD_NEGATIVE_KEYWORDS',
+          keywords: [{ text: `free ${runPrefix}`, matchType: 'PHRASE' }],
+          source: 'search_term_report',
+        },
+      })
+      .expect(201);
+    const negDraft = DraftSummarySchema.parse(negDraftCreate.body);
+    createdDraftIds.push(negDraft.id);
+
+    const negVal = DraftValidateResponseSchema.parse(
+      (
+        await request(app.getHttpServer())
+          .post(`/api/v1/drafts/${negDraft.id}/validate`)
+          .set('Authorization', authHeader)
+          .expect(200)
+      ).body,
+    );
+    const negApp = DraftDetailSchema.parse(
+      (
+        await request(app.getHttpServer())
+          .post(`/api/v1/drafts/${negDraft.id}/approve`)
+          .set('Authorization', authHeader)
+          .send({ version: negVal.version })
+          .expect(200)
+      ).body,
+    );
+    const negPub = PublishDraftResponseSchema.parse(
+      (
+        await request(app.getHttpServer())
+          .post(`/api/v1/drafts/${negDraft.id}/publish`)
+          .set('Authorization', authHeader)
+          .send({ version: negApp.version })
+          .expect(200)
+      ).body,
+    );
+    expect(negPub.status).toBe('PUBLISHED');
+    const savedNeg = await prisma.negativeKeyword.findFirst({
+      where: { campaignId: targetCampaign!.id, text: `free ${runPrefix}` },
+    });
+    expect(savedNeg).not.toBeNull();
+
+    // 4. Exchange rates GET/PUT
+    const putFx = await request(app.getHttpServer())
+      .put('/api/v1/settings/exchange-rates')
+      .set('Authorization', authHeader)
+      .send({ fromCurrency: 'USD', toCurrency: 'BDT', rateMicros: '121500000' })
+      .expect(200);
+    expect(ExchangeRateItemSchema.parse(putFx.body).rateMicros).toBe('121500000');
+
+    const getFx = await request(app.getHttpServer())
+      .get('/api/v1/settings/exchange-rates')
+      .set('Authorization', authHeader)
+      .expect(200);
+    const fxList = ExchangeRatesListResponseSchema.parse(getFx.body);
+    expect(fxList.data.some((r) => r.fromCurrency === 'USD' && r.rateMicros === '121500000')).toBe(
+      true,
+    );
   });
 });

@@ -286,6 +286,62 @@ export class MockAdapter implements PlatformAdapter {
     }
 
     const payload = draft.payload;
+    if (draft.kind === 'BUDGET_CHANGE') {
+      if (typeof payload['campaignId'] !== 'string' || payload['campaignId'].trim().length === 0) {
+        errors.push({
+          path: 'campaignId',
+          code: 'REQUIRED',
+          message: 'Target campaignId is required for BUDGET_CHANGE drafts.',
+        });
+      }
+      const dailyRaw = payload['dailyBudgetMicros'];
+      const lifetimeRaw = payload['lifetimeBudgetMicros'];
+      if (dailyRaw === undefined && lifetimeRaw === undefined) {
+        errors.push({
+          path: 'dailyBudgetMicros',
+          code: 'REQUIRED',
+          message: 'Either dailyBudgetMicros or lifetimeBudgetMicros is required.',
+        });
+      }
+      for (const [field, raw] of [
+        ['dailyBudgetMicros', dailyRaw],
+        ['lifetimeBudgetMicros', lifetimeRaw],
+      ] as const) {
+        if (raw === undefined || raw === null) continue;
+        try {
+          if (parseMicros(String(raw)) <= 0n) {
+            errors.push({
+              path: field,
+              code: 'POSITIVE_REQUIRED',
+              message: `${field} must be greater than zero.`,
+            });
+          }
+        } catch {
+          errors.push({
+            path: field,
+            code: 'INVALID_MICROS',
+            message: `${field} must be an integer micros string.`,
+          });
+        }
+      }
+      return { valid: errors.length === 0, errors, warnings };
+    }
+
+    if (draft.kind === 'STATUS_CHANGE') {
+      const hasTarget =
+        typeof payload['campaignId'] === 'string' ||
+        typeof payload['adGroupId'] === 'string' ||
+        typeof payload['adId'] === 'string';
+      if (!hasTarget) {
+        errors.push({
+          path: 'campaignId',
+          code: 'REQUIRED',
+          message: 'Target entity ID is required for STATUS_CHANGE drafts.',
+        });
+      }
+      return { valid: errors.length === 0, errors, warnings };
+    }
+
     const name = payload['name'];
     if (
       (draft.kind === 'CAMPAIGN' || draft.kind === 'AD_GROUP' || draft.kind === 'AD') &&

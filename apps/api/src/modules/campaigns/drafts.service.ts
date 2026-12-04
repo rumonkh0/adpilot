@@ -181,11 +181,23 @@ export class DraftsService {
       payload,
     });
 
-    // 2. Guardrail checks (daily or lifetime budget cap & currency match when budget is present)
+    // 2. Guardrail checks (daily or lifetime budget cap, % delta for BUDGET_CHANGE, & currency match)
+    let currentBudgetMicros: bigint | null = null;
+    if (draft.kind === 'BUDGET_CHANGE' && typeof payload['campaignId'] === 'string') {
+      const targetCampaign = await this.repo.findCampaignById(payload['campaignId']);
+      if (targetCampaign && targetCampaign.accountId === draft.accountId) {
+        currentBudgetMicros =
+          payload['lifetimeBudgetMicros'] !== undefined
+            ? targetCampaign.lifetimeBudgetMicros
+            : targetCampaign.dailyBudgetMicros;
+      }
+    }
+
     const guardrailEval = await evaluateDraftBudgetGuardrail(
       this.guardrailsService,
       draft,
       payload,
+      currentBudgetMicros,
     );
 
     return this.writeExecutor.run({

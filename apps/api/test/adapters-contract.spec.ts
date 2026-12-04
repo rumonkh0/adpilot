@@ -795,6 +795,64 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(report.whatToFix.some((msg) => msg.includes('ads_read'))).toBe(true);
     });
 
+    it('handles 0-decimal (JPY), 2-decimal (BDT), and 3-decimal (KWD) Meta minor-unit budgets accurately', async () => {
+      const sentBodies: Array<Record<string, unknown>> = [];
+      const fakeHttp: PlatformHttpClient = {
+        async request(req) {
+          if (req.method === 'POST') {
+            sentBodies.push(parseJsonBody(req.body));
+            return jsonResp({ success: true });
+          }
+          if (req.url.includes('/campaigns')) {
+            return jsonResp({
+              data: [
+                {
+                  id: 'meta_jpy_cmp_1',
+                  name: 'Japan Brand',
+                  objective: 'OUTCOME_SALES',
+                  status: 'PAUSED',
+                  daily_budget: '5000', // 5000 JPY = 5_000_000_000n micros
+                },
+              ],
+            });
+          }
+          if (req.url.includes('/adsets')) return jsonResp({ data: [] });
+          if (req.url.includes('/ads')) return jsonResp({ data: [] });
+          return jsonResp({
+            id: 'act_9876543210',
+            name: 'JP Store',
+            currency: 'JPY',
+            timezone_name: 'Asia/Tokyo',
+            account_status: 1,
+          });
+        },
+      };
+
+      const adapter = new MetaAdapter({
+        credentials,
+        mode: 'SANDBOX',
+        httpClient: fakeHttp,
+      });
+
+      const structure = await adapter.listStructure('act_9876543210');
+      expect(structure.account.currency).toBe('JPY');
+      expect(structure.campaigns[0]?.dailyBudgetMicros).toBe(5_000_000_000n);
+
+      const ref = {
+        platform: 'META' as const,
+        accountExternalId: 'act_9876543210',
+        entityType: 'CAMPAIGN' as const,
+        externalId: 'meta_jpy_cmp_1',
+      };
+      await adapter.updateBudget(ref, createMoney(5_000_000_000n, 'JPY'));
+      await adapter.updateBudget(ref, createMoney(12_000_000_000n, 'BDT'));
+      await adapter.updateBudget(ref, createMoney(5_000_000n, 'KWD'));
+
+      expect(sentBodies[0]?.['daily_budget']).toBe('5000'); // JPY 0-decimal
+      expect(sentBodies[1]?.['daily_budget']).toBe('1200000'); // BDT 2-decimal (12000.00 -> 1200000 paisa)
+      expect(sentBodies[2]?.['daily_budget']).toBe('5000'); // KWD 3-decimal (5.000 -> 5000 fils)
+    });
+
     it('supports Meta v22.0 nested publishCampaignTree (PAUSED, CBO/ABO, bid_strategy, dayparting end_time, EU DSA), graph-video multipart upload, CAROUSEL & DPA creatives, Custom/Lookalike Audiences, CAPI web match params, /search, Instant Lead Forms, Catalogs, and Split Tests', async () => {
       const sentCalls: Array<{
         method: string;

@@ -4,12 +4,21 @@ import {
   createMoney,
   decimalStringToMicros,
   formatMoney,
+  formatSignedMoney,
   microsToDecimalString,
   parseMicros,
+  parseSignedMicros,
   serializeMoney,
   subtractMoney,
 } from './money';
-import { CommonAnalyticsQuerySchema, HealthResponseSchema, MicrosStringSchema } from './schemas';
+import {
+  CommonAnalyticsQuerySchema,
+  HealthResponseSchema,
+  MarketingProviderSchema,
+  MicrosStringSchema,
+  OrderStatusSchema,
+  SignedMicrosStringSchema,
+} from './schemas';
 
 describe('Money utilities (BigInt micros)', () => {
   it('parses integer strings and bigints accurately', () => {
@@ -54,9 +63,19 @@ describe('Money utilities (BigInt micros)', () => {
     expect(computePctChangeMicros(10_000_000n, 0n)).toBeNull();
   });
 
+  it('parses signed micros and formats signed profit strings cleanly', () => {
+    expect(parseSignedMicros('-142500000')).toBe(-142_500_000n);
+    expect(formatSignedMoney(-142_500_000n, 'USD')).toBe('-USD 142.50');
+    expect(formatSignedMoney(142_500_000n, 'BDT', 2, true)).toBe('+BDT 142.50');
+    expect(formatSignedMoney(0n, 'USD', 2, true)).toBe('USD 0.00');
+  });
+
   it('validates shared Zod schemas', () => {
     expect(MicrosStringSchema.safeParse('50000000').success).toBe(true);
     expect(MicrosStringSchema.safeParse('50.00').success).toBe(false);
+    expect(SignedMicrosStringSchema.safeParse('-142500000').success).toBe(true);
+    expect(OrderStatusSchema.parse('CANCELLED')).toBe('CANCELLED');
+    expect(MarketingProviderSchema.parse('GA4')).toBe('GA4');
 
     const parsedHealth = HealthResponseSchema.parse({
       status: 'ok',

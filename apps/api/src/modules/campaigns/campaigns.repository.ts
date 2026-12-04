@@ -486,6 +486,15 @@ export class CampaignsRepository {
     });
   }
 
+  async findKeywordInCampaignByText(campaignId: string, text: string): Promise<Keyword | null> {
+    return this.prisma.keyword.findFirst({
+      where: {
+        adGroup: { campaignId },
+        text: { equals: text, mode: 'insensitive' },
+      },
+    });
+  }
+
   async updateKeywordStatus(id: string, status: EntityStatus): Promise<Keyword> {
     return this.prisma.keyword.update({
       where: { id },

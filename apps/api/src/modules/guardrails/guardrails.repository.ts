@@ -3,9 +3,10 @@ import {
   parseMicros,
   Platform,
   UpdateGuardrailPolicyRequest,
+  UpsertExchangeRateRequest,
 } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
-import { GuardrailPolicy, GuardrailScope } from '@prisma/client';
+import { ExchangeRate, GuardrailPolicy, GuardrailScope } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -69,6 +70,29 @@ export class GuardrailsRepository {
         requireApproval: input.requireApproval,
         requireActivateConfirm: input.requireActivateConfirm,
         enabled: input.enabled,
+      },
+    });
+  }
+
+  async listExchangeRates(): Promise<ExchangeRate[]> {
+    return this.prisma.exchangeRate.findMany({
+      orderBy: [{ fromCurrency: 'asc' }, { toCurrency: 'asc' }],
+    });
+  }
+
+  async upsertExchangeRate(input: UpsertExchangeRateRequest): Promise<ExchangeRate> {
+    return this.prisma.exchangeRate.upsert({
+      where: {
+        fromCurrency_toCurrency: {
+          fromCurrency: input.fromCurrency,
+          toCurrency: input.toCurrency,
+        },
+      },
+      update: { rateMicros: parseMicros(input.rateMicros) },
+      create: {
+        fromCurrency: input.fromCurrency,
+        toCurrency: input.toCurrency,
+        rateMicros: parseMicros(input.rateMicros),
       },
     });
   }

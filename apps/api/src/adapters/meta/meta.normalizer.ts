@@ -63,16 +63,51 @@ export function mapEntityStatusToMeta(status: EntityStatus): string {
   }
 }
 
-/**
- * Meta stores budgets in currency minor units (e.g. "5000" cents = $50.00 = 50_000_000n micros).
- */
-export function metaMinorUnitsToMicros(minorUnitsStr?: string): bigint | null {
-  if (!minorUnitsStr || !/^\d+$/.test(minorUnitsStr.trim())) return null;
-  return BigInt(minorUnitsStr.trim()) * 10_000n;
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  'BIF',
+  'CLP',
+  'DJF',
+  'GNF',
+  'ISK',
+  'JPY',
+  'KMF',
+  'KRW',
+  'PYG',
+  'RWF',
+  'UGX',
+  'VND',
+  'VUV',
+  'XAF',
+  'XOF',
+  'XPF',
+]);
+
+const THREE_DECIMAL_CURRENCIES = new Set(['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND']);
+
+function getMinorUnitMultiplier(currency = 'USD'): bigint {
+  const code = currency.trim().toUpperCase();
+  if (ZERO_DECIMAL_CURRENCIES.has(code)) {
+    return 1_000_000n;
+  }
+  if (THREE_DECIMAL_CURRENCIES.has(code)) {
+    return 1_000n;
+  }
+  return 10_000n;
 }
 
-export function microsToMetaMinorUnits(micros: bigint): string {
-  return (micros / 10_000n).toString();
+/**
+ * Meta stores budgets in currency minor units:
+ * - 2-decimal (USD, BDT, EUR): "5000" = 50.00 = 50_000_000n micros (x 10_000)
+ * - 0-decimal (JPY, KRW, VND): "5000" = 5000 = 5_000_000_000n micros (x 1_000_000)
+ * - 3-decimal (KWD, BHD, OMR): "5000" = 5.000 = 5_000_000n micros (x 1_000)
+ */
+export function metaMinorUnitsToMicros(minorUnitsStr?: string, currency = 'USD'): bigint | null {
+  if (!minorUnitsStr || !/^\d+$/.test(minorUnitsStr.trim())) return null;
+  return BigInt(minorUnitsStr.trim()) * getMinorUnitMultiplier(currency);
+}
+
+export function microsToMetaMinorUnits(micros: bigint, currency = 'USD'): string {
+  return (micros / getMinorUnitMultiplier(currency)).toString();
 }
 
 function extractActionMetric(
@@ -110,6 +145,7 @@ export function normalizeMetaAccount(raw: MetaAdAccountRaw): AdAccountDomain {
 export function normalizeMetaCampaign(
   raw: MetaCampaignRaw,
   accountExternalId: string,
+  currency = 'USD',
 ): CampaignDomain {
   return {
     accountExternalId,
@@ -119,8 +155,8 @@ export function normalizeMetaCampaign(
     objective: raw.objective ?? null,
     channelType: 'SOCIAL',
     status: mapMetaStatus(raw.effective_status ?? raw.status),
-    dailyBudgetMicros: metaMinorUnitsToMicros(raw.daily_budget),
-    lifetimeBudgetMicros: metaMinorUnitsToMicros(raw.lifetime_budget),
+    dailyBudgetMicros: metaMinorUnitsToMicros(raw.daily_budget, currency),
+    lifetimeBudgetMicros: metaMinorUnitsToMicros(raw.lifetime_budget, currency),
     biddingStrategy: raw.bid_strategy ?? null,
     startDate: raw.start_time ? raw.start_time.slice(0, 10) : null,
     endDate: raw.stop_time ? raw.stop_time.slice(0, 10) : null,
@@ -128,7 +164,7 @@ export function normalizeMetaCampaign(
   };
 }
 
-export function normalizeMetaAdSet(raw: MetaAdSetRaw): AdGroupDomain | null {
+export function normalizeMetaAdSet(raw: MetaAdSetRaw, currency = 'USD'): AdGroupDomain | null {
   if (!raw.campaign_id) return null;
   return {
     campaignExternalId: raw.campaign_id,
@@ -137,9 +173,9 @@ export function normalizeMetaAdSet(raw: MetaAdSetRaw): AdGroupDomain | null {
     name: raw.name ?? `Ad Set ${raw.id}`,
     status: mapMetaStatus(raw.effective_status ?? raw.status),
     targeting: raw.targeting ?? null,
-    dailyBudgetMicros: metaMinorUnitsToMicros(raw.daily_budget),
-    lifetimeBudgetMicros: metaMinorUnitsToMicros(raw.lifetime_budget),
-    bidAmountMicros: metaMinorUnitsToMicros(raw.bid_amount),
+    dailyBudgetMicros: metaMinorUnitsToMicros(raw.daily_budget, currency),
+    lifetimeBudgetMicros: metaMinorUnitsToMicros(raw.lifetime_budget, currency),
+    bidAmountMicros: metaMinorUnitsToMicros(raw.bid_amount, currency),
     learningStatus: raw.learning_stage_info?.status ?? null,
   };
 }

@@ -164,9 +164,11 @@ export class MetaAdapter implements PlatformAdapter {
     ]);
 
     const account = normalizeMetaAccount(accountRaw);
-    const campaigns = campaignsRaw.map((c) => normalizeMetaCampaign(c, account.externalId));
+    const campaigns = campaignsRaw.map((c) =>
+      normalizeMetaCampaign(c, account.externalId, account.currency),
+    );
     const adGroups = adSetsRaw
-      .map((s) => normalizeMetaAdSet(s))
+      .map((s) => normalizeMetaAdSet(s, account.currency))
       .filter((g): g is AdGroupDomain => g !== null);
 
     const creativesMap = new Map<string, CreativeDomain>();
@@ -319,6 +321,42 @@ export class MetaAdapter implements PlatformAdapter {
     const warnings: ValidationIssue[] = [];
     const payload = draft.payload;
 
+    if (draft.kind === 'BUDGET_CHANGE') {
+      if (typeof payload['campaignId'] !== 'string' || payload['campaignId'].trim().length === 0) {
+        errors.push({
+          path: 'campaignId',
+          code: 'REQUIRED',
+          message: 'Target campaignId is required for BUDGET_CHANGE drafts.',
+        });
+      }
+      if (
+        payload['dailyBudgetMicros'] === undefined &&
+        payload['lifetimeBudgetMicros'] === undefined
+      ) {
+        errors.push({
+          path: 'dailyBudgetMicros',
+          code: 'REQUIRED',
+          message: 'Either dailyBudgetMicros or lifetimeBudgetMicros is required.',
+        });
+      }
+      return { valid: errors.length === 0, errors, warnings };
+    }
+
+    if (draft.kind === 'STATUS_CHANGE') {
+      const hasTarget =
+        typeof payload['campaignId'] === 'string' ||
+        typeof payload['adGroupId'] === 'string' ||
+        typeof payload['adId'] === 'string';
+      if (!hasTarget) {
+        errors.push({
+          path: 'campaignId',
+          code: 'REQUIRED',
+          message: 'Target entity ID is required for STATUS_CHANGE drafts.',
+        });
+      }
+      return { valid: errors.length === 0, errors, warnings };
+    }
+
     if (typeof payload['name'] !== 'string' || payload['name'].trim().length === 0) {
       errors.push({ path: 'name', code: 'REQUIRED', message: 'Campaign name is required.' });
     }
@@ -430,6 +468,7 @@ export class MetaAdapter implements PlatformAdapter {
   async publishCampaignTree(draft: DraftPayload): Promise<PublishedCampaignTree> {
     const actId = ensureMetaActPrefix(draft.accountExternalId);
     const payload = draft.payload;
+    const currency = typeof payload['currency'] === 'string' ? payload['currency'] : 'USD';
 
     const dailyBudgetMicros =
       payload['dailyBudgetMicros'] !== undefined && payload['dailyBudgetMicros'] !== null
@@ -451,9 +490,9 @@ export class MetaAdapter implements PlatformAdapter {
     };
 
     if (lifetimeBudgetMicros > 0n) {
-      campaignBody['lifetime_budget'] = microsToMetaMinorUnits(lifetimeBudgetMicros);
+      campaignBody['lifetime_budget'] = microsToMetaMinorUnits(lifetimeBudgetMicros, currency);
     } else if (dailyBudgetMicros > 0n) {
-      campaignBody['daily_budget'] = microsToMetaMinorUnits(dailyBudgetMicros);
+      campaignBody['daily_budget'] = microsToMetaMinorUnits(dailyBudgetMicros, currency);
     }
 
     if (payload['advantagePlusShopping'] === true) {
@@ -539,14 +578,14 @@ export class MetaAdapter implements PlatformAdapter {
       // Meta CBO vs. ABO rule: never send Ad Set budgets when Campaign-level budget (CBO) is active
       if (!hasCampaignBudget) {
         if (setLifetime !== null && setLifetime > 0n) {
-          adSetBody['lifetime_budget'] = microsToMetaMinorUnits(setLifetime);
+          adSetBody['lifetime_budget'] = microsToMetaMinorUnits(setLifetime, currency);
         } else if (setDaily !== null && setDaily > 0n) {
-          adSetBody['daily_budget'] = microsToMetaMinorUnits(setDaily);
+          adSetBody['daily_budget'] = microsToMetaMinorUnits(setDaily, currency);
         }
       }
 
       if (setBid !== null && setBid > 0n) {
-        adSetBody['bid_amount'] = microsToMetaMinorUnits(setBid);
+        adSetBody['bid_amount'] = microsToMetaMinorUnits(setBid, currency);
       }
 
       const startRaw =
@@ -717,6 +756,7 @@ export class MetaAdapter implements PlatformAdapter {
   async createAdGroup(draft: DraftPayload): Promise<ExternalRef> {
     const actId = ensureMetaActPrefix(draft.accountExternalId);
     const payload = draft.payload;
+    const currency = typeof payload['currency'] === 'string' ? payload['currency'] : 'USD';
     const budgetMicros = payload['dailyBudgetMicros']
       ? parseMicros(String(payload['dailyBudgetMicros']))
       : 0n;
@@ -746,11 +786,11 @@ export class MetaAdapter implements PlatformAdapter {
         optimization_goal: String(payload['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS'),
         bid_strategy: bidStrategy,
         ...(lifetimeMicros > 0n
-          ? { lifetime_budget: microsToMetaMinorUnits(lifetimeMicros) }
+          ? { lifetime_budget: microsToMetaMinorUnits(lifetimeMicros, currency) }
           : budgetMicros > 0n
-            ? { daily_budget: microsToMetaMinorUnits(budgetMicros) }
+            ? { daily_budget: microsToMetaMinorUnits(budgetMicros, currency) }
             : {}),
-        ...(bidMicros > 0n ? { bid_amount: microsToMetaMinorUnits(bidMicros) } : {}),
+        ...(bidMicros > 0n ? { bid_amount: microsToMetaMinorUnits(bidMicros, currency) } : {}),
         ...(typeof payload['dsaBeneficiary'] === 'string'
           ? { dsa_beneficiary: payload['dsaBeneficiary'] }
           : {}),
@@ -809,7 +849,7 @@ export class MetaAdapter implements PlatformAdapter {
     }
     const fieldName = budgetKind === 'LIFETIME' ? 'lifetime_budget' : 'daily_budget';
     await this.client.requestJson('POST', `/${ref.externalId}`, undefined, {
-      [fieldName]: microsToMetaMinorUnits(budget.amountMicros),
+      [fieldName]: microsToMetaMinorUnits(budget.amountMicros, budget.currency),
     });
   }
 
@@ -834,7 +874,7 @@ export class MetaAdapter implements PlatformAdapter {
       throw new NotSupportedError('Meta Ad Set bid updates apply at AD_GROUP level.');
     }
     await this.client.requestJson('POST', `/${ref.externalId}`, undefined, {
-      bid_amount: microsToMetaMinorUnits(bid.amountMicros),
+      bid_amount: microsToMetaMinorUnits(bid.amountMicros, bid.currency),
       bid_strategy: bidStrategy ?? 'LOWEST_COST_WITH_BID_CAP',
     });
   }

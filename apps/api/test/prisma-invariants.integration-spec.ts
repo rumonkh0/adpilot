@@ -291,4 +291,58 @@ describe('Prisma Schema, Migrations & DB Invariants (integration)', () => {
       }),
     ).rejects.toThrow(/append-only/i);
   });
+
+  it('Phase 3 unit economics invariants: allows negative grossProfitMicros while rejecting negative cogsMicros and unitCogsMicros', async () => {
+    const customer = await prisma.customer.create({
+      data: { externalId: `cust-inv-${runSuffix}` },
+    });
+
+    try {
+      const lossOrder = await prisma.order.create({
+        data: {
+          externalId: `ord-loss-${runSuffix}`,
+          customerId: customer.id,
+          orderedAt: new Date('2026-11-20T00:00:00.000Z'),
+          status: 'COMPLETED',
+          grossRevenueMicros: 20_000_000n,
+          discountMicros: 5_000_000n,
+          revenueMicros: 15_000_000n,
+          currency: 'USD',
+          cogsMicros: 16_000_000n,
+          shippingCostMicros: 3_000_000n,
+          paymentFeeMicros: 500_000n,
+          grossProfitMicros: -4_500_000n,
+        },
+      });
+      expect(lossOrder.grossProfitMicros).toBe(-4_500_000n);
+
+      await expect(
+        prisma.order.create({
+          data: {
+            externalId: `ord-bad-cogs-${runSuffix}`,
+            customerId: customer.id,
+            orderedAt: new Date('2026-11-20T00:00:00.000Z'),
+            status: 'COMPLETED',
+            revenueMicros: 15_000_000n,
+            currency: 'USD',
+            cogsMicros: -100n,
+          },
+        }),
+      ).rejects.toThrow();
+
+      await expect(
+        prisma.product.create({
+          data: {
+            sku: `SKU-NEG-${runSuffix}`,
+            name: 'Invalid Product',
+            currency: 'USD',
+            priceMicros: 10_000_000n,
+            unitCogsMicros: -1n,
+          },
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await prisma.customer.delete({ where: { id: customer.id } });
+    }
+  });
 });

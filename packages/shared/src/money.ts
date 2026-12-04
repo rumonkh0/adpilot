@@ -36,6 +36,13 @@ export function parseMicros(value: string | bigint): bigint {
 }
 
 /**
+ * Alias for parsing signed BigInt micros (e.g. grossProfitMicros / netProfitMicros).
+ */
+export function parseSignedMicros(value: string | bigint): bigint {
+  return parseMicros(value);
+}
+
+/**
  * Converts a decimal currency string (e.g. Meta spend "12.50") into integer micros (12500000n)
  * using pure string/integer arithmetic (zero floating-point operations).
  * Rounds half-away-from-zero if more than 6 decimal places are present.
@@ -110,6 +117,26 @@ export function formatMoney(
       ? `${isNeg ? '-' : ''}${withCommas}.${fractionPart}`
       : `${isNeg ? '-' : ''}${withCommas}`;
   return `${currency} ${formattedNumber}`;
+}
+
+/**
+ * Formats signed micros + currency cleanly (e.g. "-USD 142.50" instead of "USD -142.50").
+ */
+export function formatSignedMoney(
+  microsInput: bigint | string,
+  currency: string,
+  fractionDigits = 2,
+  showPositiveSign = false,
+): string {
+  assertValidCurrency(currency);
+  const micros = parseSignedMicros(microsInput);
+  if (micros < 0n) {
+    return `-${formatMoney(-micros, currency, fractionDigits)}`;
+  }
+  if (micros > 0n && showPositiveSign) {
+    return `+${formatMoney(micros, currency, fractionDigits)}`;
+  }
+  return formatMoney(micros, currency, fractionDigits);
 }
 
 export function createMoney(amountMicros: bigint | string, currency: string): Money {

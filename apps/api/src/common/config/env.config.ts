@@ -1,5 +1,5 @@
 import { createHmac } from 'crypto';
-import { PasswordStringSchema, RuntimeModeSchema } from '@adpilot/shared';
+import { CurrencyCodeSchema, PasswordStringSchema, RuntimeModeSchema } from '@adpilot/shared';
 import { z } from 'zod';
 
 const RawEnvSchema = z.object({
@@ -11,6 +11,9 @@ const RawEnvSchema = z.object({
     .min(1)
     .default('postgresql://adpilot:adpilot@localhost:5433/adpilot?schema=public'),
   ENCRYPTION_KEY: z.string().optional(),
+  WORKSPACE_CURRENCY: CurrencyCodeSchema.default('USD'),
+  DEFAULT_COGS_PCT: z.coerce.number().min(0).max(100).default(60),
+  CORS_ORIGINS: z.string().optional(),
   GUARDRAIL_MAX_DAILY_BUDGET_MICROS: z
     .string()
     .regex(/^\d+$/)
@@ -31,7 +34,9 @@ const RawEnvSchema = z.object({
   META_SYSTEM_USER_TOKEN: z.string().optional(),
   META_AD_ACCOUNT_ID: z.string().optional(),
 
-  // Optional Phase 2 Google Analytics 4 (GA4) & Google Search Console (GSC)
+  // Optional Google Analytics 4 (GA4) & Google Search Console (GSC)
+  GA4_CLIENT_ID: z.string().optional(),
+  GA4_CLIENT_SECRET: z.string().optional(),
   GA4_PROPERTY_ID: z.string().optional(),
   GA4_REFRESH_TOKEN: z.string().optional(),
   GSC_SITE_URL: z.string().optional(),
@@ -43,13 +48,15 @@ const RawEnvSchema = z.object({
   JWT_SECRET: z.string().min(32).optional(),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
-  AUTH_ALLOW_STATIC_API_TOKEN: z.enum(['true', 'false']).default('true'),
+  AUTH_ALLOW_STATIC_API_TOKEN: z.enum(['true', 'false']).optional(),
   ADMIN_EMAIL: z.string().trim().email().max(255).optional(),
   ADMIN_PASSWORD: PasswordStringSchema.optional(),
   ADMIN_NAME: z.string().trim().min(1).max(120).default('AdPilot Admin'),
 });
 
-export type AppEnvConfig = z.infer<typeof RawEnvSchema>;
+export type AppEnvConfig = Omit<z.infer<typeof RawEnvSchema>, 'AUTH_ALLOW_STATIC_API_TOKEN'> & {
+  readonly AUTH_ALLOW_STATIC_API_TOKEN: 'true' | 'false';
+};
 
 export const APP_ENV_CONFIG = Symbol('APP_ENV_CONFIG');
 
@@ -71,28 +78,18 @@ export function validateEnvConfig(rawEnv: Record<string, string | undefined>): A
     if (!parsed.ENCRYPTION_KEY) {
       throw new Error('MODE=live requires ENCRYPTION_KEY (32-byte base64) to be configured.');
     }
-
-    const hasGoogle =
-      Boolean(parsed.GOOGLE_ADS_CLIENT_ID) &&
-      Boolean(parsed.GOOGLE_ADS_CLIENT_SECRET) &&
-      Boolean(parsed.GOOGLE_ADS_REFRESH_TOKEN) &&
-      Boolean(parsed.GOOGLE_ADS_DEVELOPER_TOKEN) &&
-      Boolean(parsed.GOOGLE_ADS_CUSTOMER_ID);
-
-    const hasMeta =
-      Boolean(parsed.META_APP_ID) &&
-      Boolean(parsed.META_APP_SECRET) &&
-      Boolean(parsed.META_SYSTEM_USER_TOKEN) &&
-      Boolean(parsed.META_AD_ACCOUNT_ID);
-
-    if (!hasGoogle && !hasMeta) {
-      throw new Error(
-        'MODE=live requires complete credentials for at least one platform (Google Ads or Meta Ads).',
-      );
+    if (!parsed.JWT_SECRET) {
+      throw new Error('MODE=live requires JWT_SECRET (min 32 characters) to be configured.');
     }
   }
 
-  return parsed;
+  const allowStatic =
+    parsed.AUTH_ALLOW_STATIC_API_TOKEN ?? (parsed.MODE === 'live' ? 'false' : 'true');
+
+  return {
+    ...parsed,
+    AUTH_ALLOW_STATIC_API_TOKEN: allowStatic,
+  };
 }
 
 export function resolveJwtSigningSecret(config: AppEnvConfig): Buffer {

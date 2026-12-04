@@ -9,8 +9,13 @@ export function configureApp(app: INestApplication): void {
   app.setGlobalPrefix('api/v1');
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.useGlobalInterceptors(new BigIntDecimalInterceptor());
+  const rawCorsOrigins = process.env['CORS_ORIGINS']?.trim();
+  const corsOrigin =
+    rawCorsOrigins && rawCorsOrigins.length > 0
+      ? rawCorsOrigins.split(',').map((o) => o.trim()).filter(Boolean)
+      : true;
   app.enableCors({
-    origin: true,
+    origin: corsOrigin,
     exposedHeaders: ['x-request-id'],
   });
 

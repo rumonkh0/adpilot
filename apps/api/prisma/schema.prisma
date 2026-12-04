@@ -173,6 +173,20 @@ enum UserRole {
   ADMIN
 }
 
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  CANCELLED
+  REFUNDED
+  FAILED
+}
+
+enum MarketingProvider {
+  GA4
+  GSC
+}
+
 // ───────────────────── CONNECTIONS & ACCOUNTS ─────────────────────
 
 model Connection {
@@ -501,27 +515,77 @@ model Customer {
 }
 
 model Order {
-  id            String   @id @default(uuid())
-  externalId    String   @unique
-  customerId    String
-  orderedAt     DateTime @db.Timestamptz(3)
-  revenueMicros BigInt
-  currency      String
-  isNewCustomer Boolean  @default(false)
-  utmSource     String?
-  utmMedium     String?
-  utmCampaign   String?
-  utmContent    String?
-  utmTerm       String?
-  gclid         String?
-  fbclid        String?
-  landingPage   String?
+  id                    String      @id @default(uuid())
+  externalId            String      @unique
+  customerId            String
+  orderedAt             DateTime    @db.Timestamptz(3)
+  status                OrderStatus @default(COMPLETED)
+  grossRevenueMicros    BigInt      @default(0)
+  discountMicros        BigInt      @default(0)
+  shippingChargedMicros BigInt      @default(0)
+  taxMicros             BigInt      @default(0)
+  refundedMicros        BigInt      @default(0)
+  revenueMicros         BigInt // Net recognized revenue: max(0, gross - discount + shippingCharged - refunded)
+  currency              String
+  cogsMicros            BigInt      @default(0)
+  isEstimatedCogs       Boolean     @default(false)
+  shippingCostMicros    BigInt      @default(0)
+  paymentFeeMicros      BigInt      @default(0)
+  grossProfitMicros     BigInt      @default(0) // Signed: revenueMicros - cogsMicros - shippingCostMicros - paymentFeeMicros
+  isNewCustomer         Boolean     @default(false)
+  utmSource             String?
+  utmMedium             String?
+  utmCampaign           String?
+  utmContent            String?
+  utmTerm               String?
+  gclid                 String?
+  fbclid                String?
+  landingPage           String?
 
   customer    Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  items       OrderItem[]
   touchpoints TouchPoint[]
 
   @@index([orderedAt])
+  @@index([status, orderedAt])
   @@map("orders")
+}
+
+model Product {
+  id             String   @id @default(uuid())
+  sku            String   @unique
+  name           String
+  currency       String   @default("USD")
+  priceMicros    BigInt
+  unitCogsMicros BigInt
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  orderItems OrderItem[]
+
+  @@map("products")
+}
+
+model OrderItem {
+  id              String  @id @default(uuid())
+  orderId         String
+  productId       String?
+  sku             String
+  name            String
+  quantity        Int
+  unitPriceMicros BigInt
+  unitCogsMicros  BigInt
+  discountMicros  BigInt  @default(0)
+  lineNetMicros   BigInt
+  lineCogsMicros  BigInt
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([sku])
+  @@map("order_items")
 }
 
 model WebsiteLead {
@@ -596,6 +660,84 @@ model OrganicKeywordDaily {
 
   @@unique([date, query, page])
   @@map("organic_keywords_daily")
+}
+
+// ───────────────────── FULL GA4 & MULTI-CURRENCY FX (Phase 3) ─────────────────────
+
+model MarketingIntegration {
+  id                   String            @id @default(uuid())
+  provider             MarketingProvider @unique
+  label                String
+  mode                 Mode              @default(DEMO)
+  status               ConnectionStatus  @default(PENDING)
+  externalPropertyId   String? // GA4 propertyId or GSC siteUrl
+  encryptedCredentials String? // AES-256-GCM encrypted OAuth credentials
+  grantedScopes        Json?
+  lastCheckedAt        DateTime?         @db.Timestamptz(3)
+  lastSyncedAt         DateTime?         @db.Timestamptz(3)
+  lastError            String?
+  updatedAt            DateTime          @updatedAt @db.Timestamptz(3)
+
+  @@map("marketing_integrations")
+}
+
+model Ga4TrafficDaily {
+  id                    String   @id @default(uuid())
+  propertyId            String
+  date                  DateTime @db.Date
+  sessionSource         String
+  sessionMedium         String
+  sessionCampaignName   String
+  defaultChannelGroup   String
+  deviceCategory        String
+  sessions              Int      @default(0)
+  totalUsers            Int      @default(0)
+  newUsers              Int      @default(0)
+  engagedSessions       Int      @default(0)
+  bounceRate            Decimal  @default(0) @db.Decimal(6, 4)
+  avgSessionDurationSec Decimal  @default(0) @db.Decimal(10, 2)
+  eventCount            Int      @default(0)
+  conversions           Decimal  @default(0) @db.Decimal(18, 4)
+  purchaseRevenueMicros BigInt   @default(0)
+  currency              String   @default("USD")
+  syncedAt              DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([propertyId, date, sessionSource, sessionMedium, sessionCampaignName, deviceCategory])
+  @@index([date])
+  @@map("ga4_traffic_daily")
+}
+
+model Ga4LandingPageDaily {
+  id                    String   @id @default(uuid())
+  propertyId            String
+  date                  DateTime @db.Date
+  landingPage           String
+  sessionSourceMedium   String
+  deviceCategory        String
+  sessions              Int      @default(0)
+  totalUsers            Int      @default(0)
+  engagedSessions       Int      @default(0)
+  bounceRate            Decimal  @default(0) @db.Decimal(6, 4)
+  avgSessionDurationSec Decimal  @default(0) @db.Decimal(10, 2)
+  conversions           Decimal  @default(0) @db.Decimal(18, 4)
+  purchaseRevenueMicros BigInt   @default(0)
+  currency              String   @default("USD")
+  syncedAt              DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([propertyId, date, landingPage, sessionSourceMedium, deviceCategory])
+  @@index([date])
+  @@map("ga4_landing_pages_daily")
+}
+
+model ExchangeRate {
+  id           String   @id @default(uuid())
+  fromCurrency String
+  toCurrency   String
+  rateMicros   BigInt // Value of 1 unit of fromCurrency in toCurrency micros (e.g. 1 USD = 120_000_000n BDT)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([fromCurrency, toCurrency])
+  @@map("exchange_rates")
 }
 
 // ───────────────────── WRITE PATH: DRAFT → VALIDATE → PUBLISH ─────────────────────

@@ -1,6 +1,8 @@
 import {
   CreateGuardrailPolicyRequest,
   DbMode,
+  ExchangeRateItem,
+  ExchangeRatesListResponse,
   formatMoney,
   GuardrailCheckItem,
   GuardrailPolicyItem,
@@ -8,9 +10,10 @@ import {
   parseMicros,
   Platform,
   UpdateGuardrailPolicyRequest,
+  UpsertExchangeRateRequest,
 } from '@adpilot/shared';
 import { Inject, Injectable } from '@nestjs/common';
-import { GuardrailPolicy } from '@prisma/client';
+import { ExchangeRate, GuardrailPolicy } from '@prisma/client';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import {
   GuardrailBlockedError,
@@ -488,5 +491,50 @@ export class GuardrailsService {
     }
 
     return { passed: true, policy, checks };
+  }
+
+  private mapExchangeRate(row: ExchangeRate): ExchangeRateItem {
+    return {
+      id: row.id,
+      fromCurrency: row.fromCurrency,
+      toCurrency: row.toCurrency,
+      rateMicros: row.rateMicros.toString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  async listExchangeRates(): Promise<ExchangeRatesListResponse> {
+    const rows = await this.repo.listExchangeRates();
+    return {
+      workspaceCurrency: this.envConfig.WORKSPACE_CURRENCY,
+      data: rows.map((r) => this.mapExchangeRate(r)),
+    };
+  }
+
+  async upsertExchangeRate(
+    body: UpsertExchangeRateRequest,
+    ctx: RequestContext,
+  ): Promise<ExchangeRateItem> {
+    if (body.fromCurrency === body.toCurrency) {
+      throw new ValidationError('fromCurrency and toCurrency must be different.');
+    }
+
+    const saved = await this.repo.upsertExchangeRate(body);
+    const mapped = this.mapExchangeRate(saved);
+
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      actorUserId: ctx.actorUserId ?? null,
+      action: 'exchange_rate.upsert',
+      entityType: 'EXCHANGE_RATE',
+      entityId: saved.id,
+      platform: null,
+      mode: this.envConfig.MODE.toUpperCase() as DbMode,
+      outcome: 'SUCCESS',
+      after: mapped,
+    });
+
+    return mapped;
   }
 }

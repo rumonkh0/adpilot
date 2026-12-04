@@ -114,6 +114,23 @@ export class SyncRepository {
         },
       });
     }
+
+    const defaultRates = [
+      { fromCurrency: 'USD', toCurrency: 'BDT', rateMicros: 120_000_000n },
+      { fromCurrency: 'BDT', toCurrency: 'USD', rateMicros: 8_333n },
+    ];
+    for (const pair of defaultRates) {
+      await this.prisma.exchangeRate.upsert({
+        where: {
+          fromCurrency_toCurrency: {
+            fromCurrency: pair.fromCurrency,
+            toCurrency: pair.toCurrency,
+          },
+        },
+        update: {},
+        create: pair,
+      });
+    }
   }
 
   /**

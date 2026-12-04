@@ -392,6 +392,42 @@ export class GoogleAdapter implements PlatformAdapter {
     const warnings: ValidationIssue[] = [];
     const payload = draft.payload;
 
+    if (draft.kind === 'BUDGET_CHANGE') {
+      if (typeof payload['campaignId'] !== 'string' || payload['campaignId'].trim().length === 0) {
+        errors.push({
+          path: 'campaignId',
+          code: 'REQUIRED',
+          message: 'Target campaignId is required for BUDGET_CHANGE drafts.',
+        });
+      }
+      if (
+        payload['dailyBudgetMicros'] === undefined &&
+        payload['lifetimeBudgetMicros'] === undefined
+      ) {
+        errors.push({
+          path: 'dailyBudgetMicros',
+          code: 'REQUIRED',
+          message: 'Either dailyBudgetMicros or lifetimeBudgetMicros is required.',
+        });
+      }
+      return { valid: errors.length === 0, errors, warnings };
+    }
+
+    if (draft.kind === 'STATUS_CHANGE') {
+      const hasTarget =
+        typeof payload['campaignId'] === 'string' ||
+        typeof payload['adGroupId'] === 'string' ||
+        typeof payload['adId'] === 'string';
+      if (!hasTarget) {
+        errors.push({
+          path: 'campaignId',
+          code: 'REQUIRED',
+          message: 'Target entity ID is required for STATUS_CHANGE drafts.',
+        });
+      }
+      return { valid: errors.length === 0, errors, warnings };
+    }
+
     if (typeof payload['name'] !== 'string' || payload['name'].trim().length === 0) {
       errors.push({ path: 'name', code: 'REQUIRED', message: 'Campaign name is required.' });
     }

@@ -126,16 +126,17 @@ export const PublishDraftResponseSchema = z.object({
   externalRef: z.string(),
   campaignId: z.string().uuid().nullable(),
   entityId: z.string().uuid(),
-  platformStatus: z.literal('PAUSED'),
-  createdChildren: z
-    .object({
-      adGroups: z.number().int(),
-      creatives: z.number().int(),
-      ads: z.number().int(),
-      keywords: z.number().int(),
-      negativeKeywords: z.number().int(),
-    })
-    .optional(),
+  platformStatus: EntityStatusSchema,
+  createdChildren:
+    z
+      .object({
+        adGroups: z.number().int(),
+        creatives: z.number().int(),
+        ads: z.number().int(),
+        keywords: z.number().int(),
+        negativeKeywords: z.number().int(),
+      })
+      .optional(),
 });
 export type PublishDraftResponse = z.infer<typeof PublishDraftResponseSchema>;
 

@@ -12,6 +12,7 @@ export async function evaluateDraftBudgetGuardrail(
   guardrailsService: GuardrailsService,
   draft: { accountId: string; platform: Platform; account: { currency: string } },
   payload: Record<string, unknown>,
+  currentBudgetMicros?: bigint | null,
 ): Promise<DraftBudgetGuardrailResult> {
   const budgetRaw = payload['dailyBudgetMicros'];
   const lifetimeRaw = payload['lifetimeBudgetMicros'];
@@ -23,6 +24,7 @@ export async function evaluateDraftBudgetGuardrail(
       accountId: draft.accountId,
       accountCurrency: draft.account.currency,
       platform: draft.platform,
+      currentBudgetMicros,
       proposedBudgetMicros: parseMicros(budgetRaw),
       proposedCurrency,
       budgetKind: 'DAILY',
@@ -40,6 +42,7 @@ export async function evaluateDraftBudgetGuardrail(
       accountId: draft.accountId,
       accountCurrency: draft.account.currency,
       platform: draft.platform,
+      currentBudgetMicros,
       proposedBudgetMicros: parseMicros(lifetimeRaw),
       proposedCurrency,
       budgetKind: 'LIFETIME',

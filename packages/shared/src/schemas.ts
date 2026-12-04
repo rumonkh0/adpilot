@@ -3,6 +3,19 @@ import { z } from 'zod';
 export const PlatformSchema = z.enum(['GOOGLE', 'META']);
 export type Platform = z.infer<typeof PlatformSchema>;
 
+export const MarketingProviderSchema = z.enum(['GA4', 'GSC']);
+export type MarketingProvider = z.infer<typeof MarketingProviderSchema>;
+
+export const OrderStatusSchema = z.enum([
+  'PENDING',
+  'PROCESSING',
+  'COMPLETED',
+  'CANCELLED',
+  'REFUNDED',
+  'FAILED',
+]);
+export type OrderStatus = z.infer<typeof OrderStatusSchema>;
+
 export const RuntimeModeSchema = z.enum(['demo', 'sandbox', 'live']);
 export type RuntimeMode = z.infer<typeof RuntimeModeSchema>;
 
@@ -86,6 +99,10 @@ export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 export const MicrosStringSchema = z
   .string()
   .regex(/^-?\d+$/, 'Money micros must be an integer string');
+
+export const SignedMicrosStringSchema = z
+  .string()
+  .regex(/^-?\d+$/, 'Signed money micros must be an integer string');
 
 export const DecimalStringSchema = z
   .string()

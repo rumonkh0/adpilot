@@ -182,6 +182,7 @@ describe('GuardrailsService (boundary & scope precedence unit tests)', () => {
     const liveService = createService([makePolicy({})], {
       MODE: 'live',
       ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      JWT_SECRET: 'live-jwt-signing-secret-at-least-32-chars',
       META_APP_ID: 'a',
       META_APP_SECRET: 's',
       META_SYSTEM_USER_TOKEN: 't',

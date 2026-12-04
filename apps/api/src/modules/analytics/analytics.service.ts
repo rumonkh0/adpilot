@@ -600,6 +600,8 @@ export class AnalyticsService {
           return r.metrics.ctr;
         case 'cpcMicros':
           return Number(r.metrics.cpcMicros);
+        case 'cpmMicros':
+          return Number(r.metrics.cpmMicros ?? '0');
         case 'cpaMicros':
           return Number(r.metrics.cpaMicros);
         case 'impressionShare':

@@ -50,7 +50,7 @@ describe('validateEnvConfig', () => {
     expect(cfg.ENABLE_PHASE2_CRON).toBe('false');
   });
 
-  it('refuses to start in MODE=live without encryption key or platform credentials', () => {
+  it('refuses to start in MODE=live without encryption key or JWT_SECRET, but allows DB-stored platform credentials', () => {
     expect(() => validateEnvConfig({ MODE: 'live' })).toThrow('MODE=live requires ENCRYPTION_KEY');
 
     expect(() =>
@@ -58,18 +58,32 @@ describe('validateEnvConfig', () => {
         MODE: 'live',
         ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
       }),
-    ).toThrow('MODE=live requires complete credentials for at least one platform');
+    ).toThrow('MODE=live requires JWT_SECRET');
+
+    const dbVaultLiveCfg = validateEnvConfig({
+      MODE: 'live',
+      ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      JWT_SECRET: 'live-jwt-signing-secret-at-least-32-chars',
+      WORKSPACE_CURRENCY: 'BDT',
+      DEFAULT_COGS_PCT: '65',
+    });
+    expect(dbVaultLiveCfg.MODE).toBe('live');
+    expect(dbVaultLiveCfg.AUTH_ALLOW_STATIC_API_TOKEN).toBe('false');
+    expect(dbVaultLiveCfg.WORKSPACE_CURRENCY).toBe('BDT');
+    expect(dbVaultLiveCfg.DEFAULT_COGS_PCT).toBe(65);
   });
 
-  it('accepts MODE=live when ENCRYPTION_KEY and Meta credentials are provided', () => {
+  it('accepts MODE=live when ENCRYPTION_KEY, JWT_SECRET, and Meta credentials are provided', () => {
     const cfg = validateEnvConfig({
       MODE: 'live',
       ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      JWT_SECRET: 'live-jwt-signing-secret-at-least-32-chars',
       META_APP_ID: 'app_1',
       META_APP_SECRET: 'sec_1',
       META_SYSTEM_USER_TOKEN: 'tok_1',
       META_AD_ACCOUNT_ID: 'act_123',
     });
     expect(cfg.MODE).toBe('live');
+    expect(cfg.AUTH_ALLOW_STATIC_API_TOKEN).toBe('false');
   });
 });

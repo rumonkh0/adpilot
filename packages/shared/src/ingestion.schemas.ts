@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { ConsentConfigSchema } from './advanced.schemas';
-import { CurrencyCodeSchema, IsoDateSchema, PlatformSchema } from './schemas';
+import {
+  CurrencyCodeSchema,
+  IsoDateSchema,
+  OrderStatusSchema,
+  PlatformSchema,
+} from './schemas';
 
 export const NonNegativeMicrosStringSchema = z
   .string()
@@ -27,10 +32,29 @@ export const ForwardConversionsConfigSchema = z.object({
 });
 export type ForwardConversionsConfig = z.infer<typeof ForwardConversionsConfigSchema>;
 
+export const IngestOrderLineItemSchema = z.object({
+  sku: z.string().min(1).max(128),
+  name: z.string().min(1).max(200),
+  quantity: z.number().int().min(1).max(10000),
+  unitPriceMicros: NonNegativeMicrosStringSchema,
+  unitCogsMicros: NonNegativeMicrosStringSchema.optional(),
+  discountMicros: NonNegativeMicrosStringSchema.optional(),
+});
+export type IngestOrderLineItem = z.infer<typeof IngestOrderLineItemSchema>;
+
 export const IngestOrderItemSchema = z.object({
   externalId: z.string().min(1).max(128),
   orderedAt: z.string().datetime({ offset: true }),
+  status: OrderStatusSchema.optional(),
   revenueMicros: NonNegativeMicrosStringSchema,
+  grossRevenueMicros: NonNegativeMicrosStringSchema.optional(),
+  discountMicros: NonNegativeMicrosStringSchema.optional(),
+  shippingChargedMicros: NonNegativeMicrosStringSchema.optional(),
+  taxMicros: NonNegativeMicrosStringSchema.optional(),
+  refundedMicros: NonNegativeMicrosStringSchema.optional(),
+  cogsMicros: NonNegativeMicrosStringSchema.optional(),
+  shippingCostMicros: NonNegativeMicrosStringSchema.optional(),
+  paymentFeeMicros: NonNegativeMicrosStringSchema.optional(),
   currency: CurrencyCodeSchema,
   customerExternalId: z.string().min(1).max(128).optional(),
   email: z.string().min(3).max(320).optional(),
@@ -45,6 +69,7 @@ export const IngestOrderItemSchema = z.object({
   gclid: z.string().max(255).optional(),
   fbclid: z.string().max(255).optional(),
   landingPage: z.string().max(500).optional(),
+  items: z.array(IngestOrderLineItemSchema).max(100).optional(),
   touchpoints: z.array(TouchpointInputSchema).max(50).optional(),
 });
 export type IngestOrderItem = z.infer<typeof IngestOrderItemSchema>;
@@ -141,3 +166,60 @@ export const WebsiteLeadsListResponseSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 export type WebsiteLeadsListResponse = z.infer<typeof WebsiteLeadsListResponseSchema>;
+
+// ─── Order Lifecycle & SKU COGS Catalog Schemas (Phase 3) ───
+
+export const UpdateOrderStatusRequestSchema = z.object({
+  status: OrderStatusSchema,
+  refundedMicros: NonNegativeMicrosStringSchema.optional(),
+  reason: z.string().max(500).optional(),
+});
+export type UpdateOrderStatusRequest = z.infer<typeof UpdateOrderStatusRequestSchema>;
+
+export const UpdateOrderStatusResponseSchema = z.object({
+  externalId: z.string(),
+  status: OrderStatusSchema,
+  revenueMicros: NonNegativeMicrosStringSchema,
+  refundedMicros: NonNegativeMicrosStringSchema,
+  grossProfitMicros: z.string().regex(/^-?\d+$/),
+});
+export type UpdateOrderStatusResponse = z.infer<typeof UpdateOrderStatusResponseSchema>;
+
+export const ProductCogsItemSchema = z.object({
+  sku: z.string().min(1).max(128),
+  name: z.string().min(1).max(200),
+  currency: CurrencyCodeSchema.default('USD'),
+  priceMicros: NonNegativeMicrosStringSchema,
+  unitCogsMicros: NonNegativeMicrosStringSchema,
+  isActive: z.boolean().default(true),
+});
+export type ProductCogsItem = z.infer<typeof ProductCogsItemSchema>;
+
+export const ProductDtoSchema = z.object({
+  id: z.string().uuid(),
+  sku: z.string(),
+  name: z.string(),
+  currency: CurrencyCodeSchema,
+  priceMicros: NonNegativeMicrosStringSchema,
+  unitCogsMicros: NonNegativeMicrosStringSchema,
+  isActive: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ProductDto = z.infer<typeof ProductDtoSchema>;
+
+export const UpsertProductsCogsRequestSchema = z.object({
+  products: z.array(ProductCogsItemSchema).min(1).max(500),
+});
+export type UpsertProductsCogsRequest = z.infer<typeof UpsertProductsCogsRequestSchema>;
+
+export const UpsertProductsCogsResponseSchema = z.object({
+  upserted: z.number().int(),
+  products: z.array(ProductDtoSchema),
+});
+export type UpsertProductsCogsResponse = z.infer<typeof UpsertProductsCogsResponseSchema>;
+
+export const ProductsListResponseSchema = z.object({
+  data: z.array(ProductDtoSchema),
+});
+export type ProductsListResponse = z.infer<typeof ProductsListResponseSchema>;
