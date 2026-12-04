@@ -173,5 +173,117 @@ describe('Official GA4 Data API v1beta & Google Search Console API v3 Contract T
     await expect(authClient.fetchSearchAnalytics('2026-11-01', '2026-11-30')).rejects.toThrow(
       AuthError,
     );
+
+    const gscCheckOk = await client.checkConnection();
+    expect(gscCheckOk.ok).toBe(true);
+    expect(gscCheckOk.status).toBe('HEALTHY');
+  });
+
+  it('Ga4DataClient supports checkConnection, fetchTrafficAcquisition, and fetchLandingPages with BigInt micros revenue', async () => {
+    const fakeHttp: PlatformHttpClient = {
+      async request(req) {
+        if (req.url.includes('oauth2.googleapis.com/token')) {
+          return jsonResp({ access_token: 'ga4-tok', expires_in: 3600 });
+        }
+        const body = typeof req.body === 'string' ? (JSON.parse(req.body) as Record<string, unknown>) : {};
+        const dims = Array.isArray(body['dimensions'])
+          ? (body['dimensions'] as Array<{ name: string }>).map((d) => d.name)
+          : [];
+
+        if (dims.length === 0) {
+          return jsonResp({ rows: [{ metricValues: [{ value: '12' }] }] });
+        }
+
+        if (dims.includes('sessionDefaultChannelGroup')) {
+          return jsonResp({
+            metadata: { currencyCode: 'BDT' },
+            rows: [
+              {
+                dimensionValues: [
+                  { value: '20261130' },
+                  { value: 'google' },
+                  { value: 'cpc' },
+                  { value: 'Brand Search' },
+                  { value: 'Paid Search' },
+                  { value: 'mobile' },
+                ],
+                metricValues: [
+                  { value: '450' },
+                  { value: '390' },
+                  { value: '210' },
+                  { value: '315' },
+                  { value: '0.30' },
+                  { value: '162.45' },
+                  { value: '1980' },
+                  { value: '18' },
+                  { value: '145250.50' },
+                ],
+              },
+            ],
+          });
+        }
+
+        return jsonResp({
+          metadata: { currencyCode: 'BDT' },
+          rows: [
+            {
+              dimensionValues: [
+                { value: '20261130' },
+                { value: '/laptops/asus-vivobook-15' },
+                { value: 'google / cpc' },
+                { value: 'mobile' },
+              ],
+              metricValues: [
+                { value: '240' },
+                { value: '210' },
+                { value: '175' },
+                { value: '0.2708' },
+                { value: '184.20' },
+                { value: '11' },
+                { value: '88000.00' },
+              ],
+            },
+          ],
+        });
+      },
+    };
+
+    const client = new Ga4DataClient({
+      credentials: {
+        clientId: 'cid',
+        clientSecret: 'csec',
+        refreshToken: 'ga4-ref',
+        propertyId: '334455667',
+      },
+      mode: 'SANDBOX',
+      httpClient: fakeHttp,
+    });
+
+    const diag = await client.checkConnection();
+    expect(diag.ok).toBe(true);
+    expect(diag.status).toBe('HEALTHY');
+
+    const traffic = await client.fetchTrafficAcquisition('2026-11-01', '2026-11-30');
+    expect(traffic).toHaveLength(1);
+    expect(traffic[0]).toMatchObject({
+      date: '2026-11-30',
+      sessionSource: 'google',
+      sessionMedium: 'cpc',
+      defaultChannelGroup: 'Paid Search',
+      sessions: 450,
+      engagedSessions: 315,
+      purchaseRevenueMicros: '145250500000',
+      currency: 'BDT',
+    });
+
+    const pages = await client.fetchLandingPages('2026-11-01', '2026-11-30');
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({
+      date: '2026-11-30',
+      landingPage: '/laptops/asus-vivobook-15',
+      sessions: 240,
+      purchaseRevenueMicros: '88000000000',
+      currency: 'BDT',
+    });
   });
 });

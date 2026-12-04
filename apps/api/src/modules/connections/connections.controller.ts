@@ -4,9 +4,14 @@ import {
   ConnectionItem,
   ConnectionsListResponse,
   CreateConnectionRequestSchema,
+  MarketingConnectionDiagnostic,
+  MarketingIntegrationItem,
+  MarketingIntegrationsListResponse,
+  MarketingProviderSchema,
   PlatformSchema,
   TestConnectionRequestSchema,
   UpdateConnectionRequestSchema,
+  UpsertMarketingIntegrationRequestSchema,
 } from '@adpilot/shared';
 import {
   Body,
@@ -17,6 +22,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import {
@@ -54,6 +60,37 @@ export class ConnectionsController {
   ): Promise<ConnectionItem> {
     const parsed = CreateConnectionRequestSchema.parse(body);
     return this.connectionsService.createConnection(parsed, ctx);
+  }
+
+  @Get('marketing')
+  @ApiOperation({ summary: 'List GA4 and Search Console integration configurations (secrets omitted)' })
+  @ApiOkResponse({ description: 'Marketing integrations list.' })
+  async listMarketing(): Promise<MarketingIntegrationsListResponse> {
+    return this.connectionsService.listMarketingIntegrations();
+  }
+
+  @Put('marketing/:provider')
+  @ApiOperation({ summary: 'Save GA4 or GSC property ID, mode, and encrypted OAuth credentials' })
+  @ApiOkResponse({ description: 'Updated marketing integration.' })
+  async upsertMarketing(
+    @Param('provider') rawProvider: string,
+    @Body() body: unknown,
+    @ReqContext() ctx: RequestContext,
+  ): Promise<MarketingIntegrationItem> {
+    const provider = MarketingProviderSchema.parse(rawProvider.toUpperCase());
+    const parsed = UpsertMarketingIntegrationRequestSchema.parse(body);
+    return this.connectionsService.upsertMarketingIntegration(provider, parsed, ctx);
+  }
+
+  @Post('marketing/:provider/test')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Test GA4 or GSC OAuth2 connectivity and property permissions' })
+  @ApiOkResponse({ description: 'Marketing integration diagnostic report.' })
+  async testMarketing(
+    @Param('provider') rawProvider: string,
+  ): Promise<MarketingConnectionDiagnostic> {
+    const provider = MarketingProviderSchema.parse(rawProvider.toUpperCase());
+    return this.connectionsService.testMarketingIntegration(provider);
   }
 
   @Patch(':id')

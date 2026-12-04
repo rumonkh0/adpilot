@@ -8,16 +8,28 @@ import {
   GoogleCredentialsInput,
   GoogleCredentialsInputSchema,
   HealthConnectionsResponse,
+  MarketingConnectionDiagnostic,
+  MarketingIntegrationItem,
+  MarketingIntegrationsListResponse,
+  MarketingOAuthCredentials,
+  MarketingOAuthCredentialsSchema,
+  MarketingProvider,
   MetaCredentialsInput,
   MetaCredentialsInputSchema,
   Platform,
   TestConnectionRequest,
   UpdateConnectionRequest,
+  UpsertMarketingIntegrationRequest,
 } from '@adpilot/shared';
-import { Injectable } from '@nestjs/common';
-import { Connection } from '@prisma/client';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Connection, MarketingIntegration } from '@prisma/client';
 import { z } from 'zod';
 import { AdapterFactory, PlatformCredentialsOverride } from '../../adapters/adapter.factory';
+import {
+  MARKETING_SOURCE_FACTORY,
+  MarketingSourceFactory,
+} from '../../adapters/google-marketing/marketing-sources';
+import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import {
   ConnectionUnavailableError,
   NotFoundError,
@@ -85,6 +97,10 @@ export class ConnectionsService {
     private readonly tokenVault: TokenVaultService,
     private readonly adapterFactory: AdapterFactory,
     private readonly auditService: AuditService,
+    @Optional() @Inject(APP_ENV_CONFIG) private readonly envConfig?: AppEnvConfig,
+    @Optional()
+    @Inject(MARKETING_SOURCE_FACTORY)
+    private readonly marketingSources?: MarketingSourceFactory,
   ) {}
 
   private validatePlatformCredentials(
@@ -402,6 +418,289 @@ export class ConnectionsService {
     return {
       overall,
       connections: diagnostics,
+    };
+  }
+
+  // ─── Marketing Integrations (GA4 & Search Console) ───
+
+  private mapMarketingIntegration(row: MarketingIntegration): MarketingIntegrationItem {
+    return {
+      id: row.id,
+      provider: row.provider,
+      label: row.label,
+      mode: row.mode,
+      status: row.status,
+      externalPropertyId: row.externalPropertyId,
+      hasCredentials: Boolean(row.encryptedCredentials),
+      grantedScopes: extractScopes(row.grantedScopes),
+      lastCheckedAt: row.lastCheckedAt ? row.lastCheckedAt.toISOString() : null,
+      lastSyncedAt: row.lastSyncedAt ? row.lastSyncedAt.toISOString() : null,
+      lastError: row.lastError,
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  private async ensureDefaultMarketingIntegrations(): Promise<MarketingIntegration[]> {
+    const existing = await this.repo.listMarketingIntegrations();
+    const byProvider = new Set(existing.map((r) => r.provider));
+    const defaultMode: DbMode =
+      this.envConfig?.MODE === 'live'
+        ? 'LIVE'
+        : this.envConfig?.MODE === 'sandbox'
+          ? 'SANDBOX'
+          : 'DEMO';
+
+    if (!byProvider.has('GA4')) {
+      await this.repo.upsertMarketingIntegration({
+        provider: 'GA4',
+        label: 'Google Analytics 4',
+        mode: defaultMode,
+        status: defaultMode === 'DEMO' ? 'HEALTHY' : 'PENDING',
+        externalPropertyId:
+          this.envConfig?.GA4_PROPERTY_ID ?? (defaultMode === 'DEMO' ? '334455667' : null),
+        grantedScopes:
+          defaultMode === 'DEMO' ? ['https://www.googleapis.com/auth/analytics.readonly'] : null,
+      });
+    }
+
+    if (!byProvider.has('GSC')) {
+      await this.repo.upsertMarketingIntegration({
+        provider: 'GSC',
+        label: 'Google Search Console',
+        mode: defaultMode,
+        status: defaultMode === 'DEMO' ? 'HEALTHY' : 'PENDING',
+        externalPropertyId:
+          this.envConfig?.GSC_SITE_URL ??
+          (defaultMode === 'DEMO' ? 'https://www.globalbrand.com.bd/' : null),
+        grantedScopes:
+          defaultMode === 'DEMO' ? ['https://www.googleapis.com/auth/webmasters.readonly'] : null,
+      });
+    }
+
+    return this.repo.listMarketingIntegrations();
+  }
+
+  async listMarketingIntegrations(): Promise<MarketingIntegrationsListResponse> {
+    const rows = await this.ensureDefaultMarketingIntegrations();
+    return {
+      data: rows.map((r) => this.mapMarketingIntegration(r)),
+    };
+  }
+
+  async upsertMarketingIntegration(
+    provider: MarketingProvider,
+    body: UpsertMarketingIntegrationRequest,
+    ctx: RequestContext,
+  ): Promise<MarketingIntegrationItem> {
+    const existing = await this.repo.findMarketingIntegration(provider);
+    const defaultLabel =
+      provider === 'GA4' ? 'Google Analytics 4' : 'Google Search Console';
+    const nextMode: DbMode =
+      body.mode ??
+      (existing?.mode as DbMode | undefined) ??
+      (this.envConfig?.MODE.toUpperCase() as DbMode | undefined) ??
+      'DEMO';
+    const nextProperty =
+      body.externalPropertyId ?? existing?.externalPropertyId ?? null;
+
+    let encryptedCredentials: string | null | undefined = undefined;
+    if (body.credentials) {
+      const validated = MarketingOAuthCredentialsSchema.parse(body.credentials);
+      encryptedCredentials = this.tokenVault.encryptJson(validated).encryptedCredentials;
+    }
+
+    const nextStatus =
+      nextMode === 'DEMO'
+        ? 'HEALTHY'
+        : existing?.status === 'HEALTHY' && !body.credentials
+          ? 'HEALTHY'
+          : 'PENDING';
+
+    const saved = await this.repo.upsertMarketingIntegration({
+      provider,
+      label: body.label ?? existing?.label ?? defaultLabel,
+      mode: nextMode,
+      status: nextStatus,
+      externalPropertyId: nextProperty,
+      encryptedCredentials,
+    });
+
+    const mapped = this.mapMarketingIntegration(saved);
+    await this.auditService.record({
+      requestId: ctx.requestId,
+      actor: ctx.actor,
+      actorUserId: ctx.actorUserId ?? null,
+      action: 'marketing_integration.upsert',
+      entityType: 'MARKETING_INTEGRATION',
+      entityId: saved.id,
+      platform: 'GOOGLE',
+      mode: saved.mode as DbMode,
+      outcome: 'SUCCESS',
+      after: {
+        provider: mapped.provider,
+        label: mapped.label,
+        mode: mapped.mode,
+        externalPropertyId: mapped.externalPropertyId,
+        hasCredentials: mapped.hasCredentials,
+      },
+    });
+
+    return mapped;
+  }
+
+  async resolveMarketingConfig(provider: MarketingProvider): Promise<{
+    mode: DbMode;
+    externalPropertyId: string | null;
+    credentials: MarketingOAuthCredentials | null;
+  }> {
+    const row = await this.repo.findMarketingIntegration(provider);
+    const mode: DbMode =
+      (row?.mode as DbMode | undefined) ??
+      (this.envConfig?.MODE.toUpperCase() as DbMode | undefined) ??
+      'DEMO';
+
+    const externalPropertyId =
+      row?.externalPropertyId ??
+      (provider === 'GA4' ? this.envConfig?.GA4_PROPERTY_ID : this.envConfig?.GSC_SITE_URL) ??
+      null;
+
+    if (row?.encryptedCredentials) {
+      const decrypted = this.tokenVault.decryptJson<Record<string, unknown>>(
+        row.encryptedCredentials,
+      );
+      const parsed = MarketingOAuthCredentialsSchema.safeParse(decrypted);
+      if (!parsed.success) {
+        throw new ConnectionUnavailableError(
+          `Stored OAuth credentials for ${provider} integration are invalid or corrupted.`,
+        );
+      }
+      return { mode, externalPropertyId, credentials: parsed.data };
+    }
+
+    const clientId =
+      (provider === 'GA4' ? this.envConfig?.GA4_CLIENT_ID : undefined) ??
+      this.envConfig?.GOOGLE_ADS_CLIENT_ID;
+    const clientSecret =
+      (provider === 'GA4' ? this.envConfig?.GA4_CLIENT_SECRET : undefined) ??
+      this.envConfig?.GOOGLE_ADS_CLIENT_SECRET;
+    const refreshToken =
+      (provider === 'GA4'
+        ? this.envConfig?.GA4_REFRESH_TOKEN
+        : this.envConfig?.GSC_REFRESH_TOKEN) ?? this.envConfig?.GOOGLE_ADS_REFRESH_TOKEN;
+
+    const credentials =
+      clientId && clientSecret && refreshToken
+        ? { clientId, clientSecret, refreshToken }
+        : null;
+
+    return { mode, externalPropertyId, credentials };
+  }
+
+  async testMarketingIntegration(
+    provider: MarketingProvider,
+  ): Promise<MarketingConnectionDiagnostic> {
+    await this.ensureDefaultMarketingIntegrations();
+    const resolved = await this.resolveMarketingConfig(provider);
+    const now = new Date();
+
+    if (resolved.mode === 'DEMO') {
+      const scopes =
+        provider === 'GA4'
+          ? ['https://www.googleapis.com/auth/analytics.readonly']
+          : ['https://www.googleapis.com/auth/webmasters.readonly'];
+      const propId =
+        resolved.externalPropertyId ??
+        (provider === 'GA4' ? '334455667' : 'https://www.globalbrand.com.bd/');
+
+      await this.repo.updateMarketingIntegrationDiagnostics(provider, {
+        status: 'HEALTHY',
+        grantedScopes: scopes,
+        lastCheckedAt: now,
+        lastError: null,
+      });
+
+      return {
+        provider,
+        ok: true,
+        mode: 'DEMO',
+        status: 'HEALTHY',
+        externalPropertyId: propId,
+        grantedScopes: scopes,
+        tokenExpiresAt: null,
+        checkedAt: now.toISOString(),
+        lastError: null,
+        whatToFix: [],
+      };
+    }
+
+    if (!resolved.externalPropertyId || !resolved.credentials || !this.marketingSources) {
+      const missingErr =
+        provider === 'GA4'
+          ? 'Missing GA4 Property ID or OAuth2 credentials (Client ID, Client Secret, Refresh Token).'
+          : 'Missing Search Console Site URL or OAuth2 credentials.';
+      await this.repo.updateMarketingIntegrationDiagnostics(provider, {
+        status: 'FAILED',
+        grantedScopes: [],
+        lastCheckedAt: now,
+        lastError: missingErr,
+      });
+      return {
+        provider,
+        ok: false,
+        mode: resolved.mode,
+        status: 'FAILED',
+        externalPropertyId: resolved.externalPropertyId,
+        grantedScopes: [],
+        tokenExpiresAt: null,
+        checkedAt: now.toISOString(),
+        lastError: missingErr,
+        whatToFix: [
+          provider === 'GA4'
+            ? 'Configure GA4 Property ID and Google OAuth credentials with analytics.readonly scope.'
+            : 'Configure Search Console Site URL and Google OAuth credentials with webmasters.readonly scope.',
+        ],
+      };
+    }
+
+    const report =
+      provider === 'GA4'
+        ? await this.marketingSources
+            .createGa4Source(
+              {
+                ...resolved.credentials,
+                propertyId: resolved.externalPropertyId,
+              },
+              resolved.mode,
+            )
+            .checkConnection(resolved.externalPropertyId)
+        : await this.marketingSources
+            .createGscSource(
+              {
+                ...resolved.credentials,
+                siteUrl: resolved.externalPropertyId,
+              },
+              resolved.mode,
+            )
+            .checkConnection(resolved.externalPropertyId);
+
+    await this.repo.updateMarketingIntegrationDiagnostics(provider, {
+      status: report.status,
+      grantedScopes: report.grantedScopes,
+      lastCheckedAt: now,
+      lastError: report.lastError,
+    });
+
+    return {
+      provider,
+      ok: report.ok,
+      mode: resolved.mode,
+      status: report.status,
+      externalPropertyId: report.externalPropertyId,
+      grantedScopes: report.grantedScopes,
+      tokenExpiresAt: report.tokenExpiresAt,
+      checkedAt: now.toISOString(),
+      lastError: report.lastError,
+      whatToFix: report.whatToFix,
     };
   }
 }

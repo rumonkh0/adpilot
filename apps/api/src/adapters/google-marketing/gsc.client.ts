@@ -1,4 +1,5 @@
 import { DbMode, SeoKeywordInputRow } from '@adpilot/shared';
+import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
 import {
   AuthError,
   PermissionError,
@@ -16,6 +17,7 @@ import {
 } from '../../common/resilience/http-client';
 import { TokenBucketRateLimiter } from '../../common/resilience/rate-limiter';
 import { RetryOptions, withRetry } from '../../common/resilience/retry';
+import { MarketingCheckResult } from './marketing-sources';
 
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GSC_API_BASE = 'https://searchconsole.googleapis.com/webmasters/v3';
@@ -129,6 +131,43 @@ export class SearchConsoleClient {
       throw new TransientError(`Search Console upstream error (${response.status}): ${message}`);
     }
     throw new PlatformValidationError(`Search Console rejected request: ${message}`);
+  }
+
+  /**
+   * Probes Search Console connectivity with a 1-row query for yesterday.
+   */
+  async checkConnection(siteUrlOverride?: string): Promise<MarketingCheckResult> {
+    const targetSite = siteUrlOverride ?? this.credentials.siteUrl;
+    const yesterday = addDaysUtc(formatIsoDateUtc(new Date()), -1);
+    try {
+      await this.fetchSearchAnalytics(yesterday, yesterday, targetSite, 1);
+      return {
+        ok: true,
+        status: 'HEALTHY',
+        externalPropertyId: targetSite,
+        grantedScopes: ['https://www.googleapis.com/auth/webmasters.readonly'],
+        tokenExpiresAt:
+          this.tokenExpiresAtMs > 0 ? new Date(this.tokenExpiresAtMs).toISOString() : null,
+        lastError: null,
+        whatToFix: [],
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isAuth = err instanceof AuthError;
+      return {
+        ok: false,
+        status: isAuth ? 'EXPIRED' : 'FAILED',
+        externalPropertyId: targetSite,
+        grantedScopes: [],
+        tokenExpiresAt: null,
+        lastError: msg,
+        whatToFix: [
+          isAuth
+            ? 'Regenerate OAuth2 refresh token with webmasters.readonly scope.'
+            : `Ensure the Google user is verified owner/full user for ${targetSite} in Search Console.`,
+        ],
+      };
+    }
   }
 
   /**

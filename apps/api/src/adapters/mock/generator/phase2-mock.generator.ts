@@ -1,4 +1,9 @@
-import { FunnelStepInputRow, SeoKeywordInputRow } from '@adpilot/shared';
+import {
+  FunnelStepInputRow,
+  Ga4LandingPageInputRow,
+  Ga4TrafficInputRow,
+  SeoKeywordInputRow,
+} from '@adpilot/shared';
 import { enumerateDatesUtc } from '../../../common/dates/date.utils';
 
 function mulberry32(seed: number): () => number {
@@ -98,6 +103,248 @@ export function generateDemoSeoKeywords(
         clicks,
         impressions,
         position,
+      });
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * Generates deterministic GA4 traffic acquisition rows correlated with Google & Meta campaigns
+ * plus organic/direct channels across desktop & mobile.
+ */
+export function generateDemoGa4Traffic(
+  from: string,
+  to: string,
+  campaigns: ReadonlyArray<{ name: string; platform: string }> = [],
+  seed = 20261203,
+): Ga4TrafficInputRow[] {
+  const rand = mulberry32(seed);
+  const dates = enumerateDatesUtc(from, to);
+  const rows: Ga4TrafficInputRow[] = [];
+  const propertyId = '334455667';
+
+  const googleCampaign =
+    campaigns.find((c) => c.platform === 'GOOGLE')?.name ?? 'Brand - Search';
+  const metaCampaign =
+    campaigns.find((c) => c.platform === 'META')?.name ?? 'Prospecting - Video';
+
+  const cohorts = [
+    {
+      source: 'google',
+      medium: 'cpc',
+      campaign: googleCampaign,
+      channelGroup: 'Paid Search',
+      device: 'desktop',
+      baseSessions: 310,
+      engRate: 0.72,
+      bounceRate: 0.28,
+      duration: 195,
+      convRate: 0.048,
+      aovUsd: 68,
+    },
+    {
+      source: 'google',
+      medium: 'cpc',
+      campaign: googleCampaign,
+      channelGroup: 'Paid Search',
+      device: 'mobile',
+      baseSessions: 420,
+      engRate: 0.64,
+      bounceRate: 0.36,
+      duration: 148,
+      convRate: 0.034,
+      aovUsd: 58,
+    },
+    {
+      source: 'meta',
+      medium: 'paid_social',
+      campaign: metaCampaign,
+      channelGroup: 'Paid Social',
+      device: 'mobile',
+      baseSessions: 560,
+      engRate: 0.54,
+      bounceRate: 0.46,
+      duration: 112,
+      convRate: 0.022,
+      aovUsd: 52,
+    },
+    {
+      source: 'meta',
+      medium: 'paid_social',
+      campaign: metaCampaign,
+      channelGroup: 'Paid Social',
+      device: 'desktop',
+      baseSessions: 170,
+      engRate: 0.61,
+      bounceRate: 0.39,
+      duration: 142,
+      convRate: 0.029,
+      aovUsd: 62,
+    },
+    {
+      source: 'google',
+      medium: 'organic',
+      campaign: '(organic)',
+      channelGroup: 'Organic Search',
+      device: 'desktop',
+      baseSessions: 290,
+      engRate: 0.69,
+      bounceRate: 0.31,
+      duration: 184,
+      convRate: 0.038,
+      aovUsd: 64,
+    },
+    {
+      source: '(direct)',
+      medium: '(none)',
+      campaign: '(direct)',
+      channelGroup: 'Direct',
+      device: 'desktop',
+      baseSessions: 165,
+      engRate: 0.66,
+      bounceRate: 0.34,
+      duration: 160,
+      convRate: 0.041,
+      aovUsd: 72,
+    },
+  ];
+
+  for (const date of dates) {
+    for (const c of cohorts) {
+      const jitter = 0.85 + rand() * 0.3;
+      const sessions = Math.max(10, Math.round(c.baseSessions * jitter));
+      const totalUsers = Math.max(sessions - Math.round(sessions * (0.08 + rand() * 0.08)), 1);
+      const newUsers = Math.round(totalUsers * (0.55 + rand() * 0.15));
+      const engagedSessions = Math.min(sessions, Math.round(sessions * c.engRate));
+      const bounceRate = Number(Math.min(0.95, Math.max(0.05, c.bounceRate + (rand() - 0.5) * 0.05)).toFixed(4));
+      const avgSessionDurationSec = Number((c.duration * (0.9 + rand() * 0.2)).toFixed(2));
+      const eventCount = Math.round(sessions * (4.2 + rand() * 2.1));
+      const conversions = Number((sessions * c.convRate * (0.85 + rand() * 0.3)).toFixed(4));
+      const revenueMicros = BigInt(Math.round(conversions * c.aovUsd * 1_000_000));
+
+      rows.push({
+        propertyId,
+        date,
+        sessionSource: c.source,
+        sessionMedium: c.medium,
+        sessionCampaignName: c.campaign,
+        defaultChannelGroup: c.channelGroup,
+        deviceCategory: c.device,
+        sessions,
+        totalUsers,
+        newUsers,
+        engagedSessions,
+        bounceRate,
+        avgSessionDurationSec,
+        eventCount,
+        conversions,
+        purchaseRevenueMicros: revenueMicros.toString(),
+        currency: 'USD',
+      });
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * Generates deterministic GA4 landing page rows matching globalbrand.com.bd storefront routes.
+ */
+export function generateDemoGa4LandingPages(
+  from: string,
+  to: string,
+  seed = 20261204,
+): Ga4LandingPageInputRow[] {
+  const rand = mulberry32(seed);
+  const dates = enumerateDatesUtc(from, to);
+  const rows: Ga4LandingPageInputRow[] = [];
+  const propertyId = '334455667';
+
+  const pages = [
+    {
+      landingPage: '/',
+      sourceMedium: 'google / organic',
+      device: 'desktop',
+      baseSessions: 260,
+      engRate: 0.68,
+      bounceRate: 0.32,
+      duration: 165,
+      convRate: 0.032,
+      aovUsd: 62,
+    },
+    {
+      landingPage: '/laptops/asus-vivobook-15',
+      sourceMedium: 'google / cpc',
+      device: 'desktop',
+      baseSessions: 210,
+      engRate: 0.74,
+      bounceRate: 0.26,
+      duration: 215,
+      convRate: 0.045,
+      aovUsd: 95,
+    },
+    {
+      landingPage: '/networking/tp-link-archer-ax55',
+      sourceMedium: 'google / cpc',
+      device: 'mobile',
+      baseSessions: 240,
+      engRate: 0.67,
+      bounceRate: 0.33,
+      duration: 154,
+      convRate: 0.039,
+      aovUsd: 54,
+    },
+    {
+      landingPage: '/monitors/lg-ultragear-27',
+      sourceMedium: 'meta / paid_social',
+      device: 'mobile',
+      baseSessions: 390,
+      engRate: 0.52,
+      bounceRate: 0.48,
+      duration: 108,
+      convRate: 0.019,
+      aovUsd: 78,
+    },
+    {
+      landingPage: '/components/msi-motherboards',
+      sourceMedium: '(direct) / (none)',
+      device: 'desktop',
+      baseSessions: 145,
+      engRate: 0.71,
+      bounceRate: 0.29,
+      duration: 192,
+      convRate: 0.042,
+      aovUsd: 88,
+    },
+  ];
+
+  for (const date of dates) {
+    for (const p of pages) {
+      const jitter = 0.85 + rand() * 0.3;
+      const sessions = Math.max(8, Math.round(p.baseSessions * jitter));
+      const totalUsers = Math.max(sessions - Math.round(sessions * 0.1), 1);
+      const engagedSessions = Math.min(sessions, Math.round(sessions * p.engRate));
+      const bounceRate = Number(Math.min(0.95, Math.max(0.05, p.bounceRate + (rand() - 0.5) * 0.04)).toFixed(4));
+      const avgSessionDurationSec = Number((p.duration * (0.9 + rand() * 0.2)).toFixed(2));
+      const conversions = Number((sessions * p.convRate * (0.85 + rand() * 0.3)).toFixed(4));
+      const revenueMicros = BigInt(Math.round(conversions * p.aovUsd * 1_000_000));
+
+      rows.push({
+        propertyId,
+        date,
+        landingPage: p.landingPage,
+        sessionSourceMedium: p.sourceMedium,
+        deviceCategory: p.device,
+        sessions,
+        totalUsers,
+        engagedSessions,
+        bounceRate,
+        avgSessionDurationSec,
+        conversions,
+        purchaseRevenueMicros: revenueMicros.toString(),
+        currency: 'USD',
       });
     }
   }

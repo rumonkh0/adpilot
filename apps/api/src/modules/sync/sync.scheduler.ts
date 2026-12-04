@@ -75,20 +75,20 @@ export class SyncScheduler {
       const ga4From = addDaysUtc(yesterday, -2); // 3-day rolling lookback
       const gscFrom = addDaysUtc(yesterday, -4); // 5-day rolling lookback for Search Console lag
 
-      if (this.phase2Service.canAutoSyncGa4()) {
+      if (await this.phase2Service.canAutoSyncGa4()) {
         try {
-          await this.phase2Service.syncFunnelFromGa4(
+          await this.phase2Service.syncFullFromGa4(
             { from: ga4From, to: yesterday },
             { requestId: randomUUID(), actor: 'system:scheduler' },
           );
         } catch (err) {
           this.logger.warn(
-            `Scheduled GA4 funnel sync failed: ${err instanceof Error ? err.message : String(err)}`,
+            `Scheduled GA4 sync failed: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
       }
 
-      if (this.phase2Service.canAutoSyncGsc()) {
+      if (await this.phase2Service.canAutoSyncGsc()) {
         try {
           await this.phase2Service.syncSeoFromGsc(
             { from: gscFrom, to: yesterday },

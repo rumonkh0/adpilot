@@ -2,9 +2,14 @@ import {
   ApiErrorResponseSchema,
   CreateDraftFromRecommendationResponseSchema,
   FunnelResponseSchema,
+  Ga4LandingPagesResponseSchema,
+  Ga4OverviewResponseSchema,
   IngestOrSyncCountResponseSchema,
+  MarketingConnectionDiagnosticSchema,
+  MarketingIntegrationsListResponseSchema,
   RecommendationsResponseSchema,
   SeoKeywordsResponseSchema,
+  SyncGa4FullResponseSchema,
 } from '@adpilot/shared';
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -66,11 +71,15 @@ describe('Phase 2/3 Endpoints: GA4 Funnel, Search Console SEO Overlap & AI Recom
 
     await prisma.funnelStepDaily.deleteMany({});
     await prisma.organicKeywordDaily.deleteMany({});
+    await prisma.ga4TrafficDaily.deleteMany({});
+    await prisma.ga4LandingPageDaily.deleteMany({});
   });
 
   afterAll(async () => {
     await prisma.funnelStepDaily.deleteMany({});
     await prisma.organicKeywordDaily.deleteMany({});
+    await prisma.ga4TrafficDaily.deleteMany({});
+    await prisma.ga4LandingPageDaily.deleteMany({});
     if (createdDraftIds.length > 0) {
       await prisma.draft.deleteMany({ where: { id: { in: createdDraftIds } } });
     }
@@ -198,5 +207,53 @@ describe('Phase 2/3 Endpoints: GA4 Funnel, Search Console SEO Overlap & AI Recom
       .set('Authorization', authHeader)
       .expect(400);
     expect(ApiErrorResponseSchema.parse(advisoryErr.body).code).toBe('VALIDATION_ERROR');
+  });
+
+  it('4. Syncs full GA4 traffic, landing pages, and marketing connection diagnostics idempotently', async () => {
+    const listRes = await request(app.getHttpServer())
+      .get('/api/v1/connections/marketing')
+      .set('Authorization', authHeader)
+      .expect(200);
+    const integrations = MarketingIntegrationsListResponseSchema.parse(listRes.body);
+    expect(integrations.data.some((i) => i.provider === 'GA4')).toBe(true);
+    expect(integrations.data.some((i) => i.provider === 'GSC')).toBe(true);
+
+    const testRes = await request(app.getHttpServer())
+      .post('/api/v1/connections/marketing/ga4/test')
+      .set('Authorization', authHeader)
+      .expect(200);
+    const diag = MarketingConnectionDiagnosticSchema.parse(testRes.body);
+    expect(diag.ok).toBe(true);
+    expect(diag.provider).toBe('GA4');
+
+    const fullSyncRes = await request(app.getHttpServer())
+      .post('/api/v1/analytics/ga4/sync')
+      .set('Authorization', authHeader)
+      .send({ from: dateFrom, to: dateTo })
+      .expect(200);
+    const synced = SyncGa4FullResponseSchema.parse(fullSyncRes.body);
+    expect(synced.source).toBe('DEMO_GENERATOR');
+    expect(synced.trafficRowsUpserted).toBeGreaterThan(0);
+    expect(synced.landingPageRowsUpserted).toBeGreaterThan(0);
+    expect(synced.funnelRowsUpserted).toBeGreaterThan(0);
+
+    const overviewRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/ga4/overview?from=${dateFrom}&to=${dateTo}&compareTo=previous`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    const overview = Ga4OverviewResponseSchema.parse(overviewRes.body);
+    expect(overview.totals.sessions).toBeGreaterThan(0);
+    expect(overview.totals.engagementRate).toBeGreaterThan(0);
+    expect(overview.byChannelGroup.length).toBeGreaterThan(0);
+    expect(overview.bySourceMedium.length).toBeGreaterThan(0);
+    expect(overview.byDevice.length).toBeGreaterThan(0);
+
+    const lpRes = await request(app.getHttpServer())
+      .get(`/api/v1/analytics/ga4/landing-pages?from=${dateFrom}&to=${dateTo}&limit=10`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    const lp = Ga4LandingPagesResponseSchema.parse(lpRes.body);
+    expect(lp.data.length).toBeGreaterThan(0);
+    expect(lp.data[0]?.sessions).toBeGreaterThan(0);
   });
 });

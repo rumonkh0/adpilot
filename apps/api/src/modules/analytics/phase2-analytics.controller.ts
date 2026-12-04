@@ -1,11 +1,17 @@
 import {
   FunnelQuerySchema,
   FunnelResponse,
+  Ga4LandingPagesQuerySchema,
+  Ga4LandingPagesResponse,
+  Ga4OverviewQuerySchema,
+  Ga4OverviewResponse,
   IngestFunnelStepsRequestSchema,
   IngestOrSyncCountResponse,
   IngestSeoKeywordsRequestSchema,
   SeoKeywordsQuerySchema,
   SeoKeywordsResponse,
+  SyncGa4FullRequestSchema,
+  SyncGa4FullResponse,
   SyncGa4FunnelRequestSchema,
   SyncGscRequestSchema,
 } from '@adpilot/shared';
@@ -56,6 +62,43 @@ export class Phase2AnalyticsController {
   ): Promise<IngestOrSyncCountResponse> {
     const parsed = SyncGa4FunnelRequestSchema.parse(body);
     return this.phase2Service.syncFunnelFromGa4(parsed, ctx);
+  }
+
+  @Post('ga4/sync')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Sync full GA4 traffic acquisition, landing pages, and conversion funnel from GA4 Data API v1beta (or DEMO generator)',
+  })
+  async syncGa4Full(
+    @Body() body: unknown,
+    @ReqContext() ctx: RequestContext,
+  ): Promise<SyncGa4FullResponse> {
+    const parsed = SyncGa4FullRequestSchema.parse(body);
+    return this.phase2Service.syncFullFromGa4(parsed, ctx);
+  }
+
+  @Get('ga4/overview')
+  @ApiOperation({
+    summary:
+      'Full GA4 traffic acquisition & engagement overview (sessions, users, engagement/bounce rate, duration, revenue, channel group, source/medium, device)',
+  })
+  @ApiOkResponse({ description: 'GA4 overview analytics.' })
+  async getGa4Overview(@Query() query: Record<string, unknown>): Promise<Ga4OverviewResponse> {
+    const parsed = Ga4OverviewQuerySchema.parse(query);
+    return this.phase2Service.getGa4Overview(parsed);
+  }
+
+  @Get('ga4/landing-pages')
+  @ApiOperation({
+    summary: 'GA4 landing page engagement & conversion breakdown with cursor pagination',
+  })
+  @ApiOkResponse({ description: 'GA4 landing pages list.' })
+  async getGa4LandingPages(
+    @Query() query: Record<string, unknown>,
+  ): Promise<Ga4LandingPagesResponse> {
+    const parsed = Ga4LandingPagesQuerySchema.parse(query);
+    return this.phase2Service.getGa4LandingPages(parsed);
   }
 
   @Get('seo/keywords')

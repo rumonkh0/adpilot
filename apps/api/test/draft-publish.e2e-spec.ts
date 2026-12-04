@@ -389,127 +389,154 @@ describe('Draft Publish Characterization (e2e)', () => {
     const validIncreasedBudget = ((initialBudget * 115n) / 100n).toString();
     const excessiveBudget = ((initialBudget * 160n) / 100n).toString();
 
-    // 1. Oversized BUDGET_CHANGE draft should be blocked on validate (maxChangePct = 20%)
-    const badBudgetCreate = await request(app.getHttpServer())
-      .post('/api/v1/drafts')
+    // Raise ACCOUNT maxDailyBudgetMicros high enough to test maxChangePct (±20%) on synced mock campaigns
+    const accPolicyRes = await request(app.getHttpServer())
+      .post('/api/v1/guardrails')
       .set('Authorization', authHeader)
       .send({
+        scope: 'ACCOUNT',
+        platform: 'GOOGLE',
         accountId: googleAccountId,
-        kind: 'BUDGET_CHANGE',
-        payload: {
-          campaignId: targetCampaign!.id,
-          dailyBudgetMicros: excessiveBudget,
-          currency: 'USD',
-        },
+        currency: 'USD',
+        maxDailyBudgetMicros: '500000000',
+        maxChangePct: 20,
+        requireApproval: true,
+        requireActivateConfirm: true,
+        enabled: true,
       })
       .expect(201);
-    const badBudgetDraft = DraftSummarySchema.parse(badBudgetCreate.body);
-    createdDraftIds.push(badBudgetDraft.id);
+    const accPolicy = GuardrailPolicyItemSchema.parse(accPolicyRes.body);
+    createdPolicyIds.push(accPolicy.id);
 
-    const badValRes = await request(app.getHttpServer())
-      .post(`/api/v1/drafts/${badBudgetDraft.id}/validate`)
-      .set('Authorization', authHeader)
-      .expect(422);
-    expect(ApiErrorResponseSchema.parse(badValRes.body).code).toBe('GUARDRAIL_BLOCKED');
+    try {
+      // 1. Oversized BUDGET_CHANGE draft should be blocked on validate (maxChangePct = 20%)
+      const badBudgetCreate = await request(app.getHttpServer())
+        .post('/api/v1/drafts')
+        .set('Authorization', authHeader)
+        .send({
+          accountId: googleAccountId,
+          kind: 'BUDGET_CHANGE',
+          payload: {
+            campaignId: targetCampaign!.id,
+            dailyBudgetMicros: excessiveBudget,
+            currency: 'USD',
+          },
+        })
+        .expect(201);
+      const badBudgetDraft = DraftSummarySchema.parse(badBudgetCreate.body);
+      createdDraftIds.push(badBudgetDraft.id);
 
-    // 2. Compliant +15% BUDGET_CHANGE draft validates, approves, publishes, and updates DB
-    const goodBudgetCreate = await request(app.getHttpServer())
-      .post('/api/v1/drafts')
-      .set('Authorization', authHeader)
-      .send({
-        accountId: googleAccountId,
-        kind: 'BUDGET_CHANGE',
-        payload: {
-          campaignId: targetCampaign!.id,
-          dailyBudgetMicros: validIncreasedBudget,
-          currency: 'USD',
-        },
-      })
-      .expect(201);
-    const goodBudgetDraft = DraftSummarySchema.parse(goodBudgetCreate.body);
-    createdDraftIds.push(goodBudgetDraft.id);
+      const badValRes = await request(app.getHttpServer())
+        .post(`/api/v1/drafts/${badBudgetDraft.id}/validate`)
+        .set('Authorization', authHeader)
+        .expect(422);
+      expect(ApiErrorResponseSchema.parse(badValRes.body).code).toBe('GUARDRAIL_BLOCKED');
 
-    const goodVal = DraftValidateResponseSchema.parse(
-      (
-        await request(app.getHttpServer())
-          .post(`/api/v1/drafts/${goodBudgetDraft.id}/validate`)
-          .set('Authorization', authHeader)
-          .expect(200)
-      ).body,
-    );
-    const goodApp = DraftDetailSchema.parse(
-      (
-        await request(app.getHttpServer())
-          .post(`/api/v1/drafts/${goodBudgetDraft.id}/approve`)
-          .set('Authorization', authHeader)
-          .send({ version: goodVal.version })
-          .expect(200)
-      ).body,
-    );
-    const goodPub = PublishDraftResponseSchema.parse(
-      (
-        await request(app.getHttpServer())
-          .post(`/api/v1/drafts/${goodBudgetDraft.id}/publish`)
-          .set('Authorization', authHeader)
-          .send({ version: goodApp.version })
-          .expect(200)
-      ).body,
-    );
-    expect(goodPub.status).toBe('PUBLISHED');
-    expect(goodPub.campaignId).toBe(targetCampaign!.id);
+      // 2. Compliant +15% BUDGET_CHANGE draft validates, approves, publishes, and updates DB
+      const goodBudgetCreate = await request(app.getHttpServer())
+        .post('/api/v1/drafts')
+        .set('Authorization', authHeader)
+        .send({
+          accountId: googleAccountId,
+          kind: 'BUDGET_CHANGE',
+          payload: {
+            campaignId: targetCampaign!.id,
+            dailyBudgetMicros: validIncreasedBudget,
+            currency: 'USD',
+          },
+        })
+        .expect(201);
+      const goodBudgetDraft = DraftSummarySchema.parse(goodBudgetCreate.body);
+      createdDraftIds.push(goodBudgetDraft.id);
 
-    const updatedCmp = await prisma.campaign.findUnique({ where: { id: targetCampaign!.id } });
-    expect(updatedCmp?.dailyBudgetMicros?.toString()).toBe(validIncreasedBudget);
+      const goodVal = DraftValidateResponseSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .post(`/api/v1/drafts/${goodBudgetDraft.id}/validate`)
+            .set('Authorization', authHeader)
+            .expect(200)
+        ).body,
+      );
+      const goodApp = DraftDetailSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .post(`/api/v1/drafts/${goodBudgetDraft.id}/approve`)
+            .set('Authorization', authHeader)
+            .send({ version: goodVal.version })
+            .expect(200)
+        ).body,
+      );
+      const goodPub = PublishDraftResponseSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .post(`/api/v1/drafts/${goodBudgetDraft.id}/publish`)
+            .set('Authorization', authHeader)
+            .send({ version: goodApp.version })
+            .expect(200)
+        ).body,
+      );
+      expect(goodPub.status).toBe('PUBLISHED');
+      expect(goodPub.campaignId).toBe(targetCampaign!.id);
 
-    // 3. STATUS_CHANGE ADD_NEGATIVE_KEYWORDS draft executes cleanly
-    const negDraftCreate = await request(app.getHttpServer())
-      .post('/api/v1/drafts')
-      .set('Authorization', authHeader)
-      .send({
-        accountId: googleAccountId,
-        kind: 'STATUS_CHANGE',
-        payload: {
-          campaignId: targetCampaign!.id,
-          action: 'ADD_NEGATIVE_KEYWORDS',
-          keywords: [{ text: `free ${runPrefix}`, matchType: 'PHRASE' }],
-          source: 'search_term_report',
-        },
-      })
-      .expect(201);
-    const negDraft = DraftSummarySchema.parse(negDraftCreate.body);
-    createdDraftIds.push(negDraft.id);
+      const updatedCmp = await prisma.campaign.findUnique({ where: { id: targetCampaign!.id } });
+      expect(updatedCmp?.dailyBudgetMicros?.toString()).toBe(validIncreasedBudget);
 
-    const negVal = DraftValidateResponseSchema.parse(
-      (
-        await request(app.getHttpServer())
-          .post(`/api/v1/drafts/${negDraft.id}/validate`)
-          .set('Authorization', authHeader)
-          .expect(200)
-      ).body,
-    );
-    const negApp = DraftDetailSchema.parse(
-      (
-        await request(app.getHttpServer())
-          .post(`/api/v1/drafts/${negDraft.id}/approve`)
-          .set('Authorization', authHeader)
-          .send({ version: negVal.version })
-          .expect(200)
-      ).body,
-    );
-    const negPub = PublishDraftResponseSchema.parse(
-      (
-        await request(app.getHttpServer())
-          .post(`/api/v1/drafts/${negDraft.id}/publish`)
-          .set('Authorization', authHeader)
-          .send({ version: negApp.version })
-          .expect(200)
-      ).body,
-    );
-    expect(negPub.status).toBe('PUBLISHED');
-    const savedNeg = await prisma.negativeKeyword.findFirst({
-      where: { campaignId: targetCampaign!.id, text: `free ${runPrefix}` },
-    });
-    expect(savedNeg).not.toBeNull();
+      // 3. STATUS_CHANGE ADD_NEGATIVE_KEYWORDS draft executes cleanly
+      const negDraftCreate = await request(app.getHttpServer())
+        .post('/api/v1/drafts')
+        .set('Authorization', authHeader)
+        .send({
+          accountId: googleAccountId,
+          kind: 'STATUS_CHANGE',
+          payload: {
+            campaignId: targetCampaign!.id,
+            action: 'ADD_NEGATIVE_KEYWORDS',
+            keywords: [{ text: `free ${runPrefix}`, matchType: 'PHRASE' }],
+            source: 'search_term_report',
+          },
+        })
+        .expect(201);
+      const negDraft = DraftSummarySchema.parse(negDraftCreate.body);
+      createdDraftIds.push(negDraft.id);
+
+      const negVal = DraftValidateResponseSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .post(`/api/v1/drafts/${negDraft.id}/validate`)
+            .set('Authorization', authHeader)
+            .expect(200)
+        ).body,
+      );
+      const negApp = DraftDetailSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .post(`/api/v1/drafts/${negDraft.id}/approve`)
+            .set('Authorization', authHeader)
+            .send({ version: negVal.version })
+            .expect(200)
+        ).body,
+      );
+      const negPub = PublishDraftResponseSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .post(`/api/v1/drafts/${negDraft.id}/publish`)
+            .set('Authorization', authHeader)
+            .send({ version: negApp.version })
+            .expect(200)
+        ).body,
+      );
+      expect(negPub.status).toBe('PUBLISHED');
+      const savedNeg = await prisma.negativeKeyword.findFirst({
+        where: { campaignId: targetCampaign!.id, text: `free ${runPrefix}` },
+      });
+      expect(savedNeg).not.toBeNull();
+    } finally {
+      await prisma.guardrailPolicy.deleteMany({ where: { id: accPolicy.id } });
+      await prisma.campaign.update({
+        where: { id: targetCampaign!.id },
+        data: { dailyBudgetMicros: initialBudget },
+      });
+    }
 
     // 4. Exchange rates GET/PUT
     const putFx = await request(app.getHttpServer())

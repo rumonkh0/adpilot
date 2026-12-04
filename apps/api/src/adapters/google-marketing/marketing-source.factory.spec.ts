@@ -37,9 +37,13 @@ describe('DefaultMarketingSourceFactory', () => {
     const factory = new DefaultMarketingSourceFactory();
 
     const funnel = factory.generateDemoFunnelSteps('2026-11-01', '2026-11-03');
+    const traffic = factory.generateDemoGa4Traffic('2026-11-01', '2026-11-03');
+    const landingPages = factory.generateDemoGa4LandingPages('2026-11-01', '2026-11-03');
     const seo = factory.generateDemoSeoKeywords('2026-11-01', '2026-11-03', ['buy laptop']);
 
     expect(funnel.length).toBeGreaterThan(0);
+    expect(traffic.length).toBeGreaterThan(0);
+    expect(landingPages.length).toBeGreaterThan(0);
     expect(seo.length).toBeGreaterThan(0);
   });
 });

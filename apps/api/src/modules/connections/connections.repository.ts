@@ -1,9 +1,11 @@
-import { ConnectionStatus, DbMode, Platform } from '@adpilot/shared';
+import { ConnectionStatus, DbMode, MarketingProvider, Platform } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
 import {
   AdAccount,
   Connection,
   ConnectionStatus as PrismaConnectionStatus,
+  MarketingIntegration,
+  MarketingProvider as PrismaMarketingProvider,
   Mode,
   Prisma,
   SyncRun,
@@ -142,6 +144,83 @@ export class ConnectionsRepository {
       include: {
         adAccounts: { orderBy: { externalId: 'asc' } },
         syncRuns: { take: 1, orderBy: { startedAt: 'desc' } },
+      },
+    });
+  }
+
+  // ─── Marketing Integrations (GA4 / GSC) ───
+
+  async listMarketingIntegrations(): Promise<MarketingIntegration[]> {
+    return this.prisma.marketingIntegration.findMany({
+      orderBy: { provider: 'asc' },
+    });
+  }
+
+  async findMarketingIntegration(provider: MarketingProvider): Promise<MarketingIntegration | null> {
+    return this.prisma.marketingIntegration.findUnique({
+      where: { provider: provider as PrismaMarketingProvider },
+    });
+  }
+
+  async upsertMarketingIntegration(input: {
+    provider: MarketingProvider;
+    label: string;
+    mode: DbMode;
+    status: ConnectionStatus;
+    externalPropertyId: string | null;
+    encryptedCredentials?: string | null;
+    grantedScopes?: string[] | null;
+  }): Promise<MarketingIntegration> {
+    return this.prisma.marketingIntegration.upsert({
+      where: { provider: input.provider as PrismaMarketingProvider },
+      update: {
+        label: input.label,
+        mode: input.mode as Mode,
+        status: input.status as PrismaConnectionStatus,
+        externalPropertyId: input.externalPropertyId,
+        ...(input.encryptedCredentials !== undefined
+          ? { encryptedCredentials: input.encryptedCredentials }
+          : {}),
+        ...(input.grantedScopes !== undefined
+          ? {
+              grantedScopes:
+                input.grantedScopes === null
+                  ? Prisma.JsonNull
+                  : (input.grantedScopes as unknown as Prisma.InputJsonValue),
+            }
+          : {}),
+      },
+      create: {
+        provider: input.provider as PrismaMarketingProvider,
+        label: input.label,
+        mode: input.mode as Mode,
+        status: input.status as PrismaConnectionStatus,
+        externalPropertyId: input.externalPropertyId,
+        encryptedCredentials: input.encryptedCredentials ?? null,
+        grantedScopes:
+          input.grantedScopes !== undefined && input.grantedScopes !== null
+            ? (input.grantedScopes as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
+      },
+    });
+  }
+
+  async updateMarketingIntegrationDiagnostics(
+    provider: MarketingProvider,
+    data: {
+      status: ConnectionStatus;
+      grantedScopes: string[];
+      lastCheckedAt: Date;
+      lastError: string | null;
+    },
+  ): Promise<MarketingIntegration> {
+    return this.prisma.marketingIntegration.update({
+      where: { provider: provider as PrismaMarketingProvider },
+      data: {
+        status: data.status as PrismaConnectionStatus,
+        grantedScopes: data.grantedScopes as unknown as Prisma.InputJsonValue,
+        lastCheckedAt: data.lastCheckedAt,
+        lastError: data.lastError,
       },
     });
   }

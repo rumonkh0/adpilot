@@ -3,10 +3,22 @@ import {
   FunnelQuery,
   FunnelStepInputRow,
   FunnelStepName,
+  Ga4LandingPageInputRow,
+  Ga4LandingPagesQuery,
+  Ga4OverviewQuery,
+  Ga4TrafficInputRow,
+  MarketingProvider,
+  parseMicros,
   SeoKeywordInputRow,
 } from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
-import { FunnelStepDaily, OrganicKeywordDaily, Prisma } from '@prisma/client';
+import {
+  FunnelStepDaily,
+  Ga4LandingPageDaily,
+  Ga4TrafficDaily,
+  OrganicKeywordDaily,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const STEP_ORDER_MAP: Readonly<Record<FunnelStepName, number>> = {
@@ -229,5 +241,188 @@ export class Phase2AnalyticsRepository {
     }
 
     return byText;
+  }
+
+  // ─── Full GA4 Traffic & Landing Pages ───
+
+  async listActiveCampaignNames(): Promise<Array<{ name: string; platform: string }>> {
+    const rows = await this.prisma.campaign.findMany({
+      where: { status: 'ACTIVE' },
+      select: { name: true, platform: true },
+      orderBy: { name: 'asc' },
+      take: 20,
+    });
+    return rows.map((r) => ({ name: r.name, platform: r.platform }));
+  }
+
+  async bulkUpsertGa4Traffic(rows: readonly Ga4TrafficInputRow[]): Promise<number> {
+    if (rows.length === 0) return 0;
+
+    const dedup = new Map<string, Ga4TrafficInputRow>();
+    for (const r of rows) {
+      const k = `${r.propertyId}|${r.date}|${r.sessionSource}|${r.sessionMedium}|${r.sessionCampaignName}|${r.deviceCategory}`;
+      dedup.set(k, r);
+    }
+    const uniqueRows = Array.from(dedup.values());
+    let total = 0;
+
+    for (const batch of chunkArray(uniqueRows, 500)) {
+      const values = batch.map((r) =>
+        Prisma.sql`(
+          ${randomUUID()},
+          ${r.propertyId},
+          ${new Date(`${r.date}T00:00:00.000Z`)}::date,
+          ${r.sessionSource},
+          ${r.sessionMedium},
+          ${r.sessionCampaignName},
+          ${r.defaultChannelGroup},
+          ${r.deviceCategory},
+          ${r.sessions},
+          ${r.totalUsers},
+          ${r.newUsers},
+          ${r.engagedSessions},
+          ${r.bounceRate}::numeric(6,4),
+          ${r.avgSessionDurationSec}::numeric(10,2),
+          ${r.eventCount},
+          ${r.conversions}::numeric(18,4),
+          ${parseMicros(r.purchaseRevenueMicros)}::int8,
+          ${r.currency},
+          now()
+        )`,
+      );
+
+      await this.prisma.$executeRaw`
+        INSERT INTO "ga4_traffic_daily" (
+          "id", "propertyId", "date", "sessionSource", "sessionMedium", "sessionCampaignName",
+          "defaultChannelGroup", "deviceCategory", "sessions", "totalUsers", "newUsers",
+          "engagedSessions", "bounceRate", "avgSessionDurationSec", "eventCount",
+          "conversions", "purchaseRevenueMicros", "currency", "syncedAt"
+        )
+        VALUES ${Prisma.join(values)}
+        ON CONFLICT ("propertyId", "date", "sessionSource", "sessionMedium", "sessionCampaignName", "deviceCategory")
+        DO UPDATE SET
+          "defaultChannelGroup" = EXCLUDED."defaultChannelGroup",
+          "sessions" = EXCLUDED."sessions",
+          "totalUsers" = EXCLUDED."totalUsers",
+          "newUsers" = EXCLUDED."newUsers",
+          "engagedSessions" = EXCLUDED."engagedSessions",
+          "bounceRate" = EXCLUDED."bounceRate",
+          "avgSessionDurationSec" = EXCLUDED."avgSessionDurationSec",
+          "eventCount" = EXCLUDED."eventCount",
+          "conversions" = EXCLUDED."conversions",
+          "purchaseRevenueMicros" = EXCLUDED."purchaseRevenueMicros",
+          "currency" = EXCLUDED."currency",
+          "syncedAt" = now()
+      `;
+      total += batch.length;
+    }
+
+    return total;
+  }
+
+  async bulkUpsertGa4LandingPages(rows: readonly Ga4LandingPageInputRow[]): Promise<number> {
+    if (rows.length === 0) return 0;
+
+    const dedup = new Map<string, Ga4LandingPageInputRow>();
+    for (const r of rows) {
+      const k = `${r.propertyId}|${r.date}|${r.landingPage}|${r.sessionSourceMedium}|${r.deviceCategory}`;
+      dedup.set(k, r);
+    }
+    const uniqueRows = Array.from(dedup.values());
+    let total = 0;
+
+    for (const batch of chunkArray(uniqueRows, 500)) {
+      const values = batch.map((r) =>
+        Prisma.sql`(
+          ${randomUUID()},
+          ${r.propertyId},
+          ${new Date(`${r.date}T00:00:00.000Z`)}::date,
+          ${r.landingPage},
+          ${r.sessionSourceMedium},
+          ${r.deviceCategory},
+          ${r.sessions},
+          ${r.totalUsers},
+          ${r.engagedSessions},
+          ${r.bounceRate}::numeric(6,4),
+          ${r.avgSessionDurationSec}::numeric(10,2),
+          ${r.conversions}::numeric(18,4),
+          ${parseMicros(r.purchaseRevenueMicros)}::int8,
+          ${r.currency},
+          now()
+        )`,
+      );
+
+      await this.prisma.$executeRaw`
+        INSERT INTO "ga4_landing_pages_daily" (
+          "id", "propertyId", "date", "landingPage", "sessionSourceMedium", "deviceCategory",
+          "sessions", "totalUsers", "engagedSessions", "bounceRate", "avgSessionDurationSec",
+          "conversions", "purchaseRevenueMicros", "currency", "syncedAt"
+        )
+        VALUES ${Prisma.join(values)}
+        ON CONFLICT ("propertyId", "date", "landingPage", "sessionSourceMedium", "deviceCategory")
+        DO UPDATE SET
+          "sessions" = EXCLUDED."sessions",
+          "totalUsers" = EXCLUDED."totalUsers",
+          "engagedSessions" = EXCLUDED."engagedSessions",
+          "bounceRate" = EXCLUDED."bounceRate",
+          "avgSessionDurationSec" = EXCLUDED."avgSessionDurationSec",
+          "conversions" = EXCLUDED."conversions",
+          "purchaseRevenueMicros" = EXCLUDED."purchaseRevenueMicros",
+          "currency" = EXCLUDED."currency",
+          "syncedAt" = now()
+      `;
+      total += batch.length;
+    }
+
+    return total;
+  }
+
+  async queryGa4Traffic(
+    from: string,
+    to: string,
+    filters?: Pick<Ga4OverviewQuery, 'channelGroup' | 'device'>,
+  ): Promise<Ga4TrafficDaily[]> {
+    return this.prisma.ga4TrafficDaily.findMany({
+      where: {
+        date: {
+          gte: new Date(`${from}T00:00:00.000Z`),
+          lte: new Date(`${to}T00:00:00.000Z`),
+        },
+        ...(filters?.channelGroup ? { defaultChannelGroup: filters.channelGroup } : {}),
+        ...(filters?.device ? { deviceCategory: filters.device.toLowerCase() } : {}),
+      },
+      orderBy: [{ date: 'asc' }, { sessions: 'desc' }],
+    });
+  }
+
+  async queryGa4LandingPages(query: Ga4LandingPagesQuery): Promise<Ga4LandingPageDaily[]> {
+    return this.prisma.ga4LandingPageDaily.findMany({
+      where: {
+        date: {
+          gte: new Date(`${query.from}T00:00:00.000Z`),
+          lte: new Date(`${query.to}T00:00:00.000Z`),
+        },
+        ...(query.device ? { deviceCategory: query.device.toLowerCase() } : {}),
+        ...(query.sourceMedium
+          ? { sessionSourceMedium: { contains: query.sourceMedium, mode: 'insensitive' } }
+          : {}),
+        ...(query.q
+          ? {
+              OR: [
+                { landingPage: { contains: query.q, mode: 'insensitive' } },
+                { sessionSourceMedium: { contains: query.q, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ sessions: 'desc' }, { date: 'desc' }],
+    });
+  }
+
+  async markMarketingIntegrationSynced(provider: MarketingProvider): Promise<void> {
+    await this.prisma.marketingIntegration.updateMany({
+      where: { provider },
+      data: { lastSyncedAt: new Date() },
+    });
   }
 }
