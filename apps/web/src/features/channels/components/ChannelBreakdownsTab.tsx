@@ -1,5 +1,5 @@
 import type { BreakdownQueryType, BreakdownResponse, Platform } from '@adpilot/shared';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { getPlatformConfig } from '@/core/config/platforms';
 import { useGlobalFilters } from '@/core/workspace';
 import { BreakdownBarChart, HeatmapChart, type BreakdownBarItem, type HeatmapCell } from '@/shared/charts';
@@ -27,6 +27,12 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
     cfg.supportedBreakdowns[0]?.type ?? 'device',
   );
   const [metric, setMetric] = useState<BreakdownMetric>('costMicros');
+
+  useEffect(() => {
+    if (!cfg.supportedBreakdowns.some((b) => b.type === type)) {
+      setType(cfg.supportedBreakdowns[0]?.type ?? 'device');
+    }
+  }, [cfg.supportedBreakdowns, type]);
 
   const query = useChannelBreakdown(platform, filters, type, metric);
   const data = query.data;

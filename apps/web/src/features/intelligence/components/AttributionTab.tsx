@@ -139,6 +139,27 @@ export function AttributionTab(): React.ReactElement {
           </span>
         ),
       },
+      {
+        id: 'breakEvenRoas',
+        header: 'Break-Even ROAS',
+        align: 'right',
+        cell: ({ row }) => {
+          const be = row.original.breakEvenRoas ?? null;
+          const roas = row.original.roas;
+          const below = be !== null && roas !== null && roas < be;
+          return (
+            <span
+              className={
+                below
+                  ? 'font-mono font-semibold tabular-nums text-rose-500'
+                  : 'font-mono tabular-nums text-muted-foreground'
+              }
+            >
+              {fmtRoas(be)}
+            </span>
+          );
+        },
+      },
     ],
     [currency],
   );

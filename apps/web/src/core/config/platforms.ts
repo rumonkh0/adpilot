@@ -7,7 +7,8 @@ export type ChannelTabId =
   | 'auction-insights'
   | 'creatives'
   | 'creative-fatigue'
-  | 'breakdowns';
+  | 'breakdowns'
+  | 'assets';
 
 export interface PlatformConfig {
   id: Platform;
@@ -45,12 +46,16 @@ export const PLATFORM_REGISTRY: Record<Platform, PlatformConfig> = {
       { id: 'quality-score', label: 'Quality Score' },
       { id: 'auction-insights', label: 'Auction Insights' },
       { id: 'breakdowns', label: 'Breakdowns' },
+      { id: 'assets', label: 'Assets & Tracking' },
     ],
     supportedBreakdowns: [
       { type: 'device', label: 'Device' },
       { type: 'hour_x_day', label: 'Hour × Day' },
+      { type: 'day_of_week', label: 'Day of Week' },
+      { type: 'hour_of_day', label: 'Hour of Day' },
       { type: 'network', label: 'Network' },
       { type: 'country', label: 'Country' },
+      { type: 'region', label: 'Region' },
     ],
   },
   META: {
@@ -69,6 +74,7 @@ export const PLATFORM_REGISTRY: Record<Platform, PlatformConfig> = {
       { id: 'creatives', label: 'Creatives' },
       { id: 'creative-fatigue', label: 'Creative Fatigue' },
       { id: 'breakdowns', label: 'Breakdowns' },
+      { id: 'assets', label: 'Assets & Tracking' },
     ],
     supportedBreakdowns: [
       { type: 'placement', label: 'Placement' },
@@ -76,6 +82,9 @@ export const PLATFORM_REGISTRY: Record<Platform, PlatformConfig> = {
       { type: 'country', label: 'Country' },
       { type: 'region', label: 'Region' },
       { type: 'device', label: 'Device' },
+      { type: 'hour_x_day', label: 'Hour × Day' },
+      { type: 'day_of_week', label: 'Day of Week' },
+      { type: 'hour_of_day', label: 'Hour of Day' },
     ],
   },
 };

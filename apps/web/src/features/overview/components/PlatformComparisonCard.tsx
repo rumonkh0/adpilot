@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   decimalToChartNumber,
   fmtDecimal,
+  fmtInt,
   fmtMoneyCompact,
   fmtPct,
   fmtRoas,
@@ -19,7 +20,10 @@ type CompareMetric =
   | 'conversions'
   | 'roas'
   | 'cpcMicros'
-  | 'cpmMicros';
+  | 'cpmMicros'
+  | 'impressions'
+  | 'clicks'
+  | 'ctr';
 
 export function PlatformComparisonCard({
   byPlatform,
@@ -61,6 +65,18 @@ export function PlatformComparisonCard({
           value = microsToChartNumber(row.cpmMicros);
           formattedValue = fmtMoneyCompact(row.cpmMicros, currency);
           break;
+        case 'impressions':
+          value = row.impressions;
+          formattedValue = fmtInt(row.impressions);
+          break;
+        case 'clicks':
+          value = row.clicks;
+          formattedValue = fmtInt(row.clicks);
+          break;
+        case 'ctr':
+          value = Number((row.ctr * 100).toFixed(2));
+          formattedValue = fmtPct(row.ctr);
+          break;
       }
 
       return { platform: row.platform, label: cfg.label, value, formattedValue };
@@ -83,6 +99,9 @@ export function PlatformComparisonCard({
             <SelectItem value="roas">ROAS</SelectItem>
             <SelectItem value="cpcMicros">CPC</SelectItem>
             <SelectItem value="cpmMicros">CPM</SelectItem>
+            <SelectItem value="impressions">Impressions</SelectItem>
+            <SelectItem value="clicks">Clicks</SelectItem>
+            <SelectItem value="ctr">CTR %</SelectItem>
           </SelectContent>
         </Select>
       }
@@ -110,6 +129,12 @@ export function PlatformComparisonCard({
                 <strong className="font-medium text-foreground">
                   <MoneyCell micros={row.conversionValueMicros} currency={currency} compact />
                 </strong>
+              </span>
+              <span className="text-muted-foreground">
+                Impr: <strong className="font-medium text-foreground">{fmtInt(row.impressions)}</strong>
+              </span>
+              <span className="text-muted-foreground">
+                Clicks: <strong className="font-medium text-foreground">{fmtInt(row.clicks)}</strong>
               </span>
               <span className="text-muted-foreground">
                 CTR: <strong className="font-medium text-foreground">{fmtPct(row.ctr)}</strong>

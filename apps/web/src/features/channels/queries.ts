@@ -1,7 +1,13 @@
 import type { BreakdownQueryType, Platform } from '@adpilot/shared';
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type { GlobalFilters } from '@/core/workspace';
-import { channelsApi, type CampaignsQueryInput } from './api';
+import { channelsApi, platformAssetsApi, type CampaignsQueryInput } from './api';
 
 export const channelKeys = {
   overview: (platform: Platform, filters: GlobalFilters) =>
@@ -33,6 +39,7 @@ export const channelKeys = {
     ['channels', platform, 'creatives', filters, type] as const,
   creativeFatigue: (platform: Platform, filters: GlobalFilters, minSeverity?: string) =>
     ['channels', platform, 'creative-fatigue', filters, minSeverity] as const,
+  assetsPrefix: (accountId?: string) => ['channels', 'assets', accountId] as const,
 };
 
 export function useChannelOverview(platform: Platform, filters: GlobalFilters) {
@@ -131,5 +138,70 @@ export function useCreativeFatigue(
     queryKey: channelKeys.creativeFatigue(platform, filters, minSeverity),
     queryFn: ({ signal }) => channelsApi.getCreativeFatigue(platform, filters, minSeverity, signal),
     placeholderData: keepPreviousData,
+  });
+}
+
+export function usePlatformAudiences(accountId?: string) {
+  return useQuery({
+    queryKey: [...channelKeys.assetsPrefix(accountId), 'audiences'] as const,
+    queryFn: ({ signal }) => platformAssetsApi.getAudiences(accountId!, false, signal),
+    enabled: Boolean(accountId),
+  });
+}
+
+export function usePlatformTrackers(accountId?: string) {
+  return useQuery({
+    queryKey: [...channelKeys.assetsPrefix(accountId), 'trackers'] as const,
+    queryFn: ({ signal }) => platformAssetsApi.getTrackers(accountId!, false, signal),
+    enabled: Boolean(accountId),
+  });
+}
+
+export function usePlatformExtensions(accountId?: string) {
+  return useQuery({
+    queryKey: [...channelKeys.assetsPrefix(accountId), 'extensions'] as const,
+    queryFn: ({ signal }) => platformAssetsApi.getExtensions(accountId!, signal),
+    enabled: Boolean(accountId),
+  });
+}
+
+export function usePlatformLeads(enabled: boolean) {
+  return useQuery({
+    queryKey: ['channels', 'assets', 'leads'] as const,
+    queryFn: ({ signal }) => platformAssetsApi.getExtensionLeads(signal),
+    enabled,
+  });
+}
+
+export function usePlatformCatalogs(accountId?: string) {
+  return useQuery({
+    queryKey: [...channelKeys.assetsPrefix(accountId), 'catalogs'] as const,
+    queryFn: ({ signal }) => platformAssetsApi.getCatalogs(accountId!, false, signal),
+    enabled: Boolean(accountId),
+  });
+}
+
+export function usePlatformExperiments(accountId?: string) {
+  return useQuery({
+    queryKey: [...channelKeys.assetsPrefix(accountId), 'experiments'] as const,
+    queryFn: ({ signal }) => platformAssetsApi.getExperiments(accountId!, signal),
+    enabled: Boolean(accountId),
+  });
+}
+
+export function useSyncPlatformAssetsMutation(accountId?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      if (!accountId) return;
+      await Promise.all([
+        platformAssetsApi.getAudiences(accountId, true),
+        platformAssetsApi.getTrackers(accountId, true),
+        platformAssetsApi.getCatalogs(accountId, true),
+      ]);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: channelKeys.assetsPrefix(accountId) });
+    },
   });
 }

@@ -20,8 +20,16 @@ export type MetricKey =
   | 'grossMarginPct'
   | 'netMarginPct'
   | 'impressionShare'
+  | 'lostIsBudget'
+  | 'lostIsRank'
   | 'frequency'
-  | 'qualityScore';
+  | 'reach'
+  | 'qualityScore'
+  | 'trueRoas'
+  | 'truePoas'
+  | 'breakEvenRoas'
+  | 'hookRate'
+  | 'holdRate';
 
 export interface MetricDefinition {
   key: MetricKey;
@@ -187,6 +195,62 @@ export const METRIC_META: Record<MetricKey, MetricDefinition> = {
     label: 'Quality Score',
     shortLabel: 'QS',
     description: 'Google 1-10 keyword diagnostic combining CTR, ad relevance, and landing page.',
+    polarity: 'higher_is_better',
+  },
+  lostIsBudget: {
+    key: 'lostIsBudget',
+    label: 'Lost IS (Budget)',
+    shortLabel: 'Lost IS Budget',
+    description: 'Share of eligible Google search auctions missed due to insufficient daily budget.',
+    polarity: 'lower_is_better',
+  },
+  lostIsRank: {
+    key: 'lostIsRank',
+    label: 'Lost IS (Rank)',
+    shortLabel: 'Lost IS Rank',
+    description: 'Share of eligible Google search auctions missed due to Ad Rank / bids / Quality Score.',
+    polarity: 'lower_is_better',
+  },
+  reach: {
+    key: 'reach',
+    label: 'Reach',
+    shortLabel: 'Reach',
+    description: 'Estimated unique people reached by Meta ads in the selected period.',
+    polarity: 'higher_is_better',
+  },
+  trueRoas: {
+    key: 'trueRoas',
+    label: 'True Delivered ROAS',
+    shortLabel: 'True ROAS',
+    description: 'First-party recognized order revenue divided by ad spend (excluding cancellations & refunds).',
+    polarity: 'higher_is_better',
+  },
+  truePoas: {
+    key: 'truePoas',
+    label: 'True Profit on Ad Spend',
+    shortLabel: 'True POAS',
+    description: 'First-party gross profit (net revenue minus COGS, shipping, and gateway fees) divided by ad spend.',
+    polarity: 'higher_is_better',
+  },
+  breakEvenRoas: {
+    key: 'breakEvenRoas',
+    label: 'Break-Even ROAS',
+    shortLabel: 'BE ROAS',
+    description: 'Minimum ROAS required to cover COGS, shipping, and payment fees (100 / Gross Margin %).',
+    polarity: 'lower_is_better',
+  },
+  hookRate: {
+    key: 'hookRate',
+    label: 'Video Hook Rate (3s)',
+    shortLabel: 'Hook %',
+    description: 'Percentage of video impressions that watched at least 3 seconds.',
+    polarity: 'higher_is_better',
+  },
+  holdRate: {
+    key: 'holdRate',
+    label: 'Video Hold Rate',
+    shortLabel: 'Hold %',
+    description: 'Percentage of 3-second video viewers who completed ThruPlay (15s+ or full).',
     polarity: 'higher_is_better',
   },
 };

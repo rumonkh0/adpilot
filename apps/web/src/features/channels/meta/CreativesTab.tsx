@@ -1,8 +1,18 @@
 import type { Platform } from '@adpilot/shared';
 import { Film, Image as ImageIcon } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useGlobalFilters } from '@/core/workspace';
-import { EmptyState, ErrorState, MoneyCell } from '@/shared/patterns';
+import { ChartCard, EmptyState, ErrorState, MoneyCell } from '@/shared/patterns';
 import {
   Badge,
   Button,
@@ -17,12 +27,21 @@ import {
   SelectValue,
   Skeleton,
 } from '@/shared/ui';
-import { fmtDecimal, fmtInt, fmtPct, fmtRoas } from '@/shared/utils/format';
+import {
+  fmtDecimal,
+  fmtInt,
+  fmtPct,
+  fmtRoas,
+  microsToChartNumber,
+} from '@/shared/utils/format';
 import { useCreatives } from '../queries';
+
+type CreativeChartMode = 'roas' | 'cost' | 'ctr' | 'video';
 
 export function CreativesTab({ platform }: { platform: Platform }): React.ReactElement {
   const { filters } = useGlobalFilters();
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
+  const [chartMode, setChartMode] = useState<CreativeChartMode>('roas');
 
   const query = useCreatives(
     platform,
@@ -31,6 +50,19 @@ export function CreativesTab({ platform }: { platform: Platform }): React.ReactE
   );
 
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.data) ?? [], [query.data]);
+
+  const chartData = useMemo(
+    () =>
+      items.slice(0, 12).map((c) => ({
+        name: c.name.length > 18 ? `${c.name.slice(0, 17)}…` : c.name,
+        roas: Number(c.metrics.roas.toFixed(2)),
+        spend: microsToChartNumber(c.metrics.costMicros),
+        ctrPct: Number((c.metrics.ctr * 100).toFixed(2)),
+        hookPct: c.videoFunnel ? Number((c.videoFunnel.hookRate * 100).toFixed(1)) : 0,
+        holdPct: c.videoFunnel ? Number((c.videoFunnel.holdRate * 100).toFixed(1)) : 0,
+      })),
+    [items],
+  );
 
   if (query.isError) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
@@ -55,6 +87,54 @@ export function CreativesTab({ platform }: { platform: Platform }): React.ReactE
           </SelectContent>
         </Select>
       </div>
+
+      {items.length > 0 && (
+        <ChartCard
+          title="Creative Performance Comparison"
+          description="Compare ROAS, spend, CTR, and video Hook/Hold retention rates across Meta creatives"
+          isLoading={query.isLoading && items.length === 0}
+          isEmpty={chartData.length === 0}
+          heightClassName="h-[250px]"
+          actions={
+            <Select value={chartMode} onValueChange={(v) => setChartMode(v as CreativeChartMode)}>
+              <SelectTrigger className="h-8 w-[165px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="roas">ROAS</SelectItem>
+                <SelectItem value="cost">Ad Spend</SelectItem>
+                <SelectItem value="ctr">CTR %</SelectItem>
+                <SelectItem value="video">Video Hook &amp; Hold %</SelectItem>
+              </SelectContent>
+            </Select>
+          }
+        >
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+              <XAxis dataKey="name" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+              <RechartsTooltip />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              {chartMode === 'roas' && (
+                <Bar dataKey="roas" name="ROAS (x)" fill="#A855F7" radius={[3, 3, 0, 0]} />
+              )}
+              {chartMode === 'cost' && (
+                <Bar dataKey="spend" name="Spend" fill="#6366F1" radius={[3, 3, 0, 0]} />
+              )}
+              {chartMode === 'ctr' && (
+                <Bar dataKey="ctrPct" name="CTR (%)" fill="#10B981" radius={[3, 3, 0, 0]} />
+              )}
+              {chartMode === 'video' && (
+                <>
+                  <Bar dataKey="hookPct" name="Hook Rate (%)" fill="#A855F7" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="holdPct" name="Hold Rate (%)" fill="#06B6D4" radius={[3, 3, 0, 0]} />
+                </>
+              )}
+            </BarChart>
+          </ResponsiveContainer>
+        </ChartCard>
+      )}
 
       {query.isLoading && items.length === 0 ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

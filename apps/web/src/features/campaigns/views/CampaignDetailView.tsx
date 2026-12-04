@@ -1,4 +1,11 @@
-import { ArrowLeft, DollarSign, Pause, Play, SlidersHorizontal } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  DollarSign,
+  Pause,
+  Play,
+  SlidersHorizontal,
+} from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getPlatformConfig } from '@/core/config/platforms';
@@ -20,6 +27,7 @@ import {
   type DataTableColumn,
 } from '@/shared/patterns';
 import {
+  Badge,
   Button,
   Select,
   SelectContent,
@@ -34,7 +42,9 @@ import {
   fmtMoney,
   fmtMoneyCompact,
   fmtPct,
+  fmtPctDirect,
   fmtRoas,
+  fmtSignedMoneyCompact,
 } from '@/shared/utils/format';
 import { CampaignBiddingDialog } from '../components/CampaignBiddingDialog';
 import { CampaignBudgetDialog } from '../components/CampaignBudgetDialog';
@@ -74,7 +84,9 @@ export function CampaignDetailView({
   const cmpMetricsQuery = useCampaignMetrics(campaignId, campaign?.platform, filters);
   const agMetricsQuery = useCampaignAdGroupMetrics(campaignId, campaign?.platform, filters);
 
-  const cmpMetrics = cmpMetricsQuery.data?.metrics;
+  const cmpRow = cmpMetricsQuery.data;
+  const cmpMetrics = cmpRow?.metrics;
+  const trueMetrics = cmpRow?.trueMetrics;
   const agMetricsById = useMemo(
     () => new Map((agMetricsQuery.data?.data ?? []).map((row) => [row.id, row.metrics])),
     [agMetricsQuery.data],
@@ -407,7 +419,119 @@ export function CampaignDetailView({
           value={cmpMetrics ? fmtMoneyCompact(cmpMetrics.cpmMicros, campaign.currency) : '—'}
           subValue={cmpMetrics ? `${fmtInt(cmpMetrics.impressions)} impr.` : undefined}
         />
+        {campaign.platform === 'GOOGLE' && (
+          <>
+            <KpiCard
+              metric="impressionShare"
+              loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+              value={cmpMetrics ? fmtPct(cmpMetrics.impressionShare, 1) : '—'}
+            />
+            <KpiCard
+              metric="lostIsBudget"
+              loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+              value={cmpMetrics ? fmtPct(cmpMetrics.lostIsBudget, 1) : '—'}
+            />
+            <KpiCard
+              metric="lostIsRank"
+              loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+              value={cmpMetrics ? fmtPct(cmpMetrics.lostIsRank, 1) : '—'}
+            />
+          </>
+        )}
+        {campaign.platform === 'META' && (
+          <>
+            <KpiCard
+              metric="reach"
+              loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+              value={cmpMetrics ? fmtInt(cmpMetrics.reach) : '—'}
+            />
+            <KpiCard
+              metric="frequency"
+              loading={cmpMetricsQuery.isLoading && !cmpMetrics}
+              value={
+                cmpMetrics?.frequency !== null && cmpMetrics?.frequency !== undefined
+                  ? `${cmpMetrics.frequency.toFixed(2)}x`
+                  : '—'
+              }
+            />
+            {cmpMetrics?.videoViews3s ? (
+              <KpiCard
+                metric="hookRate"
+                value={fmtPct(
+                  cmpMetrics.impressions > 0
+                    ? cmpMetrics.videoViews3s / cmpMetrics.impressions
+                    : 0,
+                  1,
+                )}
+                subValue={
+                  cmpMetrics.thruPlays
+                    ? `Hold ${fmtPct(cmpMetrics.thruPlays / cmpMetrics.videoViews3s, 1)}`
+                    : undefined
+                }
+              />
+            ) : null}
+          </>
+        )}
       </KpiGrid>
+
+      {trueMetrics && (
+        <SectionCard
+          title="First-Party True Performance & Break-Even Reality Check"
+          description="Last-touch attributed COMPLETED + PROCESSING orders reconciled against platform-reported conversions."
+          actions={
+            <div className="flex items-center gap-2">
+              {cmpMetrics &&
+                cmpMetrics.roas >= 3.0 &&
+                trueMetrics.breakEvenRoas !== null &&
+                trueMetrics.trueRoas < trueMetrics.breakEvenRoas && (
+                  <Badge variant="danger" className="gap-1">
+                    <AlertTriangle className="h-3 w-3" />
+                    False Winner ({fmtRoas(cmpMetrics.roas)} platform vs {fmtRoas(trueMetrics.trueRoas)} true)
+                  </Badge>
+                )}
+              <Badge variant="outline" className="text-[11px]">
+                Confidence: {trueMetrics.sampleConfidence}
+              </Badge>
+            </div>
+          }
+        >
+          <KpiGrid columns={5}>
+            <KpiCard
+              metric="trueRoas"
+              value={fmtRoas(trueMetrics.trueRoas)}
+              subValue={
+                trueMetrics.breakEvenRoas !== null
+                  ? `Break-Even ${fmtRoas(trueMetrics.breakEvenRoas)}`
+                  : undefined
+              }
+            />
+            <KpiCard
+              metric="truePoas"
+              value={fmtRoas(trueMetrics.truePoas)}
+              subValue={`GP ${fmtSignedMoneyCompact(trueMetrics.trueGrossProfitMicros, campaign.currency)}`}
+            />
+            <KpiCard
+              label="Recognized True Revenue"
+              value={fmtMoneyCompact(trueMetrics.trueRevenueMicros, campaign.currency)}
+              subValue={`${fmtInt(trueMetrics.validOrders)} valid orders`}
+            />
+            <KpiCard
+              label="True CPA vs. BE CPA"
+              value={fmtMoneyCompact(trueMetrics.trueCpaMicros, campaign.currency)}
+              subValue={`Break-Even ${fmtMoneyCompact(trueMetrics.breakEvenCpaMicros, campaign.currency)}`}
+            />
+            <KpiCard
+              label="Platform Over-Claim"
+              value={
+                trueMetrics.platformOverClaimPct !== null
+                  ? `${trueMetrics.platformOverClaimPct > 0 ? '+' : ''}${fmtPctDirect(trueMetrics.platformOverClaimPct, 1)}`
+                  : '—'
+              }
+              subValue="Platform conv vs valid orders"
+            />
+          </KpiGrid>
+        </SectionCard>
+      )}
 
       <ChartCard
         title="Campaign Trend"

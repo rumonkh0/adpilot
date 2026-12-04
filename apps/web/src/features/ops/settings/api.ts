@@ -1,6 +1,8 @@
 import {
   AuthMeResponseSchema,
   AuthSessionsListResponseSchema,
+  BudgetPlanItemSchema,
+  BudgetsListResponseSchema,
   ChangePasswordResponseSchema,
   ExchangeRateItemSchema,
   ExchangeRatesListResponseSchema,
@@ -13,6 +15,8 @@ import {
   UsersListResponseSchema,
   type AuthMeResponse,
   type AuthSessionsListResponse,
+  type BudgetPlanItem,
+  type BudgetsListResponse,
   type ChangePasswordRequest,
   type ChangePasswordResponse,
   type CreateGuardrailPolicyRequest,
@@ -25,6 +29,7 @@ import {
   type ProductsListResponse,
   type UpdateGuardrailPolicyRequest,
   type UpdateUserRequest,
+  type UpsertBudgetPlanRequest,
   type UpsertExchangeRateRequest,
   type UpsertProductsCogsRequest,
   type UpsertProductsCogsResponse,
@@ -83,4 +88,17 @@ export const exchangeRatesApi = {
 
   upsert: (body: UpsertExchangeRateRequest): Promise<ExchangeRateItem> =>
     apiClient.put('/settings/exchange-rates', body, ExchangeRateItemSchema),
+};
+
+export const budgetsApi = {
+  list: (yearMonth?: string, signal?: AbortSignal): Promise<BudgetsListResponse> =>
+    apiClient.get(
+      '/settings/budgets',
+      BudgetsListResponseSchema,
+      yearMonth ? { yearMonth } : undefined,
+      signal,
+    ),
+
+  upsert: (body: UpsertBudgetPlanRequest): Promise<BudgetPlanItem> =>
+    apiClient.put('/settings/budgets', body, BudgetPlanItemSchema),
 };

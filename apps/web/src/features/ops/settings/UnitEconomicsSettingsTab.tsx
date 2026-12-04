@@ -1,7 +1,9 @@
 import {
   decimalStringToMicros,
   microsToDecimalString,
+  type BudgetPlanItem,
   type ExchangeRateItem,
+  type Platform,
   type ProductDto,
 } from '@adpilot/shared';
 import { Pencil, Plus } from 'lucide-react';
@@ -12,6 +14,7 @@ import {
   DataTable,
   ErrorState,
   MoneyCell,
+  PlatformBadge,
   SectionCard,
   type DataTableColumn,
 } from '@/shared/patterns';
@@ -25,11 +28,18 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from '@/shared/ui';
-import { fmtDateTime } from '@/shared/utils/format';
+import { fmtDateTime, fmtInt, fmtPctDirect } from '@/shared/utils/format';
 import {
+  useBudgetsList,
   useExchangeRatesList,
   useProductsList,
+  useUpsertBudgetMutation,
   useUpsertExchangeRateMutation,
   useUpsertProductsCogsMutation,
 } from './queries';
@@ -37,8 +47,17 @@ import {
 export function UnitEconomicsSettingsTab(): React.ReactElement {
   const fxQuery = useExchangeRatesList();
   const productsQuery = useProductsList();
+  const budgetsQuery = useBudgetsList();
   const upsertFx = useUpsertExchangeRateMutation();
   const upsertProducts = useUpsertProductsCogsMutation();
+  const upsertBudget = useUpsertBudgetMutation();
+
+  const [budgetMonth, setBudgetMonth] = useState('2026-11');
+  const [budgetScope, setBudgetScope] = useState<'WORKSPACE' | Platform>('WORKSPACE');
+  const [budgetCurrency, setBudgetCurrency] = useState('USD');
+  const [monthlyBudgetDecimal, setMonthlyBudgetDecimal] = useState('40000.00');
+  const [vatPctInput, setVatPctInput] = useState('15');
+  const [targetMarginInput, setTargetMarginInput] = useState('30');
 
   const [fromCurrency, setFromCurrency] = useState('USD');
   const [toCurrency, setToCurrency] = useState('BDT');
@@ -123,6 +142,84 @@ export function UnitEconomicsSettingsTab(): React.ReactElement {
     }
   };
 
+  const handleSaveBudget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const monthlyBudgetMicros = decimalStringToMicros(monthlyBudgetDecimal.trim());
+      if (monthlyBudgetMicros <= 0n) {
+        toast.error('Monthly budget must be greater than zero.');
+        return;
+      }
+      const vatTaxPct = Number.parseFloat(vatPctInput);
+      const targetMarginPct = targetMarginInput.trim()
+        ? Number.parseFloat(targetMarginInput)
+        : null;
+      await upsertBudget.mutateAsync({
+        yearMonth: budgetMonth.trim(),
+        platform: budgetScope === 'WORKSPACE' ? null : budgetScope,
+        currency: budgetCurrency.trim().toUpperCase(),
+        monthlyBudgetMicros: monthlyBudgetMicros.toString(),
+        vatTaxPct: Number.isFinite(vatTaxPct) ? vatTaxPct : 0,
+        targetMarginPct: targetMarginPct !== null && Number.isFinite(targetMarginPct) ? targetMarginPct : null,
+        defaultShippingCostMicros: '0',
+        paymentGatewayFeePct: 0,
+      });
+      toast.success(`Saved ${budgetScope} budget & VAT plan for ${budgetMonth}.`);
+    } catch (err) {
+      toast.error(isApiError(err) ? `${err.message} (${err.code})` : 'Unable to save budget plan.');
+    }
+  };
+
+  const budgetColumns = useMemo<DataTableColumn<BudgetPlanItem>[]>(
+    () => [
+      {
+        id: 'yearMonth',
+        header: 'Month',
+        cell: ({ row }) => <span className="font-mono font-medium">{row.original.yearMonth}</span>,
+      },
+      {
+        id: 'scope',
+        header: 'Scope',
+        cell: ({ row }) =>
+          row.original.platform ? (
+            <PlatformBadge platform={row.original.platform} />
+          ) : (
+            <Badge variant="outline">Workspace</Badge>
+          ),
+      },
+      {
+        id: 'monthlyBudgetMicros',
+        header: 'Monthly Budget',
+        align: 'right',
+        cell: ({ row }) => (
+          <MoneyCell micros={row.original.monthlyBudgetMicros} currency={row.original.currency} />
+        ),
+      },
+      {
+        id: 'vatTaxPct',
+        header: 'Billing VAT %',
+        align: 'right',
+        cell: ({ row }) => fmtPctDirect(row.original.vatTaxPct, 1),
+      },
+      {
+        id: 'targetMarginPct',
+        header: 'Target Margin %',
+        align: 'right',
+        cell: ({ row }) =>
+          row.original.targetMarginPct !== null
+            ? fmtPctDirect(row.original.targetMarginPct, 1)
+            : '—',
+      },
+      {
+        id: 'updatedAt',
+        header: 'Updated',
+        align: 'right',
+        cell: ({ row }) => fmtDateTime(row.original.updatedAt),
+      },
+    ],
+    [],
+  );
+
   const fxColumns = useMemo<DataTableColumn<ExchangeRateItem>[]>(
     () => [
       {
@@ -176,6 +273,21 @@ export function UnitEconomicsSettingsTab(): React.ReactElement {
         align: 'right',
         cell: ({ row }) => (
           <MoneyCell micros={row.original.unitCogsMicros} currency={row.original.currency} />
+        ),
+      },
+      {
+        id: 'category',
+        header: 'Category',
+        cell: ({ row }) => row.original.category ?? '—',
+      },
+      {
+        id: 'stockQuantity',
+        header: 'Stock',
+        align: 'right',
+        cell: ({ row }) => (
+          <Badge variant={row.original.stockQuantity <= 0 ? 'danger' : 'outline'}>
+            {fmtInt(row.original.stockQuantity)}
+          </Badge>
         ),
       },
       {
@@ -270,6 +382,108 @@ export function UnitEconomicsSettingsTab(): React.ReactElement {
               columns={fxColumns}
               data={fxQuery.data?.data ?? []}
               isLoading={fxQuery.isLoading && !fxQuery.data}
+            />
+          </div>
+        )}
+      </SectionCard>
+
+      <SectionCard
+        title="Monthly Budget Plans & Billing VAT"
+        description="Configure monthly spend targets and regional billing VAT % for Google Ads, Meta Ads, or entire workspace pacing forecasts."
+      >
+        {budgetsQuery.isError ? (
+          <ErrorState error={budgetsQuery.error} onRetry={() => void budgetsQuery.refetch()} />
+        ) : (
+          <div className="space-y-4">
+            <form
+              onSubmit={(e) => void handleSaveBudget(e)}
+              className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-muted/20 p-3 text-xs"
+            >
+              <div className="space-y-1">
+                <Label htmlFor="bgt-month">Month</Label>
+                <Input
+                  id="bgt-month"
+                  type="month"
+                  value={budgetMonth}
+                  onChange={(e) => setBudgetMonth(e.target.value)}
+                  className="h-8 w-[145px]"
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Scope</Label>
+                <Select
+                  value={budgetScope}
+                  onValueChange={(v) => setBudgetScope(v as 'WORKSPACE' | Platform)}
+                >
+                  <SelectTrigger className="h-8 w-[135px] text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="WORKSPACE">Workspace</SelectItem>
+                    <SelectItem value="GOOGLE">Google Ads</SelectItem>
+                    <SelectItem value="META">Meta Ads</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="bgt-cur">Currency</Label>
+                <Input
+                  id="bgt-cur"
+                  value={budgetCurrency}
+                  onChange={(e) => setBudgetCurrency(e.target.value)}
+                  maxLength={3}
+                  className="h-8 w-20 font-mono uppercase"
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="bgt-amt">Monthly Budget</Label>
+                <Input
+                  id="bgt-amt"
+                  value={monthlyBudgetDecimal}
+                  onChange={(e) => setMonthlyBudgetDecimal(e.target.value)}
+                  className="h-8 w-32 font-mono"
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="bgt-vat">VAT %</Label>
+                <Input
+                  id="bgt-vat"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.1"
+                  value={vatPctInput}
+                  onChange={(e) => setVatPctInput(e.target.value)}
+                  className="h-8 w-24 font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="bgt-margin">Target Margin %</Label>
+                <Input
+                  id="bgt-margin"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.1"
+                  value={targetMarginInput}
+                  onChange={(e) => setTargetMarginInput(e.target.value)}
+                  className="h-8 w-28 font-mono"
+                />
+              </div>
+              <Button type="submit" size="sm" className="h-8" disabled={upsertBudget.isPending}>
+                {upsertBudget.isPending ? 'Saving…' : 'Save Budget Plan'}
+              </Button>
+            </form>
+
+            <DataTable
+              columns={budgetColumns}
+              data={budgetsQuery.data?.data ?? []}
+              isLoading={budgetsQuery.isLoading && !budgetsQuery.data}
+              emptyTitle="No monthly budgets configured"
+              emptyDescription="Forecasts fall back to active campaign daily budgets × days in month until configured."
             />
           </div>
         )}

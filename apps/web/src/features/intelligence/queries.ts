@@ -1,6 +1,7 @@
 import type {
   AttributionModel,
   BudgetSimulatorRequest,
+  Platform,
   SyncGa4FullRequest,
   SyncGa4FunnelRequest,
   SyncGscRequest,
@@ -43,6 +44,12 @@ export const intelligenceKeys = {
       filters.accountId,
       model,
     ] as const,
+  budgetForecast: (params: { yearMonth?: string; platform?: Platform; accountId?: string }) =>
+    ['intelligence', 'budget-forecast', params] as const,
+  productsProfitability: (from: string, to: string) =>
+    ['intelligence', 'products-profitability', from, to] as const,
+  cohorts: (from: string, to: string, months: number) =>
+    ['intelligence', 'cohorts', from, to, months] as const,
 };
 
 export function useCrossChannel(filters: GlobalFilters) {
@@ -144,6 +151,34 @@ export function useAttribution(filters: GlobalFilters, model: AttributionModel) 
         },
         signal,
       ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useBudgetForecast(params: {
+  yearMonth?: string;
+  platform?: Platform;
+  accountId?: string;
+}) {
+  return useQuery({
+    queryKey: intelligenceKeys.budgetForecast(params),
+    queryFn: ({ signal }) => intelligenceApi.getBudgetForecast(params, signal),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useProductsProfitability(from: string, to: string, limit = 50) {
+  return useQuery({
+    queryKey: intelligenceKeys.productsProfitability(from, to),
+    queryFn: ({ signal }) => intelligenceApi.getProductsProfitability({ from, to, limit }, signal),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCohorts(from: string, to: string, months = 12) {
+  return useQuery({
+    queryKey: intelligenceKeys.cohorts(from, to, months),
+    queryFn: ({ signal }) => intelligenceApi.getCohorts({ from, to, months }, signal),
     placeholderData: keepPreviousData,
   });
 }

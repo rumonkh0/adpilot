@@ -1,23 +1,29 @@
 import {
   AttributionResponseSchema,
+  BudgetForecastResponseSchema,
   BudgetSimulatorResponseSchema,
+  CohortLtvResponseSchema,
   CrossChannelResponseSchema,
   FunnelResponseSchema,
   Ga4LandingPagesResponseSchema,
   Ga4OverviewResponseSchema,
   IngestOrSyncCountResponseSchema,
+  ProductsProfitabilityResponseSchema,
   SeoKeywordsResponseSchema,
   SyncGa4FullResponseSchema,
   type AttributionModel,
   type AttributionResponse,
+  type BudgetForecastResponse,
   type BudgetSimulatorRequest,
   type BudgetSimulatorResponse,
+  type CohortLtvResponse,
   type CrossChannelResponse,
   type FunnelResponse,
   type Ga4LandingPagesResponse,
   type Ga4OverviewResponse,
   type IngestOrSyncCountResponse,
   type Platform,
+  type ProductsProfitabilityResponse,
   type SeoKeywordsResponse,
   type SyncGa4FullRequest,
   type SyncGa4FullResponse,
@@ -185,6 +191,54 @@ export const intelligenceApi = {
         platform: params.platform,
         accountId: params.accountId,
         model: params.model,
+      },
+      signal,
+    );
+  },
+
+  getBudgetForecast(
+    params: { yearMonth?: string; platform?: Platform; accountId?: string },
+    signal?: AbortSignal,
+  ): Promise<BudgetForecastResponse> {
+    return apiClient.get(
+      '/analytics/budget-forecast',
+      BudgetForecastResponseSchema,
+      {
+        yearMonth: params.yearMonth || undefined,
+        platform: params.platform,
+        accountId: params.accountId,
+      },
+      signal,
+    );
+  },
+
+  getProductsProfitability(
+    params: { from: string; to: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<ProductsProfitabilityResponse> {
+    return apiClient.get(
+      '/analytics/products-profitability',
+      ProductsProfitabilityResponseSchema,
+      {
+        from: params.from,
+        to: params.to,
+        limit: params.limit ?? 50,
+      },
+      signal,
+    );
+  },
+
+  getCohorts(
+    params: { from?: string; to?: string; months?: number },
+    signal?: AbortSignal,
+  ): Promise<CohortLtvResponse> {
+    return apiClient.get(
+      '/analytics/cohorts',
+      CohortLtvResponseSchema,
+      {
+        from: params.from,
+        to: params.to,
+        months: params.months ?? 12,
       },
       signal,
     );

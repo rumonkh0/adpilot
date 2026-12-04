@@ -1,6 +1,7 @@
 import type { CrossChannelResponse } from '@adpilot/shared';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import React, { useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Bar,
   BarChart,
@@ -27,7 +28,7 @@ import {
   StatusBadge,
   type DataTableColumn,
 } from '@/shared/patterns';
-import { Badge } from '@/shared/ui';
+import { Badge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui';
 import {
   fmtDecimal,
   fmtInt,
@@ -35,13 +36,34 @@ import {
   fmtPctDirect,
   fmtRoas,
 } from '@/shared/utils/format';
+import { BudgetForecastCard } from '../components/BudgetForecastCard';
 import { BudgetSimulatorCard } from '../components/BudgetSimulatorCard';
+import { CohortsTab } from '../components/CohortsTab';
+import { ProductsProfitabilityTab } from '../components/ProductsProfitabilityTab';
 import { useCrossChannel } from '../queries';
+
+type CrossChannelTabId = 'summary' | 'forecast' | 'cohorts' | 'sku-ads';
+
+function parseCrossTab(raw: string | null): CrossChannelTabId {
+  if (raw === 'forecast' || raw === 'cohorts' || raw === 'sku-ads') {
+    return raw;
+  }
+  return 'summary';
+}
 
 type MarginalRow = CrossChannelResponse['marginal'][number];
 
 export function CrossChannelView(): React.ReactElement {
   const { filters } = useGlobalFilters();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = parseCrossTab(searchParams.get('tab'));
+
+  const handleTabChange = (nextTab: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', nextTab);
+    setSearchParams(next, { replace: true });
+  };
+
   const query = useCrossChannel(filters);
   const data = query.data;
 
@@ -96,18 +118,27 @@ export function CrossChannelView(): React.ReactElement {
   return (
     <PageShell
       title="Cross-Channel Intelligence"
-      description="Blended MER, attribution over-claiming checks, marginal ROAS curves, and budget simulation."
-      hidePlatformFilter
+      description="Blended MER, P&L waterfall, budget pacing/VAT forecasts, customer cohorts, and SKU ad profitability."
+      hidePlatformFilter={activeTab !== 'forecast'}
       hideCompareFilter
     >
-      {query.isError ? (
-        <ErrorState
-          error={query.error}
-          onRetry={() => void query.refetch()}
-          title="Unable to load cross-channel analytics"
-        />
-      ) : (
-        <>
+      <Tabs value={activeTab} onValueChange={handleTabChange}>
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="summary">Blended P&amp;L &amp; Simulator</TabsTrigger>
+          <TabsTrigger value="forecast">Budget Forecast &amp; VAT</TabsTrigger>
+          <TabsTrigger value="cohorts">Customer Cohorts &amp; LTV</TabsTrigger>
+          <TabsTrigger value="sku-ads">SKU Ad Profitability</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="summary" className="space-y-6">
+          {query.isError ? (
+            <ErrorState
+              error={query.error}
+              onRetry={() => void query.refetch()}
+              title="Unable to load cross-channel analytics"
+            />
+          ) : (
+            <>
           <KpiGrid columns={5}>
             <KpiCard
               label="Blended Revenue"
@@ -327,9 +358,23 @@ export function CrossChannelView(): React.ReactElement {
             />
           </SectionCard>
 
-          <BudgetSimulatorCard />
-        </>
-      )}
+              <BudgetSimulatorCard />
+            </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="forecast">
+          <BudgetForecastCard platform={filters.platform} accountId={filters.accountId} />
+        </TabsContent>
+
+        <TabsContent value="cohorts">
+          <CohortsTab />
+        </TabsContent>
+
+        <TabsContent value="sku-ads">
+          <ProductsProfitabilityTab />
+        </TabsContent>
+      </Tabs>
     </PageShell>
   );
 }

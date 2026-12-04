@@ -4,6 +4,7 @@ import type {
   CreateUserRequest,
   UpdateGuardrailPolicyRequest,
   UpdateUserRequest,
+  UpsertBudgetPlanRequest,
   UpsertExchangeRateRequest,
   UpsertProductsCogsRequest,
 } from '@adpilot/shared';
@@ -13,6 +14,7 @@ import { auditKeys } from '../audit/queries';
 import {
   accountSecurityApi,
   adminUsersApi,
+  budgetsApi,
   exchangeRatesApi,
   guardrailsApi,
   productsApi,
@@ -26,6 +28,7 @@ export const settingsKeys = {
   sessions: ['ops', 'settings', 'sessions'] as const,
   products: ['ops', 'settings', 'products'] as const,
   exchangeRates: ['ops', 'settings', 'exchange-rates'] as const,
+  budgets: (yearMonth?: string) => ['ops', 'settings', 'budgets', yearMonth] as const,
 };
 
 export function useGuardrailsList() {
@@ -178,6 +181,27 @@ export function useUpsertExchangeRateMutation() {
         queryClient.invalidateQueries({ queryKey: ['overview'] }),
         queryClient.invalidateQueries({ queryKey: ['channels'] }),
         queryClient.invalidateQueries({ queryKey: ['intelligence'] }),
+      ]);
+    },
+  });
+}
+
+export function useBudgetsList(yearMonth?: string) {
+  return useQuery({
+    queryKey: settingsKeys.budgets(yearMonth),
+    queryFn: ({ signal }) => budgetsApi.list(yearMonth, signal),
+  });
+}
+
+export function useUpsertBudgetMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpsertBudgetPlanRequest) => budgetsApi.upsert(body),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ops', 'settings', 'budgets'] }),
+        queryClient.invalidateQueries({ queryKey: ['intelligence', 'budget-forecast'] }),
+        queryClient.invalidateQueries({ queryKey: auditKeys.all }),
       ]);
     },
   });

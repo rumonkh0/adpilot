@@ -3,22 +3,44 @@ import type {
   CampaignTableRow,
   EntityStatus,
   Platform,
+  SampleConfidence,
 } from '@adpilot/shared';
-import { ChevronRight, DollarSign, ExternalLink, Layers, Pause, Play } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronRight,
+  DollarSign,
+  ExternalLink,
+  Layers,
+  Pause,
+  Play,
+} from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { getPlatformConfig } from '@/core/config/platforms';
 import { useGlobalFilters } from '@/core/workspace';
 import { CampaignBudgetDialog, CampaignStatusDialog } from '@/features/campaigns';
 import {
+  ChartCard,
   DataTable,
   DeltaChip,
   ErrorState,
   MoneyCell,
+  SignedMoneyCell,
   StatusBadge,
   type DataTableColumn,
 } from '@/shared/patterns';
 import {
+  Badge,
   Button,
   Select,
   SelectContent,
@@ -26,8 +48,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/shared/ui';
-import { fmtDecimal, fmtInt, fmtPct, fmtRoas } from '@/shared/utils/format';
+import { fmtDecimal, fmtInt, fmtPct, fmtPctDirect, fmtRoas } from '@/shared/utils/format';
 import { useChannelCampaigns } from '../queries';
+
+const CONFIDENCE_VARIANT: Record<SampleConfidence, 'success' | 'info' | 'warning' | 'outline'> = {
+  HIGH: 'success',
+  MEDIUM: 'info',
+  LOW: 'warning',
+  INSUFFICIENT: 'outline',
+};
+
+function isFalseWinnerRow(row: CampaignTableRow): boolean {
+  const tm = row.trueMetrics;
+  if (!tm || tm.breakEvenRoas === null) return false;
+  return row.metrics.roas >= 3.0 && tm.trueRoas < tm.breakEvenRoas;
+}
+
+function formatQualityComponent(raw: unknown): string {
+  if (typeof raw !== 'string') return '—';
+  if (raw.includes('ABOVE')) return 'Above';
+  if (raw.includes('BELOW')) return 'Below';
+  if (raw.includes('AVERAGE')) return 'Avg';
+  return raw;
+}
 
 interface DrillCrumb {
   label: string;
@@ -132,7 +175,23 @@ export function ChannelCampaignsTab({
               <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                 {item.channelType && <span>{item.channelType}</span>}
                 {item.objective && <span>{item.objective}</span>}
+                {item.biddingStrategy && (
+                  <span className="rounded bg-muted/60 px-1 py-0.5 font-mono text-[10px]">
+                    {item.biddingStrategy.replace(/_/g, ' ')}
+                  </span>
+                )}
                 {item.learningStatus && <StatusBadge status={item.learningStatus} />}
+                {isFalseWinnerRow(item) && (
+                  <Badge variant="danger" className="gap-1 text-[10px]">
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                    False Winner
+                  </Badge>
+                )}
+                {item.disapprovalReason && (
+                  <Badge variant="danger" className="text-[10px]">
+                    {item.disapprovalReason}
+                  </Badge>
+                )}
               </div>
             </div>
           );
@@ -255,27 +314,225 @@ export function ChannelCampaignsTab({
       },
     ];
 
-    if (platform === 'GOOGLE' && level === 'campaign') {
-      baseCols.push({
-        id: 'impressionShare',
-        header: 'Impr. Share',
-        sortKey: 'impressionShare',
-        align: 'right',
-        cell: ({ row }) => fmtPct(row.original.metrics.impressionShare, 1),
-      });
+    if (level === 'campaign' || level === 'ad') {
+      baseCols.push(
+        {
+          id: 'trueRoas',
+          header: 'True ROAS',
+          sortKey: 'trueRoas',
+          align: 'right',
+          cell: ({ row }) => {
+            const tm = row.original.trueMetrics;
+            if (!tm) return '—';
+            const belowBe = tm.breakEvenRoas !== null && tm.trueRoas < tm.breakEvenRoas;
+            return (
+              <div className="space-y-0.5">
+                <span
+                  className={
+                    belowBe
+                      ? 'font-semibold text-rose-500'
+                      : 'font-semibold text-emerald-500'
+                  }
+                >
+                  {fmtRoas(tm.trueRoas)}
+                </span>
+                <div className="text-[10px] text-muted-foreground">
+                  {tm.breakEvenRoas !== null ? `BE ${fmtRoas(tm.breakEvenRoas)}` : 'BE —'}
+                </div>
+              </div>
+            );
+          },
+        },
+        {
+          id: 'truePoas',
+          header: 'True POAS',
+          sortKey: 'truePoas',
+          align: 'right',
+          cell: ({ row }) => {
+            const tm = row.original.trueMetrics;
+            if (!tm) return '—';
+            return (
+              <div className="space-y-0.5">
+                <span
+                  className={
+                    tm.truePoas >= 1
+                      ? 'font-semibold text-emerald-500'
+                      : tm.truePoas > 0
+                        ? 'font-semibold text-amber-500'
+                        : 'font-semibold text-rose-500'
+                  }
+                >
+                  {fmtRoas(tm.truePoas)}
+                </span>
+                <div className="text-[10px] text-muted-foreground">
+                  <SignedMoneyCell
+                    micros={tm.trueGrossProfitMicros}
+                    currency={row.original.currency}
+                    compact
+                  />
+                </div>
+              </div>
+            );
+          },
+        },
+        {
+          id: 'validOrders',
+          header: 'Valid Orders',
+          align: 'right',
+          cell: ({ row }) => {
+            const tm = row.original.trueMetrics;
+            if (!tm) return '—';
+            return (
+              <div className="space-y-0.5">
+                <div className="font-mono tabular-nums">{fmtInt(tm.validOrders)}</div>
+                <div className="flex items-center justify-end gap-1">
+                  {tm.platformOverClaimPct !== null && (
+                    <span className="text-[10px] text-muted-foreground">
+                      {tm.platformOverClaimPct > 0 ? '+' : ''}
+                      {fmtPctDirect(tm.platformOverClaimPct, 0)} claim
+                    </span>
+                  )}
+                  <Badge variant={CONFIDENCE_VARIANT[tm.sampleConfidence]} className="px-1 py-0 text-[9px]">
+                    {tm.sampleConfidence}
+                  </Badge>
+                </div>
+              </div>
+            );
+          },
+        },
+      );
     }
 
-    if (platform === 'META') {
-      baseCols.push({
-        id: 'frequency',
-        header: 'Freq.',
-        sortKey: 'frequency',
-        align: 'right',
-        cell: ({ row }) =>
-          row.original.metrics.frequency !== null && row.original.metrics.frequency !== undefined
-            ? row.original.metrics.frequency.toFixed(2)
-            : '—',
-      });
+    if (platform === 'GOOGLE' && level === 'campaign') {
+      baseCols.push(
+        {
+          id: 'impressionShare',
+          header: 'Impr. Share',
+          sortKey: 'impressionShare',
+          align: 'right',
+          cell: ({ row }) => fmtPct(row.original.metrics.impressionShare, 1),
+        },
+        {
+          id: 'lostIsBudget',
+          header: 'Lost IS (Bud / Rank)',
+          align: 'right',
+          cell: ({ row }) => {
+            const lostB = row.original.metrics.lostIsBudget;
+            const lostR = row.original.metrics.lostIsRank;
+            if (lostB === null && lostR === null) return '—';
+            return (
+              <div className="space-y-0.5 font-mono text-[11px] tabular-nums">
+                <div className={lostB && lostB >= 0.2 ? 'font-semibold text-amber-500' : ''}>
+                  Bud: {fmtPct(lostB, 1)}
+                </div>
+                <div className="text-muted-foreground">Rank: {fmtPct(lostR, 1)}</div>
+              </div>
+            );
+          },
+        },
+      );
+    }
+
+    if (platform === 'GOOGLE' && level === 'keyword') {
+      baseCols.push(
+        {
+          id: 'qualityScore',
+          header: 'QS',
+          sortKey: 'qualityScore',
+          align: 'right',
+          cell: ({ row }) => {
+            const qs = row.original.quality?.['qualityScore'];
+            if (typeof qs !== 'number') return '—';
+            return (
+              <Badge variant={qs >= 7 ? 'success' : qs <= 4 ? 'danger' : 'warning'}>
+                {qs}/10
+              </Badge>
+            );
+          },
+        },
+        {
+          id: 'qsComponents',
+          header: 'QS Diagnostics',
+          cell: ({ row }) => {
+            const q = row.original.quality;
+            if (!q) return '—';
+            return (
+              <div className="flex flex-wrap gap-1 text-[10px]">
+                <Badge variant="outline">CTR: {formatQualityComponent(q['expectedCtr'])}</Badge>
+                <Badge variant="outline">Rel: {formatQualityComponent(q['adRelevance'])}</Badge>
+                <Badge variant="outline">
+                  LP: {formatQualityComponent(q['landingPageExperience'])}
+                </Badge>
+              </div>
+            );
+          },
+        },
+      );
+    }
+
+    if (platform === 'META' && (level === 'campaign' || level === 'ad')) {
+      baseCols.push(
+        {
+          id: 'reach',
+          header: 'Reach / Freq.',
+          sortKey: 'frequency',
+          align: 'right',
+          cell: ({ row }) => (
+            <div className="space-y-0.5 tabular-nums">
+              <div>{fmtInt(row.original.metrics.reach)}</div>
+              <div
+                className={
+                  (row.original.metrics.frequency ?? 0) >= 3
+                    ? 'text-[11px] font-semibold text-amber-500'
+                    : 'text-[11px] text-muted-foreground'
+                }
+              >
+                {row.original.metrics.frequency !== null && row.original.metrics.frequency !== undefined
+                  ? `${row.original.metrics.frequency.toFixed(2)}x`
+                  : '—'}
+              </div>
+            </div>
+          ),
+        },
+        {
+          id: 'videoRates',
+          header: 'Hook / Hold',
+          align: 'right',
+          cell: ({ row }) => {
+            const m = row.original.metrics;
+            if (!m.videoViews3s || m.impressions <= 0) return '—';
+            const hook = m.videoViews3s / m.impressions;
+            const hold = m.thruPlays ? m.thruPlays / m.videoViews3s : 0;
+            return (
+              <div className="space-y-0.5 font-mono text-[11px] tabular-nums">
+                <div>Hook: {fmtPct(hook, 1)}</div>
+                <div className="text-muted-foreground">Hold: {fmtPct(hold, 1)}</div>
+              </div>
+            );
+          },
+        },
+      );
+      if (level === 'ad') {
+        baseCols.push({
+          id: 'metaRankings',
+          header: 'Ad Rankings',
+          cell: ({ row }) => {
+            const q = row.original.quality;
+            if (!q) return '—';
+            return (
+              <div className="flex flex-wrap gap-1 text-[10px]">
+                <Badge variant="outline">Q: {formatQualityComponent(q['qualityRanking'])}</Badge>
+                <Badge variant="outline">
+                  E: {formatQualityComponent(q['engagementRanking'])}
+                </Badge>
+                <Badge variant="outline">
+                  C: {formatQualityComponent(q['conversionRanking'])}
+                </Badge>
+              </div>
+            );
+          },
+        });
+      }
     }
 
     baseCols.push({
@@ -487,6 +744,37 @@ export function ChannelCampaignsTab({
         onLoadMore={() => void query.fetchNextPage()}
         isLoadingMore={query.isFetchingNextPage}
       />
+
+      {(level === 'campaign' || level === 'ad') && rows.some((r) => Boolean(r.trueMetrics)) && (
+        <ChartCard
+          title="Platform ROAS vs. True Delivered ROAS & Break-Even"
+          description="Detects False Winners where platform-reported ROAS exceeds true net-delivered return below break-even"
+          isLoading={query.isLoading && rows.length === 0}
+          isEmpty={rows.length === 0}
+          heightClassName="h-[260px]"
+        >
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={rows.slice(0, 10).map((r) => ({
+                name: r.name.length > 22 ? `${r.name.slice(0, 21)}…` : r.name,
+                platformRoas: Number(r.metrics.roas.toFixed(2)),
+                trueRoas: Number((r.trueMetrics?.trueRoas ?? 0).toFixed(2)),
+                breakEvenRoas: Number((r.trueMetrics?.breakEvenRoas ?? 0).toFixed(2)),
+              }))}
+              margin={{ top: 8, right: 16, left: 0, bottom: 8 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+              <XAxis dataKey="name" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
+              <YAxis unit="x" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+              <RechartsTooltip />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Bar dataKey="platformRoas" name="Platform ROAS" fill="#6366f1" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="trueRoas" name="True ROAS" fill="#10b981" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="breakEvenRoas" name="Break-Even ROAS" fill="#f59e0b" radius={[3, 3, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </ChartCard>
+      )}
 
       {statusTarget && (
         <CampaignStatusDialog

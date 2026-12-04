@@ -24,6 +24,8 @@ import { QualityScoreTab } from '../google/QualityScoreTab';
 import { SearchTermsTab } from '../google/SearchTermsTab';
 import { CreativeFatigueTab } from '../meta/CreativeFatigueTab';
 import { CreativesTab } from '../meta/CreativesTab';
+import { PlatformAssetsTab } from '../components/PlatformAssetsTab';
+import { BudgetForecastCard } from '@/features/intelligence/components/BudgetForecastCard';
 import { useChannelOverview, useChannelTimeseries } from '../queries';
 
 /**
@@ -38,6 +40,7 @@ const TAB_COMPONENTS: Record<ChannelTabId, React.ComponentType<{ platform: Platf
   'auction-insights': AuctionInsightsTab,
   creatives: CreativesTab,
   'creative-fatigue': CreativeFatigueTab,
+  assets: PlatformAssetsTab,
 };
 
 export function ChannelWorkspaceView({
@@ -76,7 +79,7 @@ export function ChannelWorkspaceView({
       {overviewQuery.isError ? (
         <ErrorState error={overviewQuery.error} onRetry={() => void overviewQuery.refetch()} />
       ) : (
-        <KpiGrid columns={4}>
+        <KpiGrid columns={5}>
           <KpiCard
             metric="costMicros"
             loading={overviewQuery.isLoading && !overview}
@@ -110,6 +113,11 @@ export function ChannelWorkspaceView({
             value={overview ? fmtMoneyCompact(overview.totals.cpaMicros, overview.currency) : '—'}
           />
           <KpiCard
+            metric="impressions"
+            loading={overviewQuery.isLoading && !overview}
+            value={overview ? fmtInt(overview.totals.impressions) : '—'}
+          />
+          <KpiCard
             metric="ctr"
             loading={overviewQuery.isLoading && !overview}
             value={overview ? fmtPct(overview.totals.ctr) : '—'}
@@ -124,7 +132,6 @@ export function ChannelWorkspaceView({
             metric="cpmMicros"
             loading={overviewQuery.isLoading && !overview}
             value={overview ? fmtMoneyCompact(overview.totals.cpmMicros, overview.currency) : '—'}
-            subValue={overview ? `${fmtInt(overview.totals.impressions)} impr.` : undefined}
           />
         </KpiGrid>
       )}
@@ -186,6 +193,8 @@ export function ChannelWorkspaceView({
           );
         })}
       </Tabs>
+
+      <BudgetForecastCard platform={platform} accountId={filters.accountId} />
     </PageShell>
   );
 }

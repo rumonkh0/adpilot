@@ -1,23 +1,35 @@
 import {
   AuctionInsightsResponseSchema,
+  AudiencesListResponseSchema,
   BreakdownResponseSchema,
   CampaignsAnalyticsResponseSchema,
+  ConversionTrackersListResponseSchema,
   CreativeFatigueResponseSchema,
   CreativesAnalyticsResponseSchema,
+  ExperimentsListResponseSchema,
+  ExtensionsListResponseSchema,
+  LeadsListResponseSchema,
   OverviewResponseSchema,
+  ProductCatalogsListResponseSchema,
   QualityScoreResponseSchema,
   SearchTermsResponseSchema,
   TimeseriesResponseSchema,
   type AuctionInsightsResponse,
+  type AudiencesListResponse,
   type BreakdownQueryType,
   type BreakdownResponse,
   type CampaignTableLevel,
   type CampaignsAnalyticsResponse,
+  type ConversionTrackersListResponse,
   type CreativeFatigueResponse,
   type CreativesAnalyticsResponse,
   type EntityStatus,
+  type ExperimentsListResponse,
+  type ExtensionsListResponse,
+  type LeadsListResponse,
   type OverviewResponse,
   type Platform,
+  type ProductCatalogsListResponse,
   type QualityScoreResponse,
   type SearchTermsResponse,
   type TimeseriesResponse,
@@ -223,6 +235,69 @@ export const channelsApi = {
         accountId: filters.accountId,
         minSeverity,
       },
+      signal,
+    );
+  },
+};
+
+export const platformAssetsApi = {
+  getAudiences(
+    accountId: string,
+    sync = false,
+    signal?: AbortSignal,
+  ): Promise<AudiencesListResponse> {
+    return apiClient.get(
+      '/audiences',
+      AudiencesListResponseSchema,
+      { accountId, ...(sync ? { sync: 'true' } : {}) },
+      signal,
+    );
+  },
+
+  getTrackers(
+    accountId: string,
+    sync = false,
+    signal?: AbortSignal,
+  ): Promise<ConversionTrackersListResponse> {
+    return apiClient.get(
+      '/conversions/trackers',
+      ConversionTrackersListResponseSchema,
+      { accountId, ...(sync ? { sync: 'true' } : {}) },
+      signal,
+    );
+  },
+
+  getExtensions(accountId: string, signal?: AbortSignal): Promise<ExtensionsListResponse> {
+    return apiClient.get(
+      '/extensions',
+      ExtensionsListResponseSchema,
+      { accountId },
+      signal,
+    );
+  },
+
+  getExtensionLeads(signal?: AbortSignal): Promise<LeadsListResponse> {
+    return apiClient.get('/leads', LeadsListResponseSchema, undefined, signal);
+  },
+
+  getCatalogs(
+    accountId: string,
+    sync = false,
+    signal?: AbortSignal,
+  ): Promise<ProductCatalogsListResponse> {
+    return apiClient.get(
+      '/catalogs',
+      ProductCatalogsListResponseSchema,
+      { accountId, ...(sync ? { sync: 'true' } : {}) },
+      signal,
+    );
+  },
+
+  getExperiments(accountId: string, signal?: AbortSignal): Promise<ExperimentsListResponse> {
+    return apiClient.get(
+      '/experiments',
+      ExperimentsListResponseSchema,
+      { accountId },
       signal,
     );
   },
