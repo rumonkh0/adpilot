@@ -4,6 +4,7 @@ import type {
   KeywordIdeasRequest,
   Platform,
   UpdateDraftRequest,
+  UploadMediaRequest,
 } from '@adpilot/shared';
 import {
   keepPreviousData,
@@ -21,6 +22,12 @@ export const builderKeys = {
     ['builder', 'targeting', accountId, q, type] as const,
   parents: (accountId: string, level: 'campaign' | 'ad_group', parentId?: string) =>
     ['builder', 'parents', accountId, level, parentId] as const,
+  media: (accountId: string, kind?: 'IMAGE' | 'VIDEO') =>
+    ['builder', 'media', accountId, kind] as const,
+  trackers: (accountId: string) => ['builder', 'trackers', accountId] as const,
+  audiences: (accountId: string) => ['builder', 'audiences', accountId] as const,
+  catalogs: (accountId: string) => ['builder', 'catalogs', accountId] as const,
+  pages: (accountId: string) => ['builder', 'pages', accountId] as const,
   draft: (id: string) => ['approvals', 'draft', id] as const,
 };
 
@@ -108,5 +115,55 @@ export function useUpdateDraftMutation(draftId: string) {
       await queryClient.invalidateQueries({ queryKey: builderKeys.draft(draftId) });
       await queryClient.invalidateQueries({ queryKey: ['approvals', 'drafts'] });
     },
+  });
+}
+
+export function useBuilderMedia(accountId: string, kind?: 'IMAGE' | 'VIDEO') {
+  return useQuery({
+    queryKey: builderKeys.media(accountId, kind),
+    queryFn: ({ signal }) => builderApi.listMedia({ accountId, kind }, signal),
+    enabled: Boolean(accountId),
+  });
+}
+
+export function useUploadMediaMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UploadMediaRequest) => builderApi.uploadMedia(body),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['builder', 'media'] });
+    },
+  });
+}
+
+export function useBuilderTrackers(accountId: string) {
+  return useQuery({
+    queryKey: builderKeys.trackers(accountId),
+    queryFn: ({ signal }) => builderApi.listTrackers(accountId, signal),
+    enabled: Boolean(accountId),
+  });
+}
+
+export function useBuilderAudiences(accountId: string) {
+  return useQuery({
+    queryKey: builderKeys.audiences(accountId),
+    queryFn: ({ signal }) => builderApi.listAudiences(accountId, signal),
+    enabled: Boolean(accountId),
+  });
+}
+
+export function useBuilderCatalogs(accountId: string, enabled = true) {
+  return useQuery({
+    queryKey: builderKeys.catalogs(accountId),
+    queryFn: ({ signal }) => builderApi.listCatalogs(accountId, signal),
+    enabled: Boolean(accountId) && enabled,
+  });
+}
+
+export function usePromotablePages(accountId: string, enabled = true) {
+  return useQuery({
+    queryKey: builderKeys.pages(accountId),
+    queryFn: ({ signal }) => builderApi.listPromotablePages(accountId, signal),
+    enabled: Boolean(accountId) && enabled,
   });
 }

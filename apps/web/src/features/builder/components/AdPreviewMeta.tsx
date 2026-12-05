@@ -25,6 +25,11 @@ export function AdPreviewMeta({
   linkUrl: string;
   mediaRef?: string;
 }): React.ReactElement {
+  const isImageUrl =
+    Boolean(mediaRef) &&
+    creativeType !== 'VIDEO' &&
+    (mediaRef!.startsWith('http://') || mediaRef!.startsWith('https://'));
+
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
       <div className="flex items-center justify-between px-4 py-3">
@@ -46,15 +51,29 @@ export function AdPreviewMeta({
         {primaryText || 'Primary ad copy appears above the media card in Facebook & Instagram feeds.'}
       </p>
 
-      <div className="flex h-44 flex-col items-center justify-center gap-1.5 border-y border-border bg-muted/40 text-xs text-muted-foreground">
-        {creativeType === 'VIDEO' ? (
-          <Film className="h-7 w-7 text-purple-400" />
-        ) : (
-          <ImageIcon className="h-7 w-7 text-purple-400" />
-        )}
-        <span>{creativeType} Creative Preview</span>
-        {mediaRef && <span className="font-mono text-[10px]">{mediaRef}</span>}
-      </div>
+      {isImageUrl ? (
+        <div className="border-y border-border bg-muted/40">
+          <img
+            src={mediaRef}
+            alt={headline || 'Meta creative preview'}
+            className="h-44 w-full object-cover"
+          />
+        </div>
+      ) : (
+        <div className="flex h-44 flex-col items-center justify-center gap-1.5 border-y border-border bg-muted/40 px-4 text-center text-xs text-muted-foreground">
+          {creativeType === 'VIDEO' ? (
+            <Film className="h-7 w-7 text-purple-400" />
+          ) : (
+            <ImageIcon className="h-7 w-7 text-purple-400" />
+          )}
+          <span>{creativeType} Creative Preview</span>
+          {mediaRef ? (
+            <span className="max-w-full truncate font-mono text-[10px]">Asset: {mediaRef}</span>
+          ) : (
+            <span className="text-[10px] text-amber-500">No media asset attached yet</span>
+          )}
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-3 bg-muted/20 px-4 py-3">
         <div className="min-w-0">

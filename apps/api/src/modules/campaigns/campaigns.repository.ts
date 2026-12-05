@@ -393,6 +393,15 @@ export class CampaignsRepository {
     return { items, nextCursor };
   }
 
+  async findCreativeById(id: string): Promise<Creative | null> {
+    return this.prisma.creative.findUnique({ where: { id } });
+  }
+
+  async findCreativesByIds(ids: readonly string[]): Promise<Creative[]> {
+    if (ids.length === 0) return [];
+    return this.prisma.creative.findMany({ where: { id: { in: [...ids] } } });
+  }
+
   async createCreative(
     platform: Platform,
     input: CreateCreativeRequest,

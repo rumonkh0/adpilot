@@ -5,6 +5,7 @@ import {
   CreateExtensionRequestSchema,
   CreateLookalikeAudienceRequestSchema,
   KeywordIdeasRequestSchema,
+  PromotablePagesQuerySchema,
   PublishCreativeRequestSchema,
   SendConversionEventsRequestSchema,
   TargetingSearchQuerySchema,
@@ -171,6 +172,15 @@ export class DiscoveryController {
   async generateKeywordIdeas(@Body() body: unknown) {
     const parsed = KeywordIdeasRequestSchema.parse(body);
     return this.opsService.generateKeywordIdeas(parsed);
+  }
+
+  @Get('pages')
+  @ApiOperation({
+    summary: 'List Meta promotable Facebook Pages (/{act_id}/promote_pages) for Ad Creative publishing',
+  })
+  async listPromotablePages(@Query() query: Record<string, unknown>) {
+    const parsed = PromotablePagesQuerySchema.parse(query);
+    return this.opsService.listPromotablePages(parsed.accountId);
   }
 }
 

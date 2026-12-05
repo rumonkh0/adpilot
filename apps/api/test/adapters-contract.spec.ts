@@ -1,6 +1,6 @@
 import { createMoney } from '@adpilot/shared';
 import { GoogleAdapter } from '../src/adapters/google/google.adapter';
-import { MetaAdapter } from '../src/adapters/meta/meta.adapter';
+import { MetaAdapter, buildMetaTargetingSpec } from '../src/adapters/meta/meta.adapter';
 import {
   AuthError,
   NotSupportedError,
@@ -1796,6 +1796,190 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       const jpyCmpCall = calls.filter((c) => c.url.includes('/campaigns')).pop();
       expect(jpyCmpCall?.body?.['daily_budget']).toBe('50');
       expect(jpyCmpCall?.body?.['smart_promotion_type']).toBeUndefined();
+    });
+
+    it('translates Wizard audience & placements into Meta targeting spec, fetches promote_pages, and publishes Google geoTargets & languages campaignCriteria', async () => {
+      const targeting = buildMetaTargetingSpec(
+        {
+          ageMin: 22,
+          ageMax: 45,
+          genders: ['MALE'],
+          geo: ['bd', 'us'],
+          interests: [{ id: '6003139266461', name: 'Shopping' }],
+          behaviors: [{ id: '6002714898572', name: 'Engaged Shoppers' }],
+          customAudienceIds: ['m_aud_1'],
+        },
+        ['facebook_feed', 'instagram_reels'],
+      );
+      expect(targeting).toEqual({
+        age_min: 22,
+        age_max: 45,
+        genders: [1],
+        geo_locations: { countries: ['BD', 'US'] },
+        custom_audiences: [{ id: 'm_aud_1' }],
+        flexible_spec: [
+          { interests: [{ id: '6003139266461', name: 'Shopping' }] },
+          { behaviors: [{ id: '6002714898572', name: 'Engaged Shoppers' }] },
+        ],
+        publisher_platforms: ['facebook', 'instagram'],
+        facebook_positions: ['feed'],
+        instagram_positions: ['reels'],
+      });
+
+      const metaCalls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+      const metaHttp: PlatformHttpClient = {
+        async request(req) {
+          const body = parseJsonBody(req.body);
+          metaCalls.push({ method: req.method, url: req.url, body });
+          if (req.url.includes('/promote_pages')) {
+            return jsonResp({
+              data: [
+                {
+                  id: 'pg_999',
+                  name: 'Global Brand Official',
+                  category: 'Electronics',
+                  instagram_accounts: { data: [{ id: 'ig_888' }] },
+                },
+              ],
+            });
+          }
+          return jsonResp({ id: 'm_new_1' });
+        },
+      };
+
+      const metaAdapter = new MetaAdapter({
+        credentials: {
+          appId: 'm-app-1',
+          appSecret: 'm-sec-1',
+          systemUserToken: 'EAA_TEST',
+          adAccountId: 'act_9876543210',
+        },
+        mode: 'SANDBOX',
+        apiVersion: 'v22.0',
+        httpClient: metaHttp,
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      const pages = await metaAdapter.listPromotablePages('9876543210');
+      expect(pages).toEqual([
+        {
+          id: 'pg_999',
+          name: 'Global Brand Official',
+          category: 'Electronics',
+          instagramActorId: 'ig_888',
+        },
+      ]);
+      expect(metaCalls.some((c) => c.url.includes('/act_9876543210/promote_pages'))).toBe(true);
+
+      await metaAdapter.publishCampaignTree({
+        accountExternalId: 'act_9876543210',
+        platform: 'META',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Wizard Targeting Test',
+          objective: 'OUTCOME_SALES',
+          dailyBudgetMicros: '25000000',
+          currency: 'USD',
+          adSets: [
+            {
+              name: 'Ad Set 1',
+              optimizationGoal: 'LINK_CLICKS',
+              billingEvent: 'IMPRESSIONS',
+              audience: {
+                ageMin: 21,
+                ageMax: 40,
+                genders: ['FEMALE'],
+                geo: ['BD'],
+                interests: [{ id: '6003139266461', name: 'Shopping' }],
+              },
+              placements: ['instagram_stories'],
+              ads: [],
+            },
+          ],
+        },
+      });
+      const adSetPost = metaCalls.find((c) => c.url.includes('/adsets'));
+      expect(adSetPost?.body?.['targeting']).toEqual({
+        age_min: 21,
+        age_max: 40,
+        genders: [2],
+        geo_locations: { countries: ['BD'] },
+        flexible_spec: [{ interests: [{ id: '6003139266461', name: 'Shopping' }] }],
+        publisher_platforms: ['instagram'],
+        instagram_positions: ['story'],
+      });
+
+      const googleCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+      const googleHttp: PlatformHttpClient = {
+        async request(req) {
+          if (req.url.includes('oauth2.googleapis.com/token')) {
+            return jsonResp(googleFixtures.oauthToken);
+          }
+          const body = parseJsonBody(req.body);
+          googleCalls.push({ url: req.url, body });
+          if (req.url.includes('campaignBudgets:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignBudgets/901' }] });
+          }
+          if (req.url.includes('campaigns:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaigns/902' }] });
+          }
+          if (req.url.includes('campaignCriteria:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignCriteria/906' }] });
+          }
+          return jsonResp({ results: [] });
+        },
+      };
+
+      const googleAdapter = new GoogleAdapter({
+        credentials: {
+          clientId: 'g-client-id',
+          clientSecret: 'g-client-secret',
+          refreshToken: 'g-refresh-token',
+          developerToken: 'g-dev-token',
+          customerId: '123-456-7890',
+        },
+        mode: 'SANDBOX',
+        httpClient: googleHttp,
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      await googleAdapter.publishCampaignTree({
+        accountExternalId: '123-456-7890',
+        platform: 'GOOGLE',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Geo & Language Search',
+          channelType: 'SEARCH',
+          dailyBudgetMicros: '25000000',
+          currency: 'USD',
+          geoTargets: ['BD', 'US'],
+          languages: ['en'],
+          adGroups: [],
+        },
+      });
+      const criteriaCall = googleCalls.find((c) => c.url.includes('campaignCriteria:mutate'));
+      const criteriaOps = criteriaCall?.body['operations'] as Array<{
+        create?: { location?: { geoTargetConstant?: string }; language?: { languageConstant?: string } };
+      }>;
+      expect(criteriaOps).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            create: expect.objectContaining({
+              location: { geoTargetConstant: 'geoTargetConstants/2050' },
+            }),
+          }),
+          expect.objectContaining({
+            create: expect.objectContaining({
+              location: { geoTargetConstant: 'geoTargetConstants/2840' },
+            }),
+          }),
+          expect.objectContaining({
+            create: expect.objectContaining({
+              language: { languageConstant: 'languageConstants/1000' },
+            }),
+          }),
+        ]),
+      );
     });
   });
 });

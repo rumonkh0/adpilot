@@ -41,6 +41,7 @@ import {
   NegativeKeywordDomain,
   NegativeKeywordInput,
   ProductCatalogDomain,
+  PromotablePageDomain,
   PublishCreativeInput,
   PublishedCampaignTree,
   QualityQuery,
@@ -1297,6 +1298,25 @@ export class MockAdapter implements PlatformAdapter {
         currency: input.currency,
       },
     ]);
+  }
+
+  async listPromotablePages(accountExternalId: string): Promise<PromotablePageDomain[]> {
+    this.assertMetaOnly('Promotable Facebook Pages');
+    this.assertAccountMatches(accountExternalId);
+    return [
+      {
+        id: '104829301928374',
+        name: 'Global Brand Bangladesh',
+        category: 'Electronics Store',
+        instagramActorId: '178414001928374',
+      },
+      {
+        id: '104829301928999',
+        name: 'Global Brand Gaming & Laptops',
+        category: 'Computers & Tech',
+        instagramActorId: '178414001928999',
+      },
+    ];
   }
 
   // ─── Extensions, Instant Lead Forms, Catalogs & Experiments (B.4) ───

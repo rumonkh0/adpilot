@@ -349,7 +349,7 @@ const GOOGLE_DOW_MAP: Record<string, string> = {
   SUNDAY: 'sun',
 };
 
-const GOOGLE_COUNTRY_CRITERION_MAP: Record<string, string> = {
+export const GOOGLE_COUNTRY_CRITERION_MAP: Record<string, string> = {
   '2036': 'AU',
   '2050': 'BD',
   '2124': 'CA',
@@ -367,6 +367,16 @@ const GOOGLE_COUNTRY_CRITERION_MAP: Record<string, string> = {
   '2826': 'GB',
   '2840': 'US',
 };
+
+const ISO_TO_GOOGLE_COUNTRY_CRITERION: Record<string, string> = Object.fromEntries(
+  Object.entries(GOOGLE_COUNTRY_CRITERION_MAP).map(([id, code]) => [code, id]),
+);
+
+export function resolveGoogleCountryCriterionId(codeOrId: string): string | null {
+  const trimmed = codeOrId.trim();
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  return ISO_TO_GOOGLE_COUNTRY_CRITERION[trimmed.toUpperCase()] ?? null;
+}
 
 function mapGoogleCountryCriterionId(raw?: string): string {
   const trimmed = (raw ?? '').trim();

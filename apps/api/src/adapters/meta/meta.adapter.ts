@@ -42,6 +42,7 @@ import {
   MetricQuery,
   MetricRow,
   ProductCatalogDomain,
+  PromotablePageDomain,
   PublishCreativeInput,
   PublishedCampaignTree,
   QualityQuery,
@@ -144,6 +145,164 @@ function extractTargetedCountries(targeting: Record<string, unknown>): string[] 
     return (targeting['geo'] as unknown[]).map((c) => String(c).toUpperCase());
   }
   return [];
+}
+
+const META_PLACEMENT_MAP: Readonly<
+  Record<
+    string,
+    {
+      platform: 'facebook' | 'instagram' | 'audience_network' | 'messenger';
+      positionKey?: 'facebook_positions' | 'instagram_positions' | 'audience_network_positions';
+      position?: string;
+    }
+  >
+> = {
+  facebook_feed: { platform: 'facebook', positionKey: 'facebook_positions', position: 'feed' },
+  facebook_stories: { platform: 'facebook', positionKey: 'facebook_positions', position: 'story' },
+  facebook_reels: {
+    platform: 'facebook',
+    positionKey: 'facebook_positions',
+    position: 'facebook_reels',
+  },
+  facebook_marketplace: {
+    platform: 'facebook',
+    positionKey: 'facebook_positions',
+    position: 'marketplace',
+  },
+  instagram_feed: { platform: 'instagram', positionKey: 'instagram_positions', position: 'stream' },
+  instagram_stories: {
+    platform: 'instagram',
+    positionKey: 'instagram_positions',
+    position: 'story',
+  },
+  instagram_reels: { platform: 'instagram', positionKey: 'instagram_positions', position: 'reels' },
+  instagram_explore: {
+    platform: 'instagram',
+    positionKey: 'instagram_positions',
+    position: 'explore',
+  },
+  audience_network: {
+    platform: 'audience_network',
+    positionKey: 'audience_network_positions',
+    position: 'classic',
+  },
+};
+
+function parseMetaTargetingEntities(raw: unknown): Array<{ id: string; name?: string }> {
+  if (!Array.isArray(raw)) return [];
+  const items: Array<{ id: string; name?: string }> = [];
+  for (const entry of raw) {
+    if (typeof entry === 'object' && entry !== null) {
+      const obj = entry as Record<string, unknown>;
+      const id = typeof obj['id'] === 'string' ? obj['id'].trim() : '';
+      const name = typeof obj['name'] === 'string' ? obj['name'].trim() : undefined;
+      if (id.length > 0) {
+        items.push({ id, ...(name ? { name } : {}) });
+      }
+    } else if (typeof entry === 'string') {
+      const trimmed = entry.trim();
+      if (/^\d+$/.test(trimmed)) {
+        items.push({ id: trimmed });
+      }
+    }
+  }
+  return items;
+}
+
+/**
+ * Translates AdPilot's camelCase Wizard `audience` + `placements` structure into the
+ * official Meta Marketing API `targeting` spec. Already-native Meta `targeting` objects
+ * (`geo_locations`, `flexible_spec`, `publisher_platforms`, `age_min`) pass through unchanged.
+ */
+export function buildMetaTargetingSpec(
+  rawInput: Record<string, unknown> | null | undefined,
+  rawPlacements?: unknown,
+): Record<string, unknown> {
+  const src = rawInput ?? {};
+  const isAlreadyMetaNative =
+    src['geo_locations'] !== undefined ||
+    src['flexible_spec'] !== undefined ||
+    src['publisher_platforms'] !== undefined ||
+    src['age_min'] !== undefined;
+
+  if (isAlreadyMetaNative && src['ageMin'] === undefined && src['geo'] === undefined) {
+    return src;
+  }
+
+  const out: Record<string, unknown> = {};
+
+  if (typeof src['ageMin'] === 'number' && Number.isFinite(src['ageMin'])) {
+    out['age_min'] = Math.max(13, Math.min(65, Math.round(src['ageMin'])));
+  }
+  if (typeof src['ageMax'] === 'number' && Number.isFinite(src['ageMax'])) {
+    out['age_max'] = Math.max(18, Math.min(65, Math.round(src['ageMax'])));
+  }
+
+  if (Array.isArray(src['genders'])) {
+    const mappedGenders = (src['genders'] as unknown[])
+      .map((g) => String(g).toUpperCase())
+      .flatMap((g) => (g === 'MALE' || g === '1' ? [1] : g === 'FEMALE' || g === '2' ? [2] : []));
+    if (mappedGenders.length > 0 && mappedGenders.length < 2) {
+      out['genders'] = mappedGenders;
+    }
+  }
+
+  const countries = Array.isArray(src['geo'])
+    ? (src['geo'] as unknown[])
+        .map((c) => String(c).trim().toUpperCase())
+        .filter((c) => /^[A-Z]{2}$/.test(c))
+    : [];
+  const customAudiences = Array.isArray(src['customAudienceIds'])
+    ? (src['customAudienceIds'] as unknown[])
+        .map((id) => String(id).trim())
+        .filter(Boolean)
+        .map((id) => ({ id }))
+    : [];
+
+  if (countries.length > 0) {
+    out['geo_locations'] = { countries };
+  } else if (customAudiences.length === 0) {
+    out['geo_locations'] = { countries: ['BD'] };
+  }
+
+  if (customAudiences.length > 0) {
+    out['custom_audiences'] = customAudiences;
+  }
+
+  const flexibleSpec: Array<Record<string, unknown>> = [];
+  const interests = parseMetaTargetingEntities(src['interests']);
+  if (interests.length > 0) {
+    flexibleSpec.push({ interests });
+  }
+  const behaviors = parseMetaTargetingEntities(src['behaviors']);
+  if (behaviors.length > 0) {
+    flexibleSpec.push({ behaviors });
+  }
+  if (flexibleSpec.length > 0) {
+    out['flexible_spec'] = flexibleSpec;
+  }
+
+  if (Array.isArray(rawPlacements) && rawPlacements.length > 0) {
+    const platforms = new Set<string>();
+    const positionsByKey: Record<string, Set<string>> = {};
+    for (const p of rawPlacements) {
+      const spec = META_PLACEMENT_MAP[String(p).toLowerCase()];
+      if (!spec) continue;
+      platforms.add(spec.platform);
+      if (spec.positionKey && spec.position) {
+        positionsByKey[spec.positionKey] ??= new Set<string>();
+        positionsByKey[spec.positionKey]!.add(spec.position);
+      }
+    }
+    if (platforms.size > 0) {
+      out['publisher_platforms'] = Array.from(platforms);
+      for (const [k, set] of Object.entries(positionsByKey)) {
+        out[k] = Array.from(set);
+      }
+    }
+  }
+
+  return out;
 }
 
 export class MetaAdapter implements PlatformAdapter {
@@ -454,12 +613,13 @@ export class MetaAdapter implements PlatformAdapter {
         }
       }
 
-      const targeting =
+      const rawTargetingInput =
         typeof s['audience'] === 'object' && s['audience'] !== null
           ? (s['audience'] as Record<string, unknown>)
           : typeof s['targeting'] === 'object' && s['targeting'] !== null
             ? (s['targeting'] as Record<string, unknown>)
             : {};
+      const targeting = buildMetaTargetingSpec(rawTargetingInput, s['placements']);
       const countries = extractTargetedCountries(targeting);
       const targetsEu = countries.some((c) => EU_DSA_COUNTRIES.has(c));
       const hasDsa =
@@ -490,6 +650,21 @@ export class MetaAdapter implements PlatformAdapter {
           }
         }
       });
+
+      const optGoal = String(s['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS');
+      const objective = String(payload['objective'] ?? 'OUTCOME_SALES');
+      if (
+        (objective === 'OUTCOME_SALES' || optGoal === 'OFFSITE_CONVERSIONS') &&
+        !s['pixelId'] &&
+        !s['productSetId']
+      ) {
+        warnings.push({
+          path: `adSets[${idx}].pixelId`,
+          code: 'META_PIXEL_RECOMMENDED',
+          message:
+            'Conversion optimization (OFFSITE_CONVERSIONS) requires a Meta Pixel ID (pixelId) on live accounts.',
+        });
+      }
     });
 
     return { valid: errors.length === 0, errors, warnings };
@@ -597,12 +772,13 @@ export class MetaAdapter implements PlatformAdapter {
           ? parseMicros(s['bidAmountMicros'])
           : null;
 
-      const targeting =
+      const rawTargetingInput =
         typeof s['audience'] === 'object' && s['audience'] !== null
           ? (s['audience'] as Record<string, unknown>)
           : typeof s['targeting'] === 'object' && s['targeting'] !== null
             ? (s['targeting'] as Record<string, unknown>)
             : {};
+      const targeting = buildMetaTargetingSpec(rawTargetingInput, s['placements']);
 
       const schedule = Array.isArray(s['adSchedule'])
         ? (s['adSchedule'] as AdScheduleWindowDomain[])
@@ -845,7 +1021,10 @@ export class MetaAdapter implements PlatformAdapter {
           ? { dsa_beneficiary: payload['dsaBeneficiary'] }
           : {}),
         ...(typeof payload['dsaPayor'] === 'string' ? { dsa_payor: payload['dsaPayor'] } : {}),
-        targeting: payload['audience'] ?? payload['targeting'] ?? {},
+        targeting: buildMetaTargetingSpec(
+          (payload['audience'] ?? payload['targeting'] ?? {}) as Record<string, unknown>,
+          payload['placements'],
+        ),
       },
     );
 
@@ -1443,6 +1622,26 @@ export class MetaAdapter implements PlatformAdapter {
     throw new NotSupportedError(
       'Keyword Planner ideas are Google-only; use searchTargetingOptions on META.',
     );
+  }
+
+  async listPromotablePages(accountExternalId: string): Promise<PromotablePageDomain[]> {
+    const actId = ensureMetaActPrefix(accountExternalId);
+    const rows = await this.client.paginateAll<{
+      id: string;
+      name?: string;
+      category?: string;
+      instagram_accounts?: { data?: Array<{ id?: string }> };
+    }>(`/${actId}/promote_pages`, {
+      fields: 'id,name,category,instagram_accounts{id}',
+      limit: '100',
+    });
+
+    return rows.map((p) => ({
+      id: p.id,
+      name: p.name ?? `Page ${p.id}`,
+      category: p.category ?? null,
+      instagramActorId: p.instagram_accounts?.data?.[0]?.id ?? null,
+    }));
   }
 
   // ─── Extensions, Instant Lead Forms, Catalogs & Experiments (B.4) ───

@@ -22,6 +22,7 @@ import { ConnectionAdapterResolver } from '../connections/connection-adapter.res
 import { GuardrailsService } from '../guardrails/guardrails.service';
 import { CampaignsRepository, DraftWithAccount } from './campaigns.repository';
 import { evaluateDraftBudgetGuardrail } from './draft-budget-guardrail';
+import { resolveNestedCreativesInPayload } from './draft-creative-resolver';
 
 interface PublishExecutionResult {
   readonly response: PublishDraftResponse;
@@ -217,9 +218,10 @@ export class DraftPublisherService {
     version: number,
   ): Promise<PublishExecutionResult> {
     const adapter = this.adapterResolver.forConnection(draft.account.connection);
+    const resolvedPayload = await resolveNestedCreativesInPayload(this.repo, payload);
     const payloadWithCurrency: Record<string, unknown> = {
       currency: draft.account.currency,
-      ...payload,
+      ...resolvedPayload,
     };
     const tree = await adapter.publishCampaignTree({
       accountExternalId: draft.account.externalId,
@@ -466,11 +468,33 @@ export class DraftPublisherService {
     }
 
     const adapter = this.adapterResolver.forConnection(draft.account.connection);
+    let enrichedPayload: Record<string, unknown> = {
+      ...payload,
+      adGroupExternalId: adGroup.externalId,
+    };
+    if (typeof payload['creativeId'] === 'string' && !payload['creativeExternalId']) {
+      const creative = await this.repo.findCreativeById(payload['creativeId']);
+      if (creative) {
+        enrichedPayload = {
+          ...enrichedPayload,
+          ...(creative.externalId ? { creativeExternalId: creative.externalId } : {}),
+          creative: {
+            name: creative.name,
+            type: creative.type,
+            headline: creative.headline,
+            body: creative.body,
+            callToAction: creative.callToAction,
+            landingUrl: creative.landingUrl,
+            mediaUrl: creative.mediaUrl,
+          },
+        };
+      }
+    }
     const ref = await adapter.createAd({
       accountExternalId: draft.account.externalId,
       platform: draft.platform,
       kind: draft.kind,
-      payload: { ...payload, adGroupExternalId: adGroup.externalId },
+      payload: enrichedPayload,
     });
 
     const ad = await this.repo.createAdRecord({

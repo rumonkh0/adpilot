@@ -1,19 +1,32 @@
 import {
+  AudiencesListResponseSchema,
   CampaignsAnalyticsResponseSchema,
+  ConversionTrackersListResponseSchema,
   DraftDetailSchema,
   DraftSummarySchema,
   KeywordIdeasResponseSchema,
+  MediaAssetItemSchema,
+  MediaAssetsListResponseSchema,
+  ProductCatalogsListResponseSchema,
+  PromotablePagesResponseSchema,
   TargetingSearchResponseSchema,
+  type AudiencesListResponse,
   type CampaignsAnalyticsResponse,
+  type ConversionTrackersListResponse,
   type CreateCreativeRequest,
   type CreateDraftRequest,
   type DraftDetail,
   type DraftSummary,
   type KeywordIdeasRequest,
   type KeywordIdeasResponse,
+  type MediaAssetItem,
+  type MediaAssetsListResponse,
   type Platform,
+  type ProductCatalogsListResponse,
+  type PromotablePagesResponse,
   type TargetingSearchResponse,
   type UpdateDraftRequest,
+  type UploadMediaRequest,
 } from '@adpilot/shared';
 import { apiClient } from '@/core/api';
 import {
@@ -87,6 +100,48 @@ export const builderApi = {
         parentId: params.parentId,
         limit: 100,
       },
+      signal,
+    );
+  },
+
+  listMedia(
+    params: { accountId: string; kind?: 'IMAGE' | 'VIDEO' },
+    signal?: AbortSignal,
+  ): Promise<MediaAssetsListResponse> {
+    return apiClient.get(
+      '/media',
+      MediaAssetsListResponseSchema,
+      { accountId: params.accountId, kind: params.kind },
+      signal,
+    );
+  },
+
+  uploadMedia(body: UploadMediaRequest): Promise<MediaAssetItem> {
+    return apiClient.post('/media/upload', body, MediaAssetItemSchema);
+  },
+
+  listTrackers(accountId: string, signal?: AbortSignal): Promise<ConversionTrackersListResponse> {
+    return apiClient.get(
+      '/conversions/trackers',
+      ConversionTrackersListResponseSchema,
+      { accountId },
+      signal,
+    );
+  },
+
+  listAudiences(accountId: string, signal?: AbortSignal): Promise<AudiencesListResponse> {
+    return apiClient.get('/audiences', AudiencesListResponseSchema, { accountId }, signal);
+  },
+
+  listCatalogs(accountId: string, signal?: AbortSignal): Promise<ProductCatalogsListResponse> {
+    return apiClient.get('/catalogs', ProductCatalogsListResponseSchema, { accountId }, signal);
+  },
+
+  listPromotablePages(accountId: string, signal?: AbortSignal): Promise<PromotablePagesResponse> {
+    return apiClient.get(
+      '/discovery/pages',
+      PromotablePagesResponseSchema,
+      { accountId },
       signal,
     );
   },

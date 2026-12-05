@@ -30,6 +30,7 @@ import {
 } from '@/shared/ui';
 import { fmtDateTime } from '@/shared/utils/format';
 import { useCreateCreativeMutation, useCreativesLibrary } from '../queries';
+import { MediaAssetPicker } from './MediaAssetPicker';
 
 const CREATIVE_TYPES = [
   'RSA',
@@ -72,11 +73,13 @@ export function CreativeLibraryTab(): React.ReactElement {
       body: '',
       callToAction: 'SHOP_NOW',
       landingUrl: 'https://www.globalbrand.com.bd/',
+      mediaUrl: null,
     },
   });
 
   const selectedAccountId = watch('accountId');
   const selectedType = watch('type');
+  const mediaUrlValue = watch('mediaUrl') ?? '';
 
   const openModal = () => {
     reset({
@@ -87,6 +90,7 @@ export function CreativeLibraryTab(): React.ReactElement {
       body: '',
       callToAction: 'SHOP_NOW',
       landingUrl: 'https://www.globalbrand.com.bd/',
+      mediaUrl: null,
     });
     setDialogOpen(true);
   };
@@ -99,6 +103,7 @@ export function CreativeLibraryTab(): React.ReactElement {
         body: values.body || null,
         callToAction: values.callToAction || null,
         landingUrl: values.landingUrl || null,
+        mediaUrl: values.mediaUrl || null,
       });
       toast.success('Creative saved to library.');
       setDialogOpen(false);
@@ -285,6 +290,43 @@ export function CreativeLibraryTab(): React.ReactElement {
                   <p className="text-xs text-rose-500">{errors.landingUrl.message}</p>
                 )}
               </div>
+            </div>
+
+            {selectedAccountId && (
+              <MediaAssetPicker
+                accountId={selectedAccountId}
+                kind={selectedType === 'VIDEO' ? 'VIDEO' : 'IMAGE'}
+                preferUrl
+                label="Upload or Pick Media Asset (Optional)"
+                selectedRefs={mediaUrlValue ? [mediaUrlValue] : []}
+                onSelectRef={(ref, item) => {
+                  const urlCandidate = item?.url ?? ref;
+                  if (urlCandidate.startsWith('http://') || urlCandidate.startsWith('https://')) {
+                    setValue('mediaUrl', urlCandidate, { shouldValidate: true });
+                  } else {
+                    toast.info(
+                      `Asset uploaded (${ref}). Platform hashes attach directly inside Campaign Builder.`,
+                    );
+                  }
+                }}
+              />
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="cr-media-url">Media URL (Optional https:// URL)</Label>
+              <Input
+                id="cr-media-url"
+                placeholder="https://cdn.globalbrand.com.bd/hero.jpg"
+                value={mediaUrlValue}
+                onChange={(e) =>
+                  setValue('mediaUrl', e.target.value.trim() ? e.target.value : null, {
+                    shouldValidate: true,
+                  })
+                }
+              />
+              {errors.mediaUrl && (
+                <p className="text-xs text-rose-500">{errors.mediaUrl.message}</p>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

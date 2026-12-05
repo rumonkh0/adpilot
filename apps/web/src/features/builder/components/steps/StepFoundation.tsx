@@ -2,6 +2,7 @@ import type { AdAccountItem, DraftKind } from '@adpilot/shared';
 import React from 'react';
 import { PlatformBadge, SectionCard } from '@/shared/patterns';
 import {
+  Button,
   Input,
   Label,
   Select,
@@ -10,8 +11,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/shared/ui';
-import { createInitialBuilderState, type BuilderState } from '../../model';
-import { useParentEntities } from '../../queries';
+import {
+  createInitialBuilderState,
+  type BuilderState,
+  type GoogleChannelType,
+} from '../../model';
+import {
+  useBuilderCatalogs,
+  useBuilderTrackers,
+  useParentEntities,
+  usePromotablePages,
+} from '../../queries';
 
 const META_OBJECTIVES = [
   'OUTCOME_SALES',
@@ -19,7 +29,32 @@ const META_OBJECTIVES = [
   'OUTCOME_TRAFFIC',
   'OUTCOME_ENGAGEMENT',
   'OUTCOME_AWARENESS',
+  'OUTCOME_APP_PROMOTION',
 ] as const;
+
+const META_SPECIAL_CATEGORIES = [
+  'CREDIT',
+  'EMPLOYMENT',
+  'HOUSING',
+  'ISSUES_ELECTIONS_POLITICS',
+] as const;
+
+const META_CONVERSION_EVENTS = [
+  'PURCHASE',
+  'LEAD',
+  'ADD_TO_CART',
+  'INITIATE_CHECKOUT',
+  'COMPLETE_REGISTRATION',
+  'VIEW_CONTENT',
+] as const;
+
+const GOOGLE_CHANNELS: Array<{ value: GoogleChannelType; label: string }> = [
+  { value: 'SEARCH', label: 'Search (Responsive Search Ads & Keywords)' },
+  { value: 'PERFORMANCE_MAX', label: 'Performance Max (Asset Groups & Search Themes)' },
+  { value: 'SHOPPING', label: 'Shopping (Merchant Center Product Feed)' },
+  { value: 'DISPLAY', label: 'Display (Responsive Display Ads)' },
+  { value: 'VIDEO', label: 'Video (YouTube Responsive Video Ads)' },
+];
 
 export function StepFoundation({
   state,
@@ -32,6 +67,7 @@ export function StepFoundation({
   isEditing: boolean;
   onChange: (next: BuilderState) => void;
 }): React.ReactElement {
+  const isMeta = state.platform === 'META';
   const campaignsQuery = useParentEntities(
     state.accountId,
     'campaign',
@@ -44,6 +80,15 @@ export function StepFoundation({
     state.parentCampaignId || undefined,
     state.kind === 'AD' && Boolean(state.parentCampaignId),
   );
+  const pagesQuery = usePromotablePages(state.accountId, isMeta);
+  const trackersQuery = useBuilderTrackers(state.accountId);
+  const catalogsQuery = useBuilderCatalogs(state.accountId, isMeta && state.kind === 'CAMPAIGN');
+
+  const metaPages = pagesQuery.data?.data ?? [];
+  const metaPixels = (trackersQuery.data?.data ?? []).filter(
+    (t) => t.platform === 'META' && t.kind === 'PIXEL',
+  );
+  const metaCatalogs = catalogsQuery.data?.data ?? [];
 
   const handleAccountChange = (accountId: string) => {
     const account = accounts.find((a) => a.id === accountId);
@@ -65,13 +110,26 @@ export function StepFoundation({
       currency: account.currency,
       parentCampaignId: '',
       parentAdGroupId: '',
+      metaPageId: '',
+      metaPixelId: '',
+      metaCatalogId: '',
+    });
+  };
+
+  const toggleSpecialCategory = (cat: string) => {
+    const exists = state.specialAdCategories.includes(cat);
+    onChange({
+      ...state,
+      specialAdCategories: exists
+        ? state.specialAdCategories.filter((c) => c !== cat)
+        : [...state.specialAdCategories, cat],
     });
   };
 
   return (
     <SectionCard
-      title="Step 1 · Channel, Account & Structure"
-      description="Choose the ad account, draft kind, and core naming"
+      title="Step 1 · Channel, Account & Native Identity"
+      description="Choose the ad account, campaign type, Facebook Page / Pixel (Meta), or channel (Google)"
     >
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="space-y-1.5">
@@ -194,33 +252,285 @@ export function StepFoundation({
           />
         </div>
 
-        {state.platform === 'META' && state.kind === 'CAMPAIGN' && (
+        {state.platform === 'GOOGLE' && state.kind === 'CAMPAIGN' && (
+          <>
+            <div className="space-y-1.5">
+              <Label>Google Advertising Channel</Label>
+              <Select
+                value={state.googleChannelType}
+                onValueChange={(val) =>
+                  onChange({ ...state, googleChannelType: val as GoogleChannelType })
+                }
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {GOOGLE_CHANNELS.map((ch) => (
+                    <SelectItem key={ch.value} value={ch.value}>
+                      {ch.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {state.googleChannelType === 'SHOPPING' && (
+              <>
+                <div className="space-y-1.5">
+                  <Label htmlFor="google-merchant-id">Merchant Center ID (Required)</Label>
+                  <Input
+                    id="google-merchant-id"
+                    value={state.googleMerchantId}
+                    onChange={(e) => onChange({ ...state, googleMerchantId: e.target.value })}
+                    placeholder="123456789"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="google-sales-country">Feed Sales Country (ISO)</Label>
+                  <Input
+                    id="google-sales-country"
+                    value={state.googleSalesCountry}
+                    onChange={(e) =>
+                      onChange({ ...state, googleSalesCountry: e.target.value.toUpperCase() })
+                    }
+                    placeholder="BD"
+                  />
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {isMeta && state.kind === 'CAMPAIGN' && (
+          <>
+            <div className="space-y-1.5">
+              <Label>Meta Campaign Objective</Label>
+              <Select
+                value={state.metaAdvantagePlusShopping ? 'OUTCOME_SALES' : state.objective}
+                disabled={state.metaAdvantagePlusShopping}
+                onValueChange={(val) => onChange({ ...state, objective: val })}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {META_OBJECTIVES.map((obj) => (
+                    <SelectItem key={obj} value={obj}>
+                      {obj}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Budget Level (CBO vs ABO)</Label>
+              <Select
+                value={state.metaAdvantagePlusShopping ? 'CBO' : state.metaAdSetBudgetMode}
+                disabled={state.metaAdvantagePlusShopping}
+                onValueChange={(val) =>
+                  onChange({ ...state, metaAdSetBudgetMode: val as 'CBO' | 'ABO' })
+                }
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="CBO">Advantage+ Campaign Budget (CBO)</SelectItem>
+                  <SelectItem value="ABO">Ad Set Budget Optimization (ABO)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </>
+        )}
+
+        {isMeta && (state.kind === 'CAMPAIGN' || state.kind === 'AD') && (
           <div className="space-y-1.5">
-            <Label>Meta Campaign Objective</Label>
-            <Select
-              value={state.objective}
-              onValueChange={(val) => onChange({ ...state, objective: val })}
-            >
-              <SelectTrigger className="h-9 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {META_OBJECTIVES.map((obj) => (
-                  <SelectItem key={obj} value={obj}>
-                    {obj}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label htmlFor="meta-page-id">Facebook Page Identity (pageId)</Label>
+            {metaPages.length > 0 && (
+              <Select
+                value={metaPages.some((p) => p.id === state.metaPageId) ? state.metaPageId : 'CUSTOM'}
+                onValueChange={(val) =>
+                  onChange({ ...state, metaPageId: val === 'CUSTOM' ? '' : val })
+                }
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Choose a connected Facebook Page" />
+                </SelectTrigger>
+                <SelectContent>
+                  {metaPages.map((pg) => (
+                    <SelectItem key={pg.id} value={pg.id}>
+                      {pg.name} (ID: {pg.id}
+                      {pg.instagramActorId ? ' + IG' : ''})
+                    </SelectItem>
+                  ))}
+                  <SelectItem value="CUSTOM">Enter Page ID manually…</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+            <Input
+              id="meta-page-id"
+              value={state.metaPageId}
+              onChange={(e) => onChange({ ...state, metaPageId: e.target.value })}
+              placeholder="Facebook Page ID (e.g. 102938475610293)"
+              className="h-8 text-xs font-mono"
+            />
+          </div>
+        )}
+
+        {isMeta && state.kind !== 'AD' && (
+          <div className="space-y-1.5">
+            <Label htmlFor="meta-pixel-id">Meta Pixel / Dataset & Event</Label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Select
+                value={
+                  metaPixels.some((p) => p.externalId === state.metaPixelId)
+                    ? state.metaPixelId
+                    : 'NONE'
+                }
+                onValueChange={(val) =>
+                  onChange({ ...state, metaPixelId: val === 'NONE' ? '' : val })
+                }
+              >
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue placeholder="Select Pixel" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE">No / Manual Pixel</SelectItem>
+                  {metaPixels.map((px) => (
+                    <SelectItem key={px.id} value={px.externalId}>
+                      {px.name} ({px.externalId})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={state.metaConversionEvent}
+                onValueChange={(val) => onChange({ ...state, metaConversionEvent: val })}
+              >
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {META_CONVERSION_EVENTS.map((ev) => (
+                    <SelectItem key={ev} value={ev}>
+                      {ev}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Input
+              id="meta-pixel-id"
+              value={state.metaPixelId}
+              onChange={(e) => onChange({ ...state, metaPixelId: e.target.value })}
+              placeholder="Optional Pixel ID override (required for OFFSITE_CONVERSIONS)"
+              className="h-8 text-xs font-mono"
+            />
           </div>
         )}
       </div>
 
+      {isMeta && state.kind === 'CAMPAIGN' && (
+        <div className="mt-4 space-y-3 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-foreground">
+                Advantage+ Shopping & Catalog
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                Enable Advantage+ Shopping Campaign or attach a Commerce Catalog
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={state.metaAdvantagePlusShopping ? 'default' : 'outline'}
+              onClick={() =>
+                onChange({
+                  ...state,
+                  metaAdvantagePlusShopping: !state.metaAdvantagePlusShopping,
+                  objective: !state.metaAdvantagePlusShopping ? 'OUTCOME_SALES' : state.objective,
+                  metaAdSetBudgetMode: !state.metaAdvantagePlusShopping
+                    ? 'CBO'
+                    : state.metaAdSetBudgetMode,
+                })
+              }
+            >
+              {state.metaAdvantagePlusShopping
+                ? 'Advantage+ Shopping: ON'
+                : 'Enable Advantage+ Shopping'}
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>Product Catalog (Optional)</Label>
+              {metaCatalogs.length > 0 && (
+                <Select
+                  value={
+                    metaCatalogs.some((c) => c.externalId === state.metaCatalogId)
+                      ? state.metaCatalogId
+                      : 'NONE'
+                  }
+                  onValueChange={(val) =>
+                    onChange({ ...state, metaCatalogId: val === 'NONE' ? '' : val })
+                  }
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue placeholder="Choose synced catalog" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="NONE">None / Manual</SelectItem>
+                    {metaCatalogs.map((cat) => (
+                      <SelectItem key={cat.id} value={cat.externalId}>
+                        {cat.name} ({cat.itemCount} items)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <Input
+                value={state.metaCatalogId}
+                onChange={(e) => onChange({ ...state, metaCatalogId: e.target.value })}
+                placeholder="Catalog external ID (if using Catalog / Advantage+)"
+                className="h-8 text-xs font-mono"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Special Ad Categories (Meta Compliance)</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {META_SPECIAL_CATEGORIES.map((cat) => {
+                  const selected = state.specialAdCategories.includes(cat);
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => toggleSpecialCategory(cat)}
+                      className={
+                        selected
+                          ? 'rounded border border-primary bg-primary/15 px-2.5 py-1 text-[11px] font-medium text-primary'
+                          : 'rounded border border-border bg-card px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground'
+                      }
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="mt-4 flex items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
         <PlatformBadge platform={state.platform} />
         <span>
-          New entities always publish in <strong>PAUSED</strong> status and must pass validation +
-          guardrails first.
+          New entities always publish in <strong>PAUSED</strong> status and must pass live platform
+          validation + guardrails first.
         </span>
       </div>
     </SectionCard>

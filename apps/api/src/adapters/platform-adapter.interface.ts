@@ -27,6 +27,7 @@ import {
   MetricRow,
   NegativeKeywordInput,
   ProductCatalogDomain,
+  PromotablePageDomain,
   PublishCreativeInput,
   PublishedCampaignTree,
   QualityQuery,
@@ -101,6 +102,7 @@ export interface ConversionManager {
 export interface DiscoveryProvider {
   searchTargetingOptions(input: TargetingSearchInput): Promise<TargetingOptionDomain[]>;
   generateKeywordIdeas(input: KeywordIdeasInput): Promise<KeywordIdeaDomain[]>; // Google only
+  listPromotablePages(accountExternalId: string): Promise<PromotablePageDomain[]>; // Meta only
 }
 
 export interface AdvancedFormatsManager {

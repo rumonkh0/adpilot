@@ -22,6 +22,10 @@ import { GuardedWriteExecutor } from '../../common/write-pipeline/guarded-write.
 import { ConnectionAdapterResolver } from '../connections/connection-adapter.resolver';
 import { GuardrailsService } from '../guardrails/guardrails.service';
 import { CampaignsRepository } from './campaigns.repository';
+import {
+  resolveAdCreativeInPayload,
+  resolveNestedCreativesInPayload,
+} from './draft-creative-resolver';
 import { evaluateDraftBudgetGuardrail } from './draft-budget-guardrail';
 
 function mapDraftSummary(d: Draft): DraftSummary {
@@ -171,7 +175,15 @@ export class DraftsService {
 
     const mode = draft.account.connection.mode as DbMode;
     const adapter = this.adapterResolver.forConnection(draft.account.connection);
-    const payload = (draft.payload as Record<string, unknown>) ?? {};
+    const rawPayload = (draft.payload as Record<string, unknown>) ?? {};
+    const basePayload: Record<string, unknown> = {
+      currency: draft.account.currency,
+      ...rawPayload,
+    };
+    const payload =
+      draft.kind === 'AD'
+        ? await resolveAdCreativeInPayload(this.repo, basePayload)
+        : await resolveNestedCreativesInPayload(this.repo, basePayload);
 
     // 1. Platform validate-only check (pure, no side effects)
     const validation = await adapter.validateDraft({

@@ -14,6 +14,7 @@ import {
   MediaAssetItemSchema,
   MediaAssetsListResponseSchema,
   ProductCatalogsListResponseSchema,
+  PromotablePagesResponseSchema,
   PublishCreativeResponseSchema,
   PublishDraftResponseSchema,
   SendConversionEventsResponseSchema,
@@ -417,6 +418,18 @@ describe('Advanced Platform Capabilities: Media, Nested Tree Publish, Audiences,
       .set('Authorization', authHeader)
       .expect(200);
     expect(TargetingSearchResponseSchema.parse(targetSearch.body).data.length).toBeGreaterThan(0);
+
+    // Meta promotable Facebook pages discovery (200 on Meta, 422 NOT_SUPPORTED on Google)
+    const pagesRes = await request(app.getHttpServer())
+      .get(`/api/v1/discovery/pages?accountId=${metaAccountId}`)
+      .set('Authorization', authHeader)
+      .expect(200);
+    expect(PromotablePagesResponseSchema.parse(pagesRes.body).data.length).toBeGreaterThan(0);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/discovery/pages?accountId=${googleAccountId}`)
+      .set('Authorization', authHeader)
+      .expect(422);
 
     // Google Keyword Planner ideas (200 on Google, 422 NOT_SUPPORTED on Meta)
     const kwIdeasRes = await request(app.getHttpServer())

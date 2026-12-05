@@ -165,6 +165,7 @@ const CAPABILITY_INVOKERS: Record<
       name: 'Lead Form',
       spec: { pageId: '111', privacyPolicyUrl: 'https://example.com/privacy' },
     }),
+  PROMOTABLE_PAGES: (adapter, accountExternalId) => adapter.listPromotablePages(accountExternalId),
   LEAD_FORMS: (adapter, accountExternalId) => adapter.fetchLeads(accountExternalId, 'form-1'),
   EXPERIMENTS: (adapter, accountExternalId) =>
     adapter.createExperiment({

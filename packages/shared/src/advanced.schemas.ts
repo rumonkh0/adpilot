@@ -260,6 +260,24 @@ export const KeywordIdeasResponseSchema = z.object({
 });
 export type KeywordIdeasResponse = z.infer<typeof KeywordIdeasResponseSchema>;
 
+export const PromotablePagesQuerySchema = z.object({
+  accountId: z.string().uuid(),
+});
+export type PromotablePagesQuery = z.infer<typeof PromotablePagesQuerySchema>;
+
+export const PromotablePageItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  category: z.string().nullable().optional(),
+  instagramActorId: z.string().nullable().optional(),
+});
+export type PromotablePageItem = z.infer<typeof PromotablePageItemSchema>;
+
+export const PromotablePagesResponseSchema = z.object({
+  data: z.array(PromotablePageItemSchema),
+});
+export type PromotablePagesResponse = z.infer<typeof PromotablePagesResponseSchema>;
+
 // ─── 5. Extensions, Instant Lead Forms, Catalogs & Split-Test Experiments ───
 
 export const ExtensionKindSchema = z.enum([

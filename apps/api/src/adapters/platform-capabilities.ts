@@ -13,6 +13,7 @@ export type PlatformCapability =
   | 'KEYWORD_IDEAS'
   | 'LOOKALIKE_AUDIENCES'
   | 'META_INSTANT_FORM'
+  | 'PROMOTABLE_PAGES'
   | 'LEAD_FORMS'
   | 'EXPERIMENTS';
 
@@ -34,6 +35,7 @@ export const PLATFORM_CAPABILITIES: Readonly<Record<Platform, ReadonlySet<Platfo
     'AGE_GENDER_BREAKDOWN',
     'LOOKALIKE_AUDIENCES',
     'META_INSTANT_FORM',
+    'PROMOTABLE_PAGES',
     'LEAD_FORMS',
     'EXPERIMENTS',
   ]),

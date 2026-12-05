@@ -48,6 +48,7 @@ import {
   NegativeKeywordDomain,
   NegativeKeywordInput,
   ProductCatalogDomain,
+  PromotablePageDomain,
   PublishCreativeInput,
   PublishedCampaignTree,
   QualityQuery,
@@ -80,6 +81,7 @@ import {
   normalizeGoogleMetricRow,
   normalizeGoogleNegativeKeyword,
   normalizeGoogleSearchTermRow,
+  resolveGoogleCountryCriterionId,
 } from './google.normalizer';
 import { GoogleAdsCredentials } from './google.types';
 
@@ -705,6 +707,17 @@ export class GoogleAdapter implements PlatformAdapter {
       );
     }
 
+    // Optional Geo & Language campaign criteria (from AdPilot Builder geoTargets / languages)
+    const campaignGeoOps = await this.buildGoogleGeoAndLanguageCriteriaOps(
+      draft.accountExternalId,
+      campaignResourceName,
+      payload['geoTargets'],
+      payload['languages'],
+    );
+    if (campaignGeoOps.length > 0) {
+      await this.client.mutate(draft.accountExternalId, 'campaignCriteria', campaignGeoOps);
+    }
+
     const publishedGroups: Array<PublishedCampaignTree['adGroups'][number]> = [];
     const publishedNegatives: Array<PublishedCampaignTree['negativeKeywords'][number]> = [];
 
@@ -1155,12 +1168,26 @@ export class GoogleAdapter implements PlatformAdapter {
   async createAd(draft: DraftPayload): Promise<ExternalRef> {
     const cleanCustomer = stripGoogleCustomerId(draft.accountExternalId);
     const adGroupExtId = String(draft.payload['adGroupExternalId'] ?? '');
+    let adPayload = draft.payload['ad'] as Record<string, unknown> | undefined;
+    if (!adPayload && typeof draft.payload['creative'] === 'object' && draft.payload['creative'] !== null) {
+      const cr = draft.payload['creative'] as Record<string, unknown>;
+      const finalUrl = String(cr['landingUrl'] ?? cr['finalUrl'] ?? 'https://example.com');
+      const headline = String(cr['headline'] ?? cr['name'] ?? 'Official Store');
+      const body = String(cr['body'] ?? 'Explore official products today.');
+      adPayload = {
+        finalUrls: [finalUrl],
+        responsiveSearchAd: {
+          headlines: [{ text: headline.slice(0, 30) }, { text: 'Shop Official Store' }, { text: 'Fast Delivery' }],
+          descriptions: [{ text: body.slice(0, 90) }, { text: 'Order online with full warranty.' }],
+        },
+      };
+    }
     const res = await this.client.mutate(draft.accountExternalId, 'adGroupAds', [
       {
         create: {
           adGroup: `customers/${cleanCustomer}/adGroups/${adGroupExtId}`,
           status: 'PAUSED',
-          ad: draft.payload['ad'] ?? {},
+          ad: adPayload ?? {},
         },
       },
     ]);
@@ -1171,6 +1198,74 @@ export class GoogleAdapter implements PlatformAdapter {
       entityType: 'AD',
       externalId: extractResourceId(res.results?.[0]?.resourceName),
     };
+  }
+
+  private async buildGoogleGeoAndLanguageCriteriaOps(
+    accountExternalId: string,
+    campaignResourceName: string,
+    rawGeos: unknown,
+    rawLangs: unknown,
+  ): Promise<Array<Record<string, unknown>>> {
+    const ops: Array<Record<string, unknown>> = [];
+
+    if (Array.isArray(rawGeos)) {
+      for (const entry of rawGeos) {
+        const raw = String(entry ?? '').trim();
+        if (!raw) continue;
+        let id = resolveGoogleCountryCriterionId(raw);
+        if (!id && /^[A-Za-z]{2}$/.test(raw)) {
+          const rows = await this.client.searchStream(
+            accountExternalId,
+            `SELECT geo_target_constant.id FROM geo_target_constant WHERE geo_target_constant.country_code = '${raw.toUpperCase()}' AND geo_target_constant.target_type = 'Country' AND geo_target_constant.status = 'ENABLED' LIMIT 1`,
+          );
+          const found = (rows[0] as unknown as { geoTargetConstant?: { id?: string } })?.geoTargetConstant?.id;
+          if (found) id = String(found);
+        }
+        if (id) {
+          ops.push({
+            create: {
+              campaign: campaignResourceName,
+              location: { geoTargetConstant: `geoTargetConstants/${id}` },
+            },
+          });
+        }
+      }
+    }
+
+    const COMMON_LANGUAGES: Readonly<Record<string, string>> = {
+      en: '1000',
+      es: '1003',
+      fr: '1002',
+      de: '1001',
+      ar: '1019',
+      bn: '1056',
+      hi: '1023',
+    };
+    if (Array.isArray(rawLangs)) {
+      for (const entry of rawLangs) {
+        const raw = String(entry ?? '').trim().toLowerCase();
+        if (!raw) continue;
+        let langId = /^\d+$/.test(raw) ? raw : (COMMON_LANGUAGES[raw] ?? null);
+        if (!langId && /^[a-z]{2,3}$/.test(raw)) {
+          const rows = await this.client.searchStream(
+            accountExternalId,
+            `SELECT language_constant.id FROM language_constant WHERE language_constant.code = '${raw}' AND language_constant.targetable = TRUE LIMIT 1`,
+          );
+          const found = (rows[0] as unknown as { languageConstant?: { id?: string } })?.languageConstant?.id;
+          if (found) langId = String(found);
+        }
+        if (langId) {
+          ops.push({
+            create: {
+              campaign: campaignResourceName,
+              language: { languageConstant: `languageConstants/${langId}` },
+            },
+          });
+        }
+      }
+    }
+
+    return ops;
   }
 
   async setStatus(ref: ExternalRef, status: EntityStatus): Promise<void> {
@@ -1858,6 +1953,10 @@ export class GoogleAdapter implements PlatformAdapter {
         currency: input.currency,
       };
     });
+  }
+
+  async listPromotablePages(_accountExternalId?: string): Promise<PromotablePageDomain[]> {
+    throw new NotSupportedError('Promotable Facebook Pages are only supported on platform META.');
   }
 
   // ─── Extensions, Lead Forms, Catalogs & Experiments (B.4) ───

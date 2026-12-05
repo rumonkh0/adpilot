@@ -22,6 +22,7 @@ import {
   parseMicros,
   ProductCatalogItem,
   ProductCatalogsListResponse,
+  PromotablePagesResponse,
   PublishCreativeRequest,
   PublishCreativeResponse,
   SendConversionEventsRequest,
@@ -585,11 +586,6 @@ export class PlatformOpsService {
     }
     if (tracker.platform === 'META' && tracker.kind === 'CUSTOM_CONVERSION') {
       throw new ValidationError(
-        'Meta Conversions API events must be sent to a PIXEL tracker, not a CUSTOM_CONVERSION tracker.',
-      );
-    }
-    if (tracker.platform === 'META' && tracker.kind === 'CUSTOM_CONVERSION') {
-      throw new ValidationError(
         'Meta Conversions API events must be sent to a Meta Pixel (kind=PIXEL), not a Custom Conversion.',
       );
     }
@@ -730,6 +726,25 @@ export class PlatformOpsService {
         lowTopOfPageBidMicros: i.lowTopOfPageBidMicros.toString(),
         highTopOfPageBidMicros: i.highTopOfPageBidMicros.toString(),
         currency: i.currency,
+      })),
+    };
+  }
+
+  async listPromotablePages(accountId: string): Promise<PromotablePagesResponse> {
+    const account = await this.repo.findAccountWithConnection(accountId);
+    if (!account) {
+      throw new NotFoundError(`AdAccount ${accountId} was not found.`);
+    }
+
+    const adapter = this.adapterResolver.forConnection(account.connection);
+    const pages = await adapter.listPromotablePages(account.externalId);
+
+    return {
+      data: pages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        category: p.category ?? null,
+        instagramActorId: p.instagramActorId ?? null,
       })),
     };
   }

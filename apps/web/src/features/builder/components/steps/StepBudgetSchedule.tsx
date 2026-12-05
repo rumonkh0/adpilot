@@ -1,4 +1,4 @@
-import { BiddingStrategySchema, type AdScheduleWindow, type BiddingStrategyType, type DayOfWeekEnum } from '@adpilot/shared';
+import type { AdScheduleWindow, BiddingStrategyType, DayOfWeekEnum } from '@adpilot/shared';
 import { Plus, Trash2 } from 'lucide-react';
 import React from 'react';
 import { SectionCard } from '@/shared/patterns';
@@ -15,7 +15,21 @@ import {
 import { MoneyInput, tryDecimalToMicrosString } from '@/shared/writes';
 import type { BuilderState } from '../../model';
 
-const STRATEGIES = BiddingStrategySchema.options;
+const GOOGLE_STRATEGIES: BiddingStrategyType[] = [
+  'MAXIMIZE_CONVERSIONS',
+  'TARGET_CPA',
+  'MAXIMIZE_CONVERSION_VALUE',
+  'TARGET_ROAS',
+  'MANUAL_CPC',
+  'MAXIMIZE_CLICKS',
+];
+
+const META_STRATEGIES: BiddingStrategyType[] = [
+  'LOWEST_COST_WITHOUT_CAP',
+  'COST_CAP',
+  'LOWEST_COST_WITH_BID_CAP',
+];
+
 const DAYS: DayOfWeekEnum[] = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
 export function StepBudgetSchedule({
@@ -41,6 +55,24 @@ export function StepBudgetSchedule({
 
   const budgetMicros = tryDecimalToMicrosString(state.budgetAmount);
   const budgetValid = budgetMicros !== null && BigInt(budgetMicros) > 0n;
+  const availableStrategies = state.platform === 'GOOGLE' ? GOOGLE_STRATEGIES : META_STRATEGIES;
+  const showTargetCpa =
+    state.platform === 'GOOGLE' &&
+    (state.biddingStrategy === 'MAXIMIZE_CONVERSIONS' || state.biddingStrategy === 'TARGET_CPA');
+  const showTargetRoas =
+    state.platform === 'GOOGLE' &&
+    (state.biddingStrategy === 'MAXIMIZE_CONVERSION_VALUE' ||
+      state.biddingStrategy === 'TARGET_ROAS');
+  const showMetaBidCap =
+    state.platform === 'META' &&
+    (state.biddingStrategy === 'COST_CAP' || state.biddingStrategy === 'LOWEST_COST_WITH_BID_CAP');
+
+  const budgetScopeLabel =
+    state.platform === 'META' && state.kind === 'CAMPAIGN'
+      ? state.metaAdSetBudgetMode === 'ABO' && !state.metaAdvantagePlusShopping
+        ? 'Ad Set (ABO) '
+        : 'Campaign (CBO) '
+      : '';
 
   const addScheduleWindow = () => {
     const nextWindow: AdScheduleWindow = {
@@ -86,6 +118,7 @@ export function StepBudgetSchedule({
 
         <div className="space-y-1.5">
           <Label htmlFor="builder-budget">
+            {budgetScopeLabel}
             {state.budgetKind === 'LIFETIME' ? 'Lifetime' : 'Daily'} Budget ({state.currency})
           </Label>
           <MoneyInput
@@ -97,41 +130,91 @@ export function StepBudgetSchedule({
           />
         </div>
 
-        {state.kind === 'CAMPAIGN' && (
-          <>
-            <div className="space-y-1.5">
-              <Label>Bidding Strategy</Label>
-              <Select
-                value={state.biddingStrategy}
-                onValueChange={(v) =>
-                  onChange({ ...state, biddingStrategy: v as BiddingStrategyType })
-                }
-              >
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {STRATEGIES.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {s.replace(/_/g, ' ')}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+        {(state.kind === 'CAMPAIGN' || state.platform === 'META') && (
+          <div className="space-y-1.5">
+            <Label>Bidding Strategy ({state.platform})</Label>
+            <Select
+              value={
+                availableStrategies.includes(state.biddingStrategy)
+                  ? state.biddingStrategy
+                  : availableStrategies[0]
+              }
+              onValueChange={(v) =>
+                onChange({ ...state, biddingStrategy: v as BiddingStrategyType })
+              }
+            >
+              <SelectTrigger className="h-9 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {availableStrategies.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s.replace(/_/g, ' ')}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="builder-end-date">
-                End Date {state.budgetKind === 'LIFETIME' ? '(recommended)' : '(optional)'}
-              </Label>
-              <Input
-                id="builder-end-date"
-                type="date"
-                value={state.endDate}
-                onChange={(e) => onChange({ ...state, endDate: e.target.value })}
-              />
-            </div>
-          </>
+        {showTargetCpa && (
+          <div className="space-y-1.5">
+            <Label htmlFor="builder-target-cpa">
+              Target CPA ({state.currency}) {state.biddingStrategy === 'MAXIMIZE_CONVERSIONS' ? '(optional)' : ''}
+            </Label>
+            <MoneyInput
+              id="builder-target-cpa"
+              currency={state.currency}
+              value={state.targetCpa}
+              onChange={(val) => onChange({ ...state, targetCpa: val })}
+              placeholder="5.00"
+            />
+          </div>
+        )}
+
+        {showTargetRoas && (
+          <div className="space-y-1.5">
+            <Label htmlFor="builder-target-roas">
+              Target ROAS Ratio (e.g. 3.5 = 350%){' '}
+              {state.biddingStrategy === 'MAXIMIZE_CONVERSION_VALUE' ? '(optional)' : ''}
+            </Label>
+            <Input
+              id="builder-target-roas"
+              value={state.targetRoas}
+              onChange={(e) => onChange({ ...state, targetRoas: e.target.value })}
+              placeholder="3.5"
+            />
+          </div>
+        )}
+
+        {showMetaBidCap && (
+          <div className="space-y-1.5">
+            <Label htmlFor="builder-meta-bid-cap">
+              {state.biddingStrategy === 'COST_CAP' ? 'Target Cost Cap' : 'Maximum Bid Cap'} (
+              {state.currency})
+            </Label>
+            <MoneyInput
+              id="builder-meta-bid-cap"
+              currency={state.currency}
+              value={state.metaBidAmount}
+              onChange={(val) => onChange({ ...state, metaBidAmount: val })}
+              placeholder="1.50"
+            />
+          </div>
+        )}
+
+        {state.kind === 'CAMPAIGN' && (
+          <div className="space-y-1.5">
+            <Label htmlFor="builder-end-date">
+              End Date {state.budgetKind === 'LIFETIME' ? '(required for lifetime)' : '(optional)'}
+            </Label>
+            <Input
+              id="builder-end-date"
+              type="date"
+              value={state.endDate}
+              onChange={(e) => onChange({ ...state, endDate: e.target.value })}
+            />
+          </div>
         )}
       </div>
 

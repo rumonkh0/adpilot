@@ -563,6 +563,13 @@ export interface TargetingOptionDomain {
   readonly path?: string[];
 }
 
+export interface PromotablePageDomain {
+  readonly id: string;
+  readonly name: string;
+  readonly category?: string | null;
+  readonly instagramActorId?: string | null;
+}
+
 export interface KeywordIdeasInput {
   readonly accountExternalId: string;
   readonly currency: string;
