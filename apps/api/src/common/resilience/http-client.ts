@@ -49,6 +49,25 @@ export function sanitizeEndpointForLog(rawUrl: string): string {
   }
 }
 
+interface FetchHeadersLike {
+  forEach(callbackfn: (value: string, key: string) => void): void;
+}
+
+interface FetchResponseLike {
+  readonly status: number;
+  readonly headers: FetchHeadersLike;
+  text(): Promise<string>;
+}
+
+interface FetchRequestInitLike {
+  readonly method: PlatformHttpRequest['method'];
+  readonly headers?: Record<string, string>;
+  readonly body?: string | Uint8Array;
+  readonly signal?: AbortSignal;
+}
+
+type FetchFn = (url: string, init: FetchRequestInitLike) => Promise<FetchResponseLike>;
+
 export class FetchPlatformHttpClient implements PlatformHttpClient {
   async request(req: PlatformHttpRequest): Promise<PlatformHttpResponse> {
     const timeoutMs = req.timeoutMs ?? 20_000;
@@ -59,7 +78,9 @@ export class FetchPlatformHttpClient implements PlatformHttpClient {
           : typeof req.body === 'string'
             ? req.body
             : new Uint8Array(req.body);
-      const response = await fetch(req.url, {
+      // Avoid relying on ambient @types/node undici-types Response resolution in serverless compilers.
+      const fetchFn = globalThis.fetch as unknown as FetchFn;
+      const response = await fetchFn(req.url, {
         method: req.method,
         headers: req.headers,
         body: bodyPayload,
@@ -67,7 +88,7 @@ export class FetchPlatformHttpClient implements PlatformHttpClient {
       });
 
       const headers: Record<string, string> = {};
-      response.headers.forEach((value, key) => {
+      response.headers.forEach((value: string, key: string) => {
         headers[key.toLowerCase()] = value;
       });
       const bodyText = await response.text();

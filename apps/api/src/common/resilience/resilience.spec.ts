@@ -5,7 +5,7 @@ import {
   TransientError,
 } from '../errors/adpilot.error';
 import { CircuitBreaker } from './circuit-breaker';
-import { sanitizeEndpointForLog } from './http-client';
+import { FetchPlatformHttpClient, sanitizeEndpointForLog } from './http-client';
 import { TokenBucketRateLimiter } from './rate-limiter';
 import { withRetry } from './retry';
 
@@ -109,5 +109,34 @@ describe('Resilience utilities (retry, rate limiter, circuit breaker)', () => {
     );
     expect(clean).not.toContain('SECRET123');
     expect(clean).toContain('access_token=%5BREDACTED%5D');
+  });
+
+  it('normalizes status, lowercase headers, and body text in FetchPlatformHttpClient', async () => {
+    const originalFetch = globalThis.fetch;
+    const mockFetch = jest.fn().mockResolvedValue({
+      status: 200,
+      headers: new Map<string, string>([['X-Request-Id', 'req-123']]),
+      text: async () => '{"ok":true}',
+    });
+    globalThis.fetch = mockFetch as unknown as typeof globalThis.fetch;
+
+    try {
+      const client = new FetchPlatformHttpClient();
+      const result = await client.request({
+        method: 'POST',
+        url: 'https://example.test/api',
+        headers: { 'content-type': 'application/json' },
+        body: '{"hello":"world"}',
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({
+        status: 200,
+        headers: { 'x-request-id': 'req-123' },
+        bodyText: '{"ok":true}',
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
