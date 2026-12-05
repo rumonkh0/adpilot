@@ -90,6 +90,65 @@ export function StepFoundation({
   );
   const metaCatalogs = catalogsQuery.data?.data ?? [];
 
+  const activeMetaSet = state.metaAdSets[0];
+  const currentPixelId = activeMetaSet?.pixelId ?? '';
+  const currentConvEvent = activeMetaSet?.conversionEvent ?? 'PURCHASE';
+
+  const entityNameValue =
+    state.kind === 'AD_GROUP'
+      ? (state.platform === 'GOOGLE'
+          ? state.googleAdGroups[0]?.name
+          : state.metaAdSets[0]?.name) ?? state.name
+      : state.kind === 'AD'
+        ? (state.platform === 'GOOGLE'
+            ? state.googleAdGroups[0]?.ads[0]?.name
+            : state.metaAdSets[0]?.ads[0]?.name) ?? state.name
+        : state.name;
+
+  const handleEntityNameChange = (val: string) => {
+    if (state.kind === 'AD_GROUP') {
+      if (state.platform === 'GOOGLE') {
+        onChange({
+          ...state,
+          name: val,
+          googleAdGroups: state.googleAdGroups.map((g, i) => (i === 0 ? { ...g, name: val } : g)),
+        });
+      } else {
+        onChange({
+          ...state,
+          name: val,
+          metaAdSets: state.metaAdSets.map((s, i) => (i === 0 ? { ...s, name: val } : s)),
+        });
+      }
+      return;
+    }
+    if (state.kind === 'AD') {
+      if (state.platform === 'GOOGLE') {
+        onChange({
+          ...state,
+          name: val,
+          googleAdGroups: state.googleAdGroups.map((g, gi) =>
+            gi === 0
+              ? { ...g, ads: g.ads.map((a, ai) => (ai === 0 ? { ...a, name: val } : a)) }
+              : g,
+          ),
+        });
+      } else {
+        onChange({
+          ...state,
+          name: val,
+          metaAdSets: state.metaAdSets.map((s, si) =>
+            si === 0
+              ? { ...s, ads: s.ads.map((a, ai) => (ai === 0 ? { ...a, name: val } : a)) }
+              : s,
+          ),
+        });
+      }
+      return;
+    }
+    onChange({ ...state, name: val });
+  };
+
   const handleAccountChange = (accountId: string) => {
     const account = accounts.find((a) => a.id === accountId);
     if (!account) return;
@@ -111,8 +170,21 @@ export function StepFoundation({
       parentCampaignId: '',
       parentAdGroupId: '',
       metaPageId: '',
-      metaPixelId: '',
       metaCatalogId: '',
+      metaAdSets: state.metaAdSets.map((s) => ({ ...s, pixelId: '' })),
+    });
+  };
+
+  const applyMetaTrackingToAllSets = (patch: { pixelId?: string; conversionEvent?: string }) => {
+    onChange({
+      ...state,
+      metaAdSets: state.metaAdSets.map((s) => ({
+        ...s,
+        ...(patch.pixelId !== undefined ? { pixelId: patch.pixelId } : {}),
+        ...(patch.conversionEvent !== undefined
+          ? { conversionEvent: patch.conversionEvent }
+          : {}),
+      })),
     });
   };
 
@@ -227,23 +299,8 @@ export function StepFoundation({
           </Label>
           <Input
             id="builder-name"
-            value={
-              state.kind === 'AD_GROUP'
-                ? state.adGroupName
-                : state.kind === 'AD'
-                  ? state.adName
-                  : state.name
-            }
-            onChange={(e) => {
-              const val = e.target.value;
-              if (state.kind === 'AD_GROUP') {
-                onChange({ ...state, adGroupName: val, name: val });
-              } else if (state.kind === 'AD') {
-                onChange({ ...state, adName: val, name: val });
-              } else {
-                onChange({ ...state, name: val });
-              }
-            }}
+            value={entityNameValue}
+            onChange={(e) => handleEntityNameChange(e.target.value)}
             placeholder={
               state.platform === 'GOOGLE'
                 ? 'Brand Search — Winter Electronics'
@@ -259,7 +316,12 @@ export function StepFoundation({
               <Select
                 value={state.googleChannelType}
                 onValueChange={(val) =>
-                  onChange({ ...state, googleChannelType: val as GoogleChannelType })
+                  onChange({
+                    ...state,
+                    googleChannelType: val as GoogleChannelType,
+                    activeGroupIndex: 0,
+                    activeAdIndex: 0,
+                  })
                 }
               >
                 <SelectTrigger className="h-9 text-xs">
@@ -374,23 +436,23 @@ export function StepFoundation({
               value={state.metaPageId}
               onChange={(e) => onChange({ ...state, metaPageId: e.target.value })}
               placeholder="Facebook Page ID (e.g. 102938475610293)"
-              className="h-8 text-xs font-mono"
+              className="h-8 font-mono text-xs"
             />
           </div>
         )}
 
         {isMeta && state.kind !== 'AD' && (
           <div className="space-y-1.5">
-            <Label htmlFor="meta-pixel-id">Meta Pixel / Dataset & Event</Label>
+            <Label htmlFor="meta-pixel-id">Default Meta Pixel / Dataset &amp; Event</Label>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Select
                 value={
-                  metaPixels.some((p) => p.externalId === state.metaPixelId)
-                    ? state.metaPixelId
+                  metaPixels.some((p) => p.externalId === currentPixelId)
+                    ? currentPixelId
                     : 'NONE'
                 }
                 onValueChange={(val) =>
-                  onChange({ ...state, metaPixelId: val === 'NONE' ? '' : val })
+                  applyMetaTrackingToAllSets({ pixelId: val === 'NONE' ? '' : val })
                 }
               >
                 <SelectTrigger className="h-8 text-xs">
@@ -407,8 +469,8 @@ export function StepFoundation({
               </Select>
 
               <Select
-                value={state.metaConversionEvent}
-                onValueChange={(val) => onChange({ ...state, metaConversionEvent: val })}
+                value={currentConvEvent}
+                onValueChange={(val) => applyMetaTrackingToAllSets({ conversionEvent: val })}
               >
                 <SelectTrigger className="h-8 text-xs">
                   <SelectValue />
@@ -424,10 +486,10 @@ export function StepFoundation({
             </div>
             <Input
               id="meta-pixel-id"
-              value={state.metaPixelId}
-              onChange={(e) => onChange({ ...state, metaPixelId: e.target.value })}
+              value={currentPixelId}
+              onChange={(e) => applyMetaTrackingToAllSets({ pixelId: e.target.value })}
               placeholder="Optional Pixel ID override (required for OFFSITE_CONVERSIONS)"
-              className="h-8 text-xs font-mono"
+              className="h-8 font-mono text-xs"
             />
           </div>
         )}
@@ -438,7 +500,7 @@ export function StepFoundation({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold text-foreground">
-                Advantage+ Shopping & Catalog
+                Advantage+ Shopping &amp; Catalog
               </div>
               <div className="text-[11px] text-muted-foreground">
                 Enable Advantage+ Shopping Campaign or attach a Commerce Catalog
@@ -496,7 +558,7 @@ export function StepFoundation({
                 value={state.metaCatalogId}
                 onChange={(e) => onChange({ ...state, metaCatalogId: e.target.value })}
                 placeholder="Catalog external ID (if using Catalog / Advantage+)"
-                className="h-8 text-xs font-mono"
+                className="h-8 font-mono text-xs"
               />
             </div>
 

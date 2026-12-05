@@ -56,6 +56,12 @@ export function StepBudgetSchedule({
   const budgetMicros = tryDecimalToMicrosString(state.budgetAmount);
   const budgetValid = budgetMicros !== null && BigInt(budgetMicros) > 0n;
   const availableStrategies = state.platform === 'GOOGLE' ? GOOGLE_STRATEGIES : META_STRATEGIES;
+  const isMetaAbo =
+    state.platform === 'META' &&
+    state.kind === 'CAMPAIGN' &&
+    state.metaAdSetBudgetMode === 'ABO' &&
+    !state.metaAdvantagePlusShopping;
+
   const showTargetCpa =
     state.platform === 'GOOGLE' &&
     (state.biddingStrategy === 'MAXIMIZE_CONVERSIONS' || state.biddingStrategy === 'TARGET_CPA');
@@ -66,13 +72,6 @@ export function StepBudgetSchedule({
   const showMetaBidCap =
     state.platform === 'META' &&
     (state.biddingStrategy === 'COST_CAP' || state.biddingStrategy === 'LOWEST_COST_WITH_BID_CAP');
-
-  const budgetScopeLabel =
-    state.platform === 'META' && state.kind === 'CAMPAIGN'
-      ? state.metaAdSetBudgetMode === 'ABO' && !state.metaAdvantagePlusShopping
-        ? 'Ad Set (ABO) '
-        : 'Campaign (CBO) '
-      : '';
 
   const addScheduleWindow = () => {
     const nextWindow: AdScheduleWindow = {
@@ -92,43 +91,57 @@ export function StepBudgetSchedule({
     onChange({ ...state, adSchedule: state.adSchedule.filter((_, i) => i !== idx) });
   };
 
+  const updateAdSetBudget = (
+    idx: number,
+    patch: { budgetKind?: 'DAILY' | 'LIFETIME'; budgetAmount?: string; bidAmount?: string },
+  ) => {
+    onChange({
+      ...state,
+      metaAdSets: state.metaAdSets.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+    });
+  };
+
   return (
     <SectionCard
       title="Step 2 · Budget, Bidding & Dayparting"
       description="All budgets are checked against account spending caps during validation"
     >
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label>Budget Cadence</Label>
-          <Select
-            value={state.budgetKind}
-            onValueChange={(v) =>
-              onChange({ ...state, budgetKind: v as 'DAILY' | 'LIFETIME' })
-            }
-          >
-            <SelectTrigger className="h-9 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="DAILY">Daily Budget</SelectItem>
-              <SelectItem value="LIFETIME">Lifetime Budget</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        {!isMetaAbo && (
+          <>
+            <div className="space-y-1.5">
+              <Label>Budget Cadence</Label>
+              <Select
+                value={state.budgetKind}
+                onValueChange={(v) =>
+                  onChange({ ...state, budgetKind: v as 'DAILY' | 'LIFETIME' })
+                }
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="DAILY">Daily Budget</SelectItem>
+                  <SelectItem value="LIFETIME">Lifetime Budget</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="builder-budget">
-            {budgetScopeLabel}
-            {state.budgetKind === 'LIFETIME' ? 'Lifetime' : 'Daily'} Budget ({state.currency})
-          </Label>
-          <MoneyInput
-            id="builder-budget"
-            currency={state.currency}
-            value={state.budgetAmount}
-            onChange={(val) => onChange({ ...state, budgetAmount: val })}
-            error={!budgetValid ? 'Enter a positive decimal budget amount.' : undefined}
-          />
-        </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="builder-budget">
+                {state.platform === 'META' && state.kind === 'CAMPAIGN' ? 'Campaign (CBO) ' : ''}
+                {state.budgetKind === 'LIFETIME' ? 'Lifetime' : 'Daily'} Budget ({state.currency})
+              </Label>
+              <MoneyInput
+                id="builder-budget"
+                currency={state.currency}
+                value={state.budgetAmount}
+                onChange={(val) => onChange({ ...state, budgetAmount: val })}
+                error={!budgetValid ? 'Enter a positive decimal budget amount.' : undefined}
+              />
+            </div>
+          </>
+        )}
 
         {(state.kind === 'CAMPAIGN' || state.platform === 'META') && (
           <div className="space-y-1.5">
@@ -160,7 +173,8 @@ export function StepBudgetSchedule({
         {showTargetCpa && (
           <div className="space-y-1.5">
             <Label htmlFor="builder-target-cpa">
-              Target CPA ({state.currency}) {state.biddingStrategy === 'MAXIMIZE_CONVERSIONS' ? '(optional)' : ''}
+              Target CPA ({state.currency}){' '}
+              {state.biddingStrategy === 'MAXIMIZE_CONVERSIONS' ? '(optional)' : '(required)'}
             </Label>
             <MoneyInput
               id="builder-target-cpa"
@@ -176,7 +190,7 @@ export function StepBudgetSchedule({
           <div className="space-y-1.5">
             <Label htmlFor="builder-target-roas">
               Target ROAS Ratio (e.g. 3.5 = 350%){' '}
-              {state.biddingStrategy === 'MAXIMIZE_CONVERSION_VALUE' ? '(optional)' : ''}
+              {state.biddingStrategy === 'MAXIMIZE_CONVERSION_VALUE' ? '(optional)' : '(required)'}
             </Label>
             <Input
               id="builder-target-roas"
@@ -187,7 +201,7 @@ export function StepBudgetSchedule({
           </div>
         )}
 
-        {showMetaBidCap && (
+        {showMetaBidCap && state.metaAdSets.length === 1 && (
           <div className="space-y-1.5">
             <Label htmlFor="builder-meta-bid-cap">
               {state.biddingStrategy === 'COST_CAP' ? 'Target Cost Cap' : 'Maximum Bid Cap'} (
@@ -196,8 +210,8 @@ export function StepBudgetSchedule({
             <MoneyInput
               id="builder-meta-bid-cap"
               currency={state.currency}
-              value={state.metaBidAmount}
-              onChange={(val) => onChange({ ...state, metaBidAmount: val })}
+              value={state.metaAdSets[0]?.bidAmount ?? ''}
+              onChange={(val) => updateAdSetBudget(0, { bidAmount: val })}
               placeholder="1.50"
             />
           </div>
@@ -217,6 +231,69 @@ export function StepBudgetSchedule({
           </div>
         )}
       </div>
+
+      {(isMetaAbo || (showMetaBidCap && state.metaAdSets.length > 1)) && (
+        <div className="mt-5 space-y-3 border-t border-border pt-4">
+          <div>
+            <div className="text-xs font-semibold text-foreground">
+              Per-Ad-Set {isMetaAbo ? 'ABO Budgets' : 'Bid / Cost Caps'}
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              Configure individual budgets or bid limits for each Ad Set in this campaign
+            </div>
+          </div>
+
+          {state.metaAdSets.map((s, idx) => {
+            const setMicros = tryDecimalToMicrosString(s.budgetAmount);
+            const setBudgetValid = setMicros !== null && BigInt(setMicros) > 0n;
+            return (
+              <div
+                key={s.id}
+                className="grid grid-cols-1 gap-3 rounded-md border border-border bg-muted/15 p-3 md:grid-cols-3"
+              >
+                <div className="flex items-center text-xs font-medium text-foreground">
+                  #{idx + 1} · {s.name || `Ad Set ${idx + 1}`}
+                </div>
+
+                {isMetaAbo && (
+                  <>
+                    <Select
+                      value={s.budgetKind}
+                      onValueChange={(v) =>
+                        updateAdSetBudget(idx, { budgetKind: v as 'DAILY' | 'LIFETIME' })
+                      }
+                    >
+                      <SelectTrigger className="h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="DAILY">Daily Budget</SelectItem>
+                        <SelectItem value="LIFETIME">Lifetime Budget</SelectItem>
+                      </SelectContent>
+                    </Select>
+
+                    <MoneyInput
+                      currency={state.currency}
+                      value={s.budgetAmount}
+                      onChange={(val) => updateAdSetBudget(idx, { budgetAmount: val })}
+                      error={!setBudgetValid ? 'Positive budget required.' : undefined}
+                    />
+                  </>
+                )}
+
+                {showMetaBidCap && state.metaAdSets.length > 1 && (
+                  <MoneyInput
+                    currency={state.currency}
+                    value={s.bidAmount}
+                    onChange={(val) => updateAdSetBudget(idx, { bidAmount: val })}
+                    placeholder="Bid / Cost Cap"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {state.kind === 'CAMPAIGN' && (
         <div className="mt-6 space-y-3 border-t border-border pt-4">

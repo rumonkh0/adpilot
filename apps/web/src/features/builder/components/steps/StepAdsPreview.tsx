@@ -44,7 +44,40 @@ export function StepAdsPreview({
   }
 
   if (state.kind === 'AD') {
-    const picked = creatives.find((c) => c.id === state.selectedCreativeId);
+    const standaloneAdName =
+      state.platform === 'GOOGLE'
+        ? (state.googleAdGroups[0]?.ads[0]?.name ?? '')
+        : (state.metaAdSets[0]?.ads[0]?.name ?? '');
+    const selectedCreativeId =
+      state.platform === 'GOOGLE'
+        ? (state.googleAdGroups[0]?.ads[0]?.selectedCreativeId ?? '')
+        : (state.metaAdSets[0]?.ads[0]?.selectedCreativeId ?? '');
+
+    const updateStandaloneAd = (patch: { name?: string; selectedCreativeId?: string }) => {
+      if (state.platform === 'GOOGLE') {
+        onChange({
+          ...state,
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          googleAdGroups: state.googleAdGroups.map((g, gi) =>
+            gi === 0
+              ? { ...g, ads: g.ads.map((a, ai) => (ai === 0 ? { ...a, ...patch } : a)) }
+              : g,
+          ),
+        });
+        return;
+      }
+      onChange({
+        ...state,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        metaAdSets: state.metaAdSets.map((s, si) =>
+          si === 0
+            ? { ...s, ads: s.ads.map((a, ai) => (ai === 0 ? { ...a, ...patch } : a)) }
+            : s,
+        ),
+      });
+    };
+
+    const picked = creatives.find((c) => c.id === selectedCreativeId);
     return (
       <SectionCard
         title="Step 4 · Select Creative"
@@ -56,16 +89,16 @@ export function StepAdsPreview({
               <Label htmlFor="standalone-ad-name">Ad Name</Label>
               <Input
                 id="standalone-ad-name"
-                value={state.adName}
-                onChange={(e) => onChange({ ...state, adName: e.target.value })}
+                value={standaloneAdName}
+                onChange={(e) => updateStandaloneAd({ name: e.target.value })}
               />
             </div>
 
             <div className="space-y-1.5">
               <Label>Creative Asset</Label>
               <Select
-                value={state.selectedCreativeId}
-                onValueChange={(v) => onChange({ ...state, selectedCreativeId: v })}
+                value={selectedCreativeId}
+                onValueChange={(v) => updateStandaloneAd({ selectedCreativeId: v })}
               >
                 <SelectTrigger className="h-9 text-xs">
                   <SelectValue placeholder="Choose a creative from library" />
@@ -107,8 +140,8 @@ export function StepAdsPreview({
   if (state.platform === 'GOOGLE') {
     return (
       <SectionCard
-        title={`Step 4 · Google ${state.googleChannelType.replace(/_/g, ' ')} Creative & Preview`}
-        description="Configure headlines, descriptions, destination URLs, and uploaded asset IDs"
+        title={`Step 4 · Google ${state.googleChannelType.replace(/_/g, ' ')} Ads & Previews`}
+        description="Manage multiple ads per Ad Group and verify real-time character limits and media assets"
       >
         <GoogleAdsCreativeSection state={state} onChange={onChange} />
       </SectionCard>
@@ -117,8 +150,8 @@ export function StepAdsPreview({
 
   return (
     <SectionCard
-      title="Step 4 · Meta Ad Creative & Feed Preview"
-      description="Upload real images/videos, pick existing media hashes, build Carousels, or select from library"
+      title="Step 4 · Meta Ad Creatives & Feed Previews"
+      description="Split-test multiple creatives per Ad Set with uploaded images/videos, Carousels, or Catalog DPA"
     >
       <MetaCreativeSection state={state} creatives={creatives} onChange={onChange} />
     </SectionCard>

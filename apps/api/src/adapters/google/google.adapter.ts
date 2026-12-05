@@ -553,6 +553,55 @@ export class GoogleAdapter implements PlatformAdapter {
       });
     }
 
+    if (channelType === 'SEARCH') {
+      const rawSearchGroups = Array.isArray(payload['adGroups']) ? payload['adGroups'] : [];
+      rawSearchGroups.forEach((rawAg: unknown, agIdx: number) => {
+        if (typeof rawAg !== 'object' || rawAg === null) return;
+        const ag = rawAg as Record<string, unknown>;
+        const ads = Array.isArray(ag['ads']) ? ag['ads'] : [];
+        ads.forEach((rawAd: unknown, adIdx: number) => {
+          if (typeof rawAd !== 'object' || rawAd === null) return;
+          const ad = rawAd as Record<string, unknown>;
+          const adType = String(ad['type'] ?? 'RSA');
+          if (adType !== 'RSA') return;
+          const headlines = Array.isArray(ad['headlines'])
+            ? ad['headlines'].map((h) => String(h ?? '').trim()).filter(Boolean)
+            : [];
+          const descriptions = Array.isArray(ad['descriptions'])
+            ? ad['descriptions'].map((d) => String(d ?? '').trim()).filter(Boolean)
+            : [];
+          if (headlines.length < 3 || headlines.length > 15) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].headlines`,
+              code: 'RSA_HEADLINE_COUNT',
+              message: 'Google Responsive Search Ads require 3 to 15 headlines.',
+            });
+          }
+          if (headlines.some((h) => h.length > 30)) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].headlines`,
+              code: 'RSA_HEADLINE_TOO_LONG',
+              message: 'Google Responsive Search Ad headlines must be <= 30 characters.',
+            });
+          }
+          if (descriptions.length < 2 || descriptions.length > 4) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].descriptions`,
+              code: 'RSA_DESCRIPTION_COUNT',
+              message: 'Google Responsive Search Ads require 2 to 4 descriptions.',
+            });
+          }
+          if (descriptions.some((d) => d.length > 90)) {
+            errors.push({
+              path: `adGroups[${agIdx}].ads[${adIdx}].descriptions`,
+              code: 'RSA_DESCRIPTION_TOO_LONG',
+              message: 'Google Responsive Search Ad descriptions must be <= 90 characters.',
+            });
+          }
+        });
+      });
+    }
+
     if (draft.kind === 'CAMPAIGN' && errors.length === 0) {
       const euPoliticalDeclaration =
         typeof payload['containsEuPoliticalAdvertising'] === 'string'

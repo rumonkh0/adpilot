@@ -1,6 +1,6 @@
 import type { DraftKind, Platform } from '@adpilot/shared';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { AlertCircle, ArrowLeft, ArrowRight } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { isApiError, useAdAccounts } from '@/core/api';
@@ -19,6 +19,7 @@ import {
   type BuilderState,
 } from '../model';
 import { useBuilderDraft, useCreateDraftMutation, useUpdateDraftMutation } from '../queries';
+import { validateBuilderState } from '../validation';
 
 const STEPS: WizardStepMeta[] = [
   { id: 1, label: 'Foundation', description: 'Account & naming' },
@@ -73,6 +74,19 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
     );
   }, [accounts, draftQuery.data, isEditing, searchParams, state]);
 
+  const validation = useMemo(
+    () =>
+      state
+        ? validateBuilderState(state)
+        : {
+            errors: [],
+            warnings: [],
+            valid: false,
+            byStep: { 1: [], 2: [], 3: [], 4: [] },
+          },
+    [state],
+  );
+
   if (accountsQuery.isLoading || (isEditing && draftQuery.isLoading) || state === null) {
     if (accountsQuery.isError) {
       return <ErrorState error={accountsQuery.error} onRetry={() => void accountsQuery.refetch()} />;
@@ -97,7 +111,35 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
     );
   }
 
+  const errorCounts: Record<number, number> = {
+    1: validation.byStep[1].filter((i) => i.severity === 'error').length,
+    2: validation.byStep[2].filter((i) => i.severity === 'error').length,
+    3: validation.byStep[3].filter((i) => i.severity === 'error').length,
+    4: validation.byStep[4].filter((i) => i.severity === 'error').length,
+  };
+
+  const currentStepIssues =
+    step >= 1 && step <= 4
+      ? validation.byStep[step as 1 | 2 | 3 | 4].filter((i) => i.severity === 'error')
+      : [];
+
+  const handleNext = () => {
+    if (currentStepIssues.length > 0) {
+      toast.error(currentStepIssues[0]?.message ?? 'Fix step validation errors before continuing.');
+      return;
+    }
+    setStep((s) => Math.min(5, s + 1));
+  };
+
   const handleSave = async () => {
+    if (!validation.valid) {
+      const firstErr = validation.errors[0];
+      if (firstErr) {
+        toast.error(firstErr.message);
+        setStep(firstErr.step);
+      }
+      return;
+    }
     const payload = serializeBuilderStateToPayload(state);
     try {
       if (isEditing && draftId && draftQuery.data) {
@@ -136,13 +178,18 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
             {isEditing ? 'Edit Campaign Draft' : 'New Ad Draft Wizard'}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Configure targeting, budget, and creative previews before running validation &amp;
-            guardrails.
+            Configure multi-ad-group/ad-set structures, targeting, and creative previews before
+            running platform validation &amp; guardrails.
           </p>
         </div>
       </div>
 
-      <WizardStepper steps={STEPS} currentStep={step} onStepClick={setStep} />
+      <WizardStepper
+        steps={STEPS}
+        currentStep={step}
+        errorCounts={errorCounts}
+        onStepClick={setStep}
+      />
 
       {step === 1 && (
         <StepFoundation
@@ -158,10 +205,26 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
       {step === 5 && (
         <StepReviewSave
           state={state}
+          validation={validation}
           isEditing={isEditing}
           isSaving={createDraft.isPending || updateDraft.isPending}
+          onJumpToStep={setStep}
           onSave={() => void handleSave()}
         />
+      )}
+
+      {currentStepIssues.length > 0 && (
+        <div className="rounded-md border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-500">
+          <div className="mb-1 flex items-center gap-1.5 font-semibold">
+            <AlertCircle className="h-3.5 w-3.5" />
+            <span>Step {step} Validation ({currentStepIssues.length})</span>
+          </div>
+          <ul className="list-disc space-y-0.5 pl-5 text-foreground">
+            {currentStepIssues.map((issue, idx) => (
+              <li key={`${issue.code}-${idx}`}>{issue.message}</li>
+            ))}
+          </ul>
+        </div>
       )}
 
       <div className="flex items-center justify-between border-t border-border pt-4">
@@ -177,11 +240,7 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
         </Button>
 
         {step < 5 ? (
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setStep((s) => Math.min(5, s + 1))}
-          >
+          <Button type="button" size="sm" onClick={handleNext}>
             Next Step
             <ArrowRight className="h-3.5 w-3.5" />
           </Button>
@@ -189,7 +248,7 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
           <Button
             type="button"
             size="sm"
-            disabled={createDraft.isPending || updateDraft.isPending}
+            disabled={createDraft.isPending || updateDraft.isPending || !validation.valid}
             onClick={() => void handleSave()}
           >
             {createDraft.isPending || updateDraft.isPending

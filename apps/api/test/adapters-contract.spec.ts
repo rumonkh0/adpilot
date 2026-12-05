@@ -1981,5 +1981,216 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         ]),
       );
     });
+
+    it('validates Google RSA character/count rules locally and publishes multi-AdGroup & multi-AdSet trees (Meta ABO)', async () => {
+      const googleHttp: PlatformHttpClient = {
+        async request(req) {
+          if (req.url.includes('oauth2.googleapis.com/token')) {
+            return jsonResp(googleFixtures.oauthToken);
+          }
+          if (req.url.includes('campaignBudgets:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignBudgets/901' }] });
+          }
+          if (req.url.includes('campaigns:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaigns/902' }] });
+          }
+          if (req.url.includes('adGroups:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/adGroups/903' }] });
+          }
+          if (req.url.includes('adGroupAds:mutate')) {
+            return jsonResp({ results: [{ resourceName: 'customers/1234567890/adGroupAds/904' }] });
+          }
+          return jsonResp({ results: [] });
+        },
+      };
+
+      const googleAdapter = new GoogleAdapter({
+        credentials: {
+          clientId: 'g-client-id',
+          clientSecret: 'g-client-secret',
+          refreshToken: 'g-refresh-token',
+          developerToken: 'g-dev-token',
+          customerId: '123-456-7890',
+        },
+        mode: 'SANDBOX',
+        httpClient: googleHttp,
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      const badRsa = await googleAdapter.validateDraft({
+        accountExternalId: '123-456-7890',
+        platform: 'GOOGLE',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Bad RSA Search',
+          channelType: 'SEARCH',
+          dailyBudgetMicros: '25000000',
+          adGroups: [
+            {
+              name: 'AG 1',
+              ads: [
+                {
+                  type: 'RSA',
+                  headlines: ['Only one', 'This headline clearly exceeds thirty characters'],
+                  descriptions: ['Only one desc'],
+                  finalUrl: 'https://www.globalbrand.com.bd/',
+                },
+              ],
+            },
+          ],
+        },
+      });
+      expect(badRsa.valid).toBe(false);
+      expect(badRsa.errors.map((e) => e.code)).toEqual(
+        expect.arrayContaining(['RSA_HEADLINE_COUNT', 'RSA_HEADLINE_TOO_LONG', 'RSA_DESCRIPTION_COUNT']),
+      );
+
+      const multiGoogle = await googleAdapter.publishCampaignTree({
+        accountExternalId: '123-456-7890',
+        platform: 'GOOGLE',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Multi AdGroup Campaign',
+          channelType: 'SEARCH',
+          dailyBudgetMicros: '25000000',
+          currency: 'USD',
+          adGroups: [
+            {
+              name: 'Laptops AG',
+              ads: [
+                {
+                  name: 'RSA A',
+                  type: 'RSA',
+                  headlines: ['Shop Laptops', 'Official Store', 'Warranty Included'],
+                  descriptions: ['Fast nationwide delivery.', 'Order genuine laptops today.'],
+                  finalUrl: 'https://www.globalbrand.com.bd/laptops',
+                },
+                {
+                  name: 'RSA B',
+                  type: 'RSA',
+                  headlines: ['Pro Laptops', '2026 Models', 'Authorized Dealer'],
+                  descriptions: ['Explore newest releases.', 'Full manufacturer warranty.'],
+                  finalUrl: 'https://www.globalbrand.com.bd/laptops',
+                },
+              ],
+            },
+            {
+              name: 'Monitors AG',
+              ads: [
+                {
+                  name: 'Monitor RSA',
+                  type: 'RSA',
+                  headlines: ['4K Monitors', 'Gaming Displays', 'Best Prices BD'],
+                  descriptions: ['Crystal clear IPS panels.', 'Authorized reseller store.'],
+                  finalUrl: 'https://www.globalbrand.com.bd/monitors',
+                },
+              ],
+            },
+          ],
+        },
+      });
+      expect(multiGoogle.adGroups).toHaveLength(2);
+      expect(multiGoogle.adGroups[0]?.ads).toHaveLength(2);
+      expect(multiGoogle.adGroups[1]?.ads).toHaveLength(1);
+
+      const adSetPayloads: Array<Record<string, unknown>> = [];
+      let metaIdSeq = 0;
+      const metaHttp: PlatformHttpClient = {
+        async request(req) {
+          const body = parseJsonBody(req.body);
+          if (req.url.includes('/adsets')) {
+            adSetPayloads.push(body);
+          }
+          metaIdSeq += 1;
+          return jsonResp({ id: `m_${metaIdSeq}` });
+        },
+      };
+
+      const metaAdapter = new MetaAdapter({
+        credentials: {
+          appId: 'm-app-1',
+          appSecret: 'm-sec-1',
+          systemUserToken: 'EAA_TEST',
+          adAccountId: 'act_9876543210',
+        },
+        mode: 'SANDBOX',
+        apiVersion: 'v22.0',
+        httpClient: metaHttp,
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      const multiMeta = await metaAdapter.publishCampaignTree({
+        accountExternalId: 'act_9876543210',
+        platform: 'META',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Multi AdSet ABO Split',
+          objective: 'OUTCOME_SALES',
+          currency: 'USD',
+          pageId: '1029384756',
+          adSets: [
+            {
+              name: 'Ad Set 1',
+              dailyBudgetMicros: '15000000',
+              optimizationGoal: 'LINK_CLICKS',
+              billingEvent: 'IMPRESSIONS',
+              audience: { geo: ['BD'] },
+              ads: [
+                {
+                  name: 'Set 1 Ad A',
+                  creative: {
+                    type: 'IMAGE',
+                    pageId: '1029384756',
+                    primaryText: 'Text 1A',
+                    headline: 'Headline 1A',
+                    callToAction: 'SHOP_NOW',
+                    linkUrl: 'https://www.globalbrand.com.bd/',
+                    mediaRef: 'hash_1a',
+                  },
+                },
+                {
+                  name: 'Set 1 Ad B',
+                  creative: {
+                    type: 'IMAGE',
+                    pageId: '1029384756',
+                    primaryText: 'Text 1B',
+                    headline: 'Headline 1B',
+                    callToAction: 'LEARN_MORE',
+                    linkUrl: 'https://www.globalbrand.com.bd/',
+                    mediaRef: 'hash_1b',
+                  },
+                },
+              ],
+            },
+            {
+              name: 'Ad Set 2',
+              dailyBudgetMicros: '20000000',
+              optimizationGoal: 'LINK_CLICKS',
+              billingEvent: 'IMPRESSIONS',
+              audience: { geo: ['US'] },
+              ads: [
+                {
+                  name: 'Set 2 Ad A',
+                  creative: {
+                    type: 'IMAGE',
+                    pageId: '1029384756',
+                    primaryText: 'Text 2A',
+                    headline: 'Headline 2A',
+                    callToAction: 'SHOP_NOW',
+                    linkUrl: 'https://www.globalbrand.com.bd/',
+                    mediaRef: 'hash_2a',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      expect(multiMeta.adGroups).toHaveLength(2);
+      expect(multiMeta.adGroups[0]?.ads).toHaveLength(2);
+      expect(multiMeta.adGroups[1]?.ads).toHaveLength(1);
+      expect(adSetPayloads[0]?.['daily_budget']).toBe('1500');
+      expect(adSetPayloads[1]?.['daily_budget']).toBe('2000');
+    });
   });
 });
