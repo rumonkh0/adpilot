@@ -150,7 +150,8 @@ export function normalizeGoogleAdAndCreative(
   const adObj = row.adGroupAd?.ad;
   if (!agId || !adObj?.id) return null;
 
-  const creativeExternalId = `google-cr-${adObj.id}`;
+  const compositeAdId = `${agId}~${adObj.id}`;
+  const creativeExternalId = `google-cr-${compositeAdId}`;
   const rsa = adObj.responsiveSearchAd;
   const rda = adObj.responsiveDisplayAd;
   const vra = adObj.videoResponsiveAd;
@@ -218,7 +219,7 @@ export function normalizeGoogleAdAndCreative(
     adGroupExternalId: agId,
     creativeExternalId,
     platform: 'GOOGLE',
-    externalId: adObj.id,
+    externalId: compositeAdId,
     name: adObj.name ?? `Ad ${adObj.id}`,
     status: approval === 'DISAPPROVED' ? 'DISAPPROVED' : mapGoogleStatus(row.adGroupAd?.status),
     qualityRanking: null,
@@ -237,7 +238,7 @@ export function normalizeGoogleKeyword(row: GoogleGaqlRow): KeywordDomain | null
 
   return {
     adGroupExternalId: agId,
-    externalId: crit.criterionId,
+    externalId: `${agId}~${crit.criterionId}`,
     text: crit.keyword.text,
     matchType: mapMatchType(crit.keyword.matchType),
     status: mapGoogleStatus(crit.status),
@@ -255,7 +256,7 @@ export function normalizeGoogleNegativeKeyword(row: GoogleGaqlRow): NegativeKeyw
   if (!cmpId || !crit?.criterionId || !crit.keyword?.text) return null;
   return {
     campaignExternalId: cmpId,
-    externalId: crit.criterionId,
+    externalId: `${cmpId}~${crit.criterionId}`,
     text: crit.keyword.text,
     matchType: mapMatchType(crit.keyword.matchType),
     source: 'manual',
@@ -275,9 +276,13 @@ export function normalizeGoogleMetricRow(
   let entityExternalId: string | undefined;
   if (level === 'CAMPAIGN') entityExternalId = row.campaign?.id;
   else if (level === 'AD_GROUP') entityExternalId = row.adGroup?.id;
-  else if (level === 'AD') entityExternalId = row.adGroupAd?.ad?.id;
-  else if (level === 'KEYWORD') entityExternalId = row.adGroupCriterion?.criterionId;
-  else entityExternalId = accountExternalId;
+  else if (level === 'AD') {
+    const adId = row.adGroupAd?.ad?.id;
+    entityExternalId = adId ? (row.adGroup?.id ? `${row.adGroup.id}~${adId}` : adId) : undefined;
+  } else if (level === 'KEYWORD') {
+    const critId = row.adGroupCriterion?.criterionId;
+    entityExternalId = critId ? (row.adGroup?.id ? `${row.adGroup.id}~${critId}` : critId) : undefined;
+  } else entityExternalId = accountExternalId;
 
   if (!entityExternalId) return null;
 

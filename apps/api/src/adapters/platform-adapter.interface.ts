@@ -34,6 +34,7 @@ import {
   SearchTermQuery,
   SearchTermRow,
   SendConversionEventsInput,
+  SendConversionEventsResult,
   TargetingOptionDomain,
   TargetingSearchInput,
   UpdateCampaignBiddingInput,
@@ -94,7 +95,7 @@ export interface AudienceManager {
 export interface ConversionManager {
   listConversionTrackers(accountExternalId: string): Promise<ConversionTrackerDomain[]>;
   createConversionTracker(input: CreateConversionTrackerInput): Promise<ConversionTrackerDomain>;
-  sendConversionEvents(input: SendConversionEventsInput): Promise<{ received: number }>;
+  sendConversionEvents(input: SendConversionEventsInput): Promise<SendConversionEventsResult>;
 }
 
 export interface DiscoveryProvider {

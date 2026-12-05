@@ -84,6 +84,7 @@ interface AggregatedMetric {
   conversions: number;
   conversionValueMicros: bigint;
   reach: number;
+  reachRowCount: number;
   freqWeightedSum: number;
   freqWeight: number;
   isWeightedSum: number;
@@ -108,6 +109,7 @@ function createEmptyAgg(): AggregatedMetric {
     conversions: 0,
     conversionValueMicros: 0n,
     reach: 0,
+    reachRowCount: 0,
     freqWeightedSum: 0,
     freqWeight: 0,
     isWeightedSum: 0,
@@ -145,7 +147,10 @@ function accumulateMetric(
 
   if (row.platform === 'META') {
     agg.hasMeta = true;
-    agg.reach += row.reach ?? 0;
+    if (row.reach !== null && row.reach !== undefined) {
+      agg.reach += row.reach;
+      agg.reachRowCount += 1;
+    }
     if (row.frequency !== null && row.impressions > 0) {
       agg.freqWeightedSum += Number(row.frequency) * row.impressions;
       agg.freqWeight += row.impressions;
@@ -352,14 +357,6 @@ export class AnalyticsService {
         { fromCurrency, toCurrency },
       );
     };
-  }
-
-  private async assertSingleCurrency(
-    filter: MetricScopeFilter,
-    extraCurrencies: readonly string[] = [],
-  ): Promise<string> {
-    const resolved = await this.resolveCurrencyAndFx(filter, extraCurrencies);
-    return resolved.currency;
   }
 
   private computeUnitEconomics(
@@ -677,7 +674,8 @@ export class AnalyticsService {
           conversionValueMicros: agg.conversionValueMicros.toString(),
           roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
           cpaMicros: computeCpaMicros(agg.costMicros, agg.conversions).toString(),
-          reach: agg.hasMeta ? agg.reach : null,
+          // Meta reach is non-additive across days/entities: expose exact value only for a single Meta row
+          reach: agg.hasMeta && agg.reachRowCount === 1 ? agg.reach : null,
           frequency:
             agg.hasMeta && agg.freqWeight > 0 ? roundTo(agg.freqWeightedSum / agg.freqWeight, 2) : null,
           impressionShare:
@@ -799,7 +797,8 @@ export class AnalyticsService {
         : {}),
       ...(platform === 'META'
         ? {
-            reach: agg.reach,
+            // Meta reach is non-additive across multiple days/entities
+            reach: agg.reachRowCount === 1 ? agg.reach : null,
             frequency: agg.freqWeight > 0 ? roundTo(agg.freqWeightedSum / agg.freqWeight, 2) : null,
           }
         : {}),
@@ -1018,6 +1017,12 @@ export class AnalyticsService {
       }
     };
 
+    const distinctRowCurrencies = new Set(rows.map((r) => r.currency));
+    const sortToWorkspace =
+      distinctRowCurrencies.size > 1
+        ? (await this.resolveCurrencyAndFx(query, Array.from(distinctRowCurrencies))).toWorkspace
+        : (amount: bigint) => amount;
+
     const dir = query.order === 'asc' ? 1 : -1;
     rows.sort((a, b) => {
       if (
@@ -1026,7 +1031,9 @@ export class AnalyticsService {
         query.sort === 'cpmMicros' ||
         query.sort === 'cpaMicros'
       ) {
-        return compareBigIntDesc(BigInt(a.metrics[query.sort]), BigInt(b.metrics[query.sort])) * dir * -1;
+        const aVal = sortToWorkspace(BigInt(a.metrics[query.sort]), a.currency);
+        const bVal = sortToWorkspace(BigInt(b.metrics[query.sort]), b.currency);
+        return compareBigIntDesc(aVal, bVal) * dir * -1;
       }
       return (getSortValue(a) - getSortValue(b)) * dir;
     });
@@ -1040,7 +1047,7 @@ export class AnalyticsService {
   }
 
   async getBreakdown(query: BreakdownAnalyticsQuery): Promise<BreakdownResponse> {
-    const currency = await this.assertSingleCurrency(query);
+    const { currency, accountCurrencyById, toWorkspace } = await this.resolveCurrencyAndFx(query);
     const { from, to } = await this.resolvePeriod(query);
     const breakdownType = query.type.toUpperCase() as BreakdownType;
 
@@ -1069,6 +1076,7 @@ export class AnalyticsService {
     >();
 
     for (const r of rawRows) {
+      const srcCur = accountCurrencyById.get(r.accountId);
       const cur = grouped.get(r.breakdownValue) ?? {
         impressions: 0,
         clicks: 0,
@@ -1078,9 +1086,9 @@ export class AnalyticsService {
       };
       cur.impressions += r.impressions;
       cur.clicks += r.clicks;
-      cur.costMicros += r.costMicros;
+      cur.costMicros += toWorkspace(r.costMicros, srcCur);
       cur.conversions += Number(r.conversions);
-      cur.conversionValueMicros += r.conversionValueMicros;
+      cur.conversionValueMicros += toWorkspace(r.conversionValueMicros, srcCur);
       grouped.set(r.breakdownValue, cur);
     }
 
@@ -1114,7 +1122,10 @@ export class AnalyticsService {
       );
     }
 
-    const currency = await this.assertSingleCurrency({ ...query, platform: 'GOOGLE' });
+    const { currency, accountCurrencyById, toWorkspace } = await this.resolveCurrencyAndFx({
+      ...query,
+      platform: 'GOOGLE',
+    });
     const { from, to } = await this.resolvePeriod(query);
     const minCostMicros = parseMicros(query.minCostMicros);
 
@@ -1142,7 +1153,10 @@ export class AnalyticsService {
 
     let totalCostMicros = 0n;
     for (const r of rawRows) {
-      totalCostMicros += r.costMicros;
+      const srcCur = accountCurrencyById.get(r.campaign.accountId);
+      const fxCost = toWorkspace(r.costMicros, srcCur);
+      const fxConvVal = toWorkspace(r.conversionValueMicros, srcCur);
+      totalCostMicros += fxCost;
       const key = `${r.campaignId}|${r.adGroupId}|${r.term}|${r.matchType}`;
       const cur = grouped.get(key) ?? {
         term: r.term,
@@ -1157,9 +1171,9 @@ export class AnalyticsService {
       };
       cur.impressions += r.impressions;
       cur.clicks += r.clicks;
-      cur.costMicros += r.costMicros;
+      cur.costMicros += fxCost;
       cur.conversions += Number(r.conversions);
-      cur.conversionValueMicros += r.conversionValueMicros;
+      cur.conversionValueMicros += fxConvVal;
       grouped.set(key, cur);
     }
 
@@ -1216,6 +1230,7 @@ export class AnalyticsService {
       );
     }
 
+    const { toWorkspace } = await this.resolveCurrencyAndFx({ ...query, platform: 'GOOGLE' });
     const { from, to } = await this.resolvePeriod(query);
     const [keywords, kwMetrics] = await Promise.all([
       this.repo.findKeywords(query),
@@ -1230,7 +1245,7 @@ export class AnalyticsService {
     const metricsByKw = new Map<string, { costMicros: bigint; conversions: number }>();
     for (const m of kwMetrics) {
       const cur = metricsByKw.get(m.entityId) ?? { costMicros: 0n, conversions: 0 };
-      cur.costMicros += m.costMicros;
+      cur.costMicros += toWorkspace(m.costMicros, m.currency);
       cur.conversions += Number(m.conversions);
       metricsByKw.set(m.entityId, cur);
     }
@@ -1430,7 +1445,17 @@ export class AnalyticsService {
       };
     });
 
-    items.sort((a, b) => compareBigIntDesc(BigInt(a.metrics.costMicros), BigInt(b.metrics.costMicros)));
+    const creativeCurrencies = new Set(items.map((it) => it.currency));
+    const creativeSortFx =
+      creativeCurrencies.size > 1
+        ? (await this.resolveCurrencyAndFx(query, Array.from(creativeCurrencies))).toWorkspace
+        : (amount: bigint) => amount;
+    items.sort((a, b) =>
+      compareBigIntDesc(
+        creativeSortFx(BigInt(a.metrics.costMicros), a.currency),
+        creativeSortFx(BigInt(b.metrics.costMicros), b.currency),
+      ),
+    );
     const offset = query.cursor ? Math.max(0, Number.parseInt(query.cursor, 10) || 0) : 0;
     const page = items.slice(offset, offset + query.limit);
     const nextCursor = offset + query.limit < items.length ? String(offset + query.limit) : null;
@@ -1439,7 +1464,10 @@ export class AnalyticsService {
   }
 
   async getCreativeFatigue(query: CreativeFatigueQuery): Promise<CreativeFatigueResponse> {
-    const currency = await this.assertSingleCurrency({ ...query, platform: 'META' });
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx({
+      ...query,
+      platform: 'META',
+    });
     const { to } = await this.resolvePeriod(query);
     const windowDays = 14;
     const from = addDaysUtc(to, -(windowDays - 1));
@@ -1489,7 +1517,10 @@ export class AnalyticsService {
         if (severityRank[severity] < minRank) continue;
 
         const trailingHalf = series.slice(Math.floor(series.length / 2));
-        const trailingSpend = trailingHalf.reduce((sum, r) => sum + r.costMicros, 0n);
+        const trailingSpend = trailingHalf.reduce(
+          (sum, r) => sum + toWorkspace(r.costMicros, r.currency),
+          0n,
+        );
         const estimatedWasteMicros = (trailingSpend * BigInt(Math.round(ctrDropRatio * 100))) / 100n;
 
         fatigued.push({
@@ -1685,7 +1716,7 @@ export class AnalyticsService {
 
   async simulateBudget(body: BudgetSimulatorRequest): Promise<BudgetSimulatorResponse> {
     const { from, to } = body.period;
-    const currency = await this.assertSingleCurrency({});
+    const { currency, toWorkspace } = await this.resolveCurrencyAndFx({});
 
     const [campaignRows, campaigns] = await Promise.all([
       this.repo.findMetricDailyRows({ filter: {}, entityType: 'CAMPAIGN', from, to }),
@@ -1701,12 +1732,14 @@ export class AnalyticsService {
     >();
 
     for (const r of campaignRows) {
+      const fxSpend = toWorkspace(r.costMicros, r.currency);
+      const fxRev = toWorkspace(r.conversionValueMicros, r.currency);
       const list = dailyByCampaign.get(r.entityId) ?? [];
       list.push({
-        spendUsd: Number(r.costMicros) / 1_000_000,
-        revenueUsd: Number(r.conversionValueMicros) / 1_000_000,
-        spendMicros: r.costMicros,
-        revMicros: r.conversionValueMicros,
+        spendUsd: Number(fxSpend) / 1_000_000,
+        revenueUsd: Number(fxRev) / 1_000_000,
+        spendMicros: fxSpend,
+        revMicros: fxRev,
       });
       dailyByCampaign.set(r.entityId, list);
     }
@@ -1882,9 +1915,15 @@ export class AnalyticsService {
       } else if (query.model === 'LAST_TOUCH') {
         weights = tps.map((_, idx) => (idx === tps.length - 1 ? 1 : 0));
       } else if (query.model === 'TIME_DECAY') {
-        const raw = tps.map((_, idx) => Math.pow(2, idx));
+        // Standard 7-day half-life time decay based on elapsed time from touchpoint to order
+        const HALF_LIFE_MS = 7 * 86_400_000;
+        const orderTimeMs = order.orderedAt.getTime();
+        const raw = tps.map((tp) => {
+          const ageMs = Math.max(0, orderTimeMs - tp.touchedAt.getTime());
+          return Math.pow(2, -(ageMs / HALF_LIFE_MS));
+        });
         const sum = raw.reduce((a, b) => a + b, 0);
-        weights = raw.map((w) => w / sum);
+        weights = sum > 0 ? raw.map((w) => w / sum) : tps.map(() => 1 / tps.length);
       } else {
         weights = tps.map(() => 1 / tps.length);
       }

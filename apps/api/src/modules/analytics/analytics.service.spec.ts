@@ -153,4 +153,220 @@ describe('AnalyticsService M4-3 Mid-Month Forecast & VAT Unit Tests', () => {
       },
     ]);
   });
+
+  it('converts mixed BDT+USD rows in getBreakdown, avoids summing non-additive Meta reach across days, and decays TIME_DECAY attribution by elapsed time', async () => {
+    const usdAcc = makeAccount();
+    const bdtAcc: AdAccount = {
+      ...usdAcc,
+      id: '00000000-0000-4000-8000-000000000003',
+      externalId: 'act_2',
+      name: 'BDT Meta Account',
+      currency: 'BDT',
+    };
+
+    const breakdownRows = [
+      {
+        id: 'b-1',
+        accountId: usdAcc.id,
+        platform: 'META',
+        entityType: 'CAMPAIGN',
+        entityId: 'cmp-usd',
+        campaignId: 'cmp-usd',
+        date: new Date('2026-09-10T00:00:00.000Z'),
+        breakdownType: 'DEVICE',
+        breakdownValue: 'mobile',
+        impressions: 1000,
+        clicks: 50,
+        costMicros: 10_000_000n, // $10 USD
+        conversions: '1.0000',
+        conversionValueMicros: 30_000_000n, // $30 USD
+      },
+      {
+        id: 'b-2',
+        accountId: bdtAcc.id,
+        platform: 'META',
+        entityType: 'CAMPAIGN',
+        entityId: 'cmp-bdt',
+        campaignId: 'cmp-bdt',
+        date: new Date('2026-09-10T00:00:00.000Z'),
+        breakdownType: 'DEVICE',
+        breakdownValue: 'mobile',
+        impressions: 1000,
+        clicks: 50,
+        costMicros: 1_200_000_000n, // 1,200 BDT = $10 USD at 120 BDT/USD
+        conversions: '1.0000',
+        conversionValueMicros: 3_600_000_000n, // 3,600 BDT = $30 USD
+      },
+    ];
+
+    const multiDayRows = [
+      {
+        id: 'm-1',
+        accountId: usdAcc.id,
+        platform: 'META',
+        entityType: 'CAMPAIGN',
+        entityId: 'cmp-usd',
+        campaignId: 'cmp-usd',
+        date: new Date('2026-09-09T00:00:00.000Z'),
+        currency: 'USD',
+        impressions: 1000,
+        clicks: 20,
+        costMicros: 10_000_000n,
+        conversions: '1.0000',
+        conversionValueMicros: 20_000_000n,
+        reach: 800,
+        frequency: '1.25',
+        videoViews3s: null,
+        thruPlays: null,
+        videoP25: null,
+        videoP50: null,
+        videoP75: null,
+        videoP100: null,
+        impressionShare: null,
+        lostIsBudget: null,
+        lostIsRank: null,
+        syncedAt: new Date(),
+      },
+      {
+        id: 'm-2',
+        accountId: usdAcc.id,
+        platform: 'META',
+        entityType: 'CAMPAIGN',
+        entityId: 'cmp-usd-2',
+        campaignId: 'cmp-usd-2',
+        date: new Date('2026-09-09T00:00:00.000Z'),
+        currency: 'USD',
+        impressions: 1000,
+        clicks: 20,
+        costMicros: 10_000_000n,
+        conversions: '1.0000',
+        conversionValueMicros: 20_000_000n,
+        reach: 900,
+        frequency: '1.10',
+        videoViews3s: null,
+        thruPlays: null,
+        videoP25: null,
+        videoP50: null,
+        videoP75: null,
+        videoP100: null,
+        impressionShare: null,
+        lostIsBudget: null,
+        lostIsRank: null,
+        syncedAt: new Date(),
+      },
+    ] as unknown as MetricDaily[];
+
+    const orderWithTouches = {
+      id: 'ord-td-1',
+      externalId: 'ord-td-1',
+      customerId: 'cust-1',
+      orderedAt: new Date('2026-09-10T12:00:00.000Z'),
+      status: 'COMPLETED',
+      grossRevenueMicros: 300_000_000n,
+      discountMicros: 0n,
+      shippingChargedMicros: 0n,
+      taxMicros: 0n,
+      refundedMicros: 0n,
+      revenueMicros: 300_000_000n,
+      currency: 'USD',
+      cogsMicros: 150_000_000n,
+      isEstimatedCogs: false,
+      shippingCostMicros: 0n,
+      paymentFeeMicros: 0n,
+      grossProfitMicros: 150_000_000n,
+      isNewCustomer: true,
+      touchpoints: [
+        {
+          id: 'tp-1',
+          orderId: 'ord-td-1',
+          channel: 'google_ads',
+          platform: 'GOOGLE',
+          campaignId: null,
+          adId: null,
+          touchType: 'CLICK',
+          touchedAt: new Date('2026-09-03T12:00:00.000Z'), // 7 days ago -> 0.5 weight
+          position: 0,
+        },
+        {
+          id: 'tp-2',
+          orderId: 'ord-td-1',
+          channel: 'meta_ads',
+          platform: 'META',
+          campaignId: null,
+          adId: null,
+          touchType: 'CLICK',
+          touchedAt: new Date('2026-09-10T12:00:00.000Z'), // 0 days ago -> 1.0 weight (2x older touch)
+          position: 1,
+        },
+      ],
+    } as unknown as Order & { touchpoints: Array<Record<string, unknown>> };
+
+    const repo = {
+      findAccounts: jest.fn().mockResolvedValue([usdAcc, bdtAcc]),
+      findExchangeRates: jest.fn().mockResolvedValue([
+        {
+          id: 'fx-1',
+          fromCurrency: 'USD',
+          toCurrency: 'BDT',
+          rateMicros: 120_000_000n,
+          updatedAt: new Date(),
+        },
+      ]),
+      findBreakdownRows: jest.fn().mockResolvedValue(breakdownRows),
+      findMetricDailyRows: jest
+        .fn()
+        .mockResolvedValueOnce([multiDayRows[0]])
+        .mockResolvedValueOnce(multiDayRows)
+        .mockResolvedValue([]),
+      findAnnotations: jest.fn().mockResolvedValue([]),
+      findOrdersWithTouchpoints: jest.fn().mockResolvedValue([orderWithTouches]),
+    } as unknown as AnalyticsRepository;
+
+    const service = new AnalyticsService(repo);
+
+    // 1. FX conversion in getBreakdown ($10 + 1200 BDT * floor(1e12 / 120e6)/1e6 = $10 + $9.9996 = $19.9996)
+    const bd = await service.getBreakdown({
+      type: 'device',
+      metric: 'costMicros',
+      from: '2026-09-10',
+      to: '2026-09-10',
+      compareTo: 'none',
+    });
+    expect(bd.currency).toBe('USD');
+    expect(bd.rows[0]?.costMicros).toBe('19999600');
+    expect(bd.rows[0]?.conversionValueMicros).toBe('59998800');
+
+    // 2. Non-additive reach in getTimeseries (1 row in bucket = exact reach; >1 Meta rows on same day = null)
+    const tsSingleRow = await service.getTimeseries({
+      entityType: 'CAMPAIGN',
+      groupBy: 'platform',
+      from: '2026-09-09',
+      to: '2026-09-09',
+      compareTo: 'none',
+    });
+    expect(tsSingleRow.series[0]?.reach).toBe(800);
+
+    const tsTwoRowsSameDay = await service.getTimeseries({
+      entityType: 'CAMPAIGN',
+      groupBy: 'none',
+      from: '2026-09-09',
+      to: '2026-09-09',
+      compareTo: 'none',
+    });
+    expect(tsTwoRowsSameDay.series[0]?.reach).toBeNull();
+
+    // 3. TIME_DECAY attribution uses 7-day half-life from touchedAt (weights 1/3 vs 2/3 -> $100 vs $200)
+    const attr = await service.getAttribution({
+      model: 'TIME_DECAY',
+      from: '2026-09-01',
+      to: '2026-09-10',
+      compareTo: 'none',
+    });
+    const metaCh = attr.channels.find((c) => c.channel === 'meta_ads');
+    const googleCh = attr.channels.find((c) => c.channel === 'google_ads');
+    expect(metaCh?.attributedOrders).toBe(0.67);
+    expect(googleCh?.attributedOrders).toBe(0.33);
+    expect(metaCh?.attributedRevenueMicros).toBe('200010000');
+    expect(googleCh?.attributedRevenueMicros).toBe('99990000');
+  });
 });

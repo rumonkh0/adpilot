@@ -76,6 +76,7 @@ export class AdWritesService {
             accountExternalId: ad.adGroup.campaign.account.externalId,
             entityType: 'AD',
             externalId: ad.externalId,
+            parentExternalId: ad.adGroup.externalId,
           },
           body.status,
         );

@@ -241,6 +241,7 @@ export class PlatformOpsRepository {
       clickId?: string | null;
       orderId?: string | null;
       status: string;
+      rawResponse?: Prisma.InputJsonValue | null;
     }>,
   ): Promise<ConversionEventLog[]> {
     const created: ConversionEventLog[] = [];
@@ -257,6 +258,7 @@ export class PlatformOpsRepository {
           clickId: item.clickId ?? null,
           orderId: item.orderId ?? null,
           status: item.status,
+          rawResponse: item.rawResponse ?? Prisma.JsonNull,
         },
       });
       created.push(row);
@@ -308,6 +310,21 @@ export class PlatformOpsRepository {
         spec: input.spec,
       },
     });
+  }
+
+  async findAdIdsByExternalIds(
+    accountId: string,
+    externalIds: readonly string[],
+  ): Promise<Map<string, string>> {
+    if (externalIds.length === 0) return new Map();
+    const ads = await this.prisma.ad.findMany({
+      where: {
+        externalId: { in: [...externalIds] },
+        adGroup: { campaign: { accountId } },
+      },
+      select: { id: true, externalId: true },
+    });
+    return new Map(ads.map((a) => [a.externalId, a.id]));
   }
 
   async upsertLeadItems(

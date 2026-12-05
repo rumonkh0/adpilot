@@ -486,11 +486,17 @@ export class CampaignsRepository {
     });
   }
 
-  async findKeywordInCampaignByText(campaignId: string, text: string): Promise<Keyword | null> {
+  async findKeywordInCampaignByText(
+    campaignId: string,
+    text: string,
+  ): Promise<(Keyword & { adGroup: { externalId: string } }) | null> {
     return this.prisma.keyword.findFirst({
       where: {
         adGroup: { campaignId },
         text: { equals: text, mode: 'insensitive' },
+      },
+      include: {
+        adGroup: { select: { externalId: true } },
       },
     });
   }

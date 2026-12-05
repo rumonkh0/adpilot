@@ -114,6 +114,7 @@ export class KeywordsService {
             accountExternalId: kw.adGroup.campaign.account.externalId,
             entityType: 'KEYWORD',
             externalId: kw.externalId,
+            parentExternalId: kw.adGroup.externalId,
           },
           body.status,
         );

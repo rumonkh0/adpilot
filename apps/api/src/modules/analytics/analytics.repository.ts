@@ -248,7 +248,7 @@ export class AnalyticsRepository {
     from: string;
     to: string;
     q?: string;
-  }): Promise<SearchTerm[]> {
+  }): Promise<Array<SearchTerm & { campaign: { accountId: string } }>> {
     return this.prisma.searchTerm.findMany({
       where: {
         date: {
@@ -259,6 +259,9 @@ export class AnalyticsRepository {
         ...(params.filter.adGroupId ? { adGroupId: params.filter.adGroupId } : {}),
         ...(params.filter.accountId ? { campaign: { accountId: params.filter.accountId } } : {}),
         ...(params.q ? { term: { contains: params.q, mode: 'insensitive' } } : {}),
+      },
+      include: {
+        campaign: { select: { accountId: true } },
       },
     });
   }

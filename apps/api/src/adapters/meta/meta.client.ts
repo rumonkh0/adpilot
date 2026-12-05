@@ -48,6 +48,7 @@ export function ensureMetaActPrefix(accountId: string): string {
 export class MetaAdsClient {
   private readonly credentials: MetaAdsCredentials;
   private readonly mode: DbMode;
+  private readonly apiVersion: string;
   private readonly graphBaseUrl: string;
   private readonly graphVideoBaseUrl: string;
   private readonly httpClient: PlatformHttpClient;
@@ -62,6 +63,7 @@ export class MetaAdsClient {
     this.mode = options.mode;
     const version =
       options.apiVersion ?? process.env['META_GRAPH_API_VERSION'] ?? DEFAULT_META_GRAPH_VERSION;
+    this.apiVersion = version;
     this.graphBaseUrl = `https://graph.facebook.com/${version}`;
     this.graphVideoBaseUrl = `https://graph-video.facebook.com/${version}`;
     this.httpClient = options.httpClient ?? new FetchPlatformHttpClient();
@@ -73,6 +75,71 @@ export class MetaAdsClient {
     this.apiCallLogger = options.apiCallLogger;
     this.retryOptions = options.retryOptions;
     this.pollSleep = options.pollSleep ?? defaultSleep;
+  }
+
+  getApiVersion(): string {
+    return this.apiVersion;
+  }
+
+  getApiVersionMajor(): number {
+    const match = /^v?(\d+)/i.exec(this.apiVersion.trim());
+    const parsed = match?.[1] ? Number.parseInt(match[1], 10) : 22;
+    return Number.isFinite(parsed) ? parsed : 22;
+  }
+
+  async fetchBinary(url: string): Promise<{ bytes: Buffer; mimeType: string }> {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new PlatformValidationError(`Invalid image sourceUrl "${url}".`);
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new PlatformValidationError(
+        `Unsupported image sourceUrl protocol "${parsed.protocol}". Expected http(s).`,
+      );
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isPrivateOrLoopback =
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    if (isPrivateOrLoopback) {
+      throw new PlatformValidationError(
+        `Image sourceUrl host "${parsed.hostname}" is not allowed (private/loopback address).`,
+      );
+    }
+
+    const response = await this.httpClient.request({
+      method: 'GET',
+      url,
+      responseType: 'binary',
+      timeoutMs: 30_000,
+    });
+    if (response.status >= 400) {
+      throw new PlatformValidationError(
+        `Failed to download image from sourceUrl (HTTP ${response.status}).`,
+      );
+    }
+    const bytes = response.bodyBytes
+      ? Buffer.from(response.bodyBytes)
+      : Buffer.from(response.bodyText, 'binary');
+    if (bytes.length === 0) {
+      throw new PlatformValidationError('Downloaded image from sourceUrl is empty.');
+    }
+    const rawContentType = response.headers['content-type']?.split(';')[0]?.trim();
+    return {
+      bytes,
+      mimeType: rawContentType && rawContentType.startsWith('image/') ? rawContentType : 'image/jpeg',
+    };
   }
 
   private mapError(response: PlatformHttpResponse): never {
@@ -277,7 +344,7 @@ export class MetaAdsClient {
     });
   }
 
-  async paginateAll<T>(path: string, params?: Record<string, string>, maxPages = 20): Promise<T[]> {
+  async paginateAll<T>(path: string, params?: Record<string, string>, maxPages = 200): Promise<T[]> {
     const items: T[] = [];
     let nextUrl: string | undefined = path;
     let currentParams: Record<string, string> | undefined = params;

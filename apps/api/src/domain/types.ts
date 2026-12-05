@@ -320,6 +320,7 @@ export interface ExternalRef {
   readonly accountExternalId: string;
   readonly entityType: EntityType;
   readonly externalId: string;
+  readonly parentExternalId?: string;
 }
 
 export interface DraftPayload {
@@ -535,6 +536,16 @@ export interface SendConversionEventsInput {
   readonly accountExternalId: string;
   readonly trackerExternalId: string;
   readonly events: readonly HashedServerConversionEvent[];
+}
+
+export interface SendConversionEventFailure {
+  readonly index: number;
+  readonly message: string;
+}
+
+export interface SendConversionEventsResult {
+  readonly received: number;
+  readonly failedIndices?: readonly SendConversionEventFailure[];
 }
 
 export interface TargetingSearchInput {

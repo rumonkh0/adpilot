@@ -5,6 +5,7 @@ import {
   AuthError,
   NotSupportedError,
   PermissionError,
+  PlatformValidationError,
 } from '../src/common/errors/adpilot.error';
 import {
   ApiCallLogEntry,
@@ -1328,6 +1329,473 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           breakdownType: 'NETWORK',
         }),
       ).rejects.toThrow(NotSupportedError);
+    });
+  });
+
+  describe('Official API Spec Production Fixes', () => {
+    it('GoogleAdapter: composite IDs, REMOVED history, setStatus, negative removal, campaignCriteria geo, per-customer UserData, and partialFailureError', async () => {
+      const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+      const googleCreds = {
+        clientId: 'g-cid',
+        clientSecret: 'g-csec',
+        refreshToken: 'g-rtok',
+        developerToken: 'g-dtok',
+        customerId: '123-456-7890',
+      };
+
+      const fakeHttp: PlatformHttpClient = {
+        async request(req) {
+          if (req.url.includes('oauth2.googleapis.com/token')) {
+            return jsonResp(googleFixtures.oauthToken);
+          }
+          const body = parseJsonBody(req.body);
+          requests.push({ url: req.url, body });
+
+          const gaql = typeof body['query'] === 'string' ? body['query'] : '';
+          if (gaql.includes('FROM customer')) return jsonResp(googleFixtures.customer);
+          if (gaql.includes('FROM campaign_criterion')) return jsonResp(googleFixtures.negativeKeywords);
+          if (gaql.includes('FROM campaign')) return jsonResp(googleFixtures.campaigns);
+          if (gaql.includes('FROM ad_group_ad') && gaql.includes('segments.date')) {
+            return jsonResp([
+              {
+                results: [
+                  {
+                    customer: { currencyCode: 'USD' },
+                    campaign: { id: '9001' },
+                    adGroup: { id: '9101' },
+                    adGroupAd: { ad: { id: '9201' } },
+                    segments: { date: '2026-11-28' },
+                    metrics: { impressions: '100', clicks: '10', costMicros: '1000000', conversions: 1, conversionsValue: '10' },
+                  },
+                ],
+              },
+            ]);
+          }
+          if (gaql.includes('FROM keyword_view') && gaql.includes('segments.date')) {
+            return jsonResp([
+              {
+                results: [
+                  {
+                    customer: { currencyCode: 'USD' },
+                    campaign: { id: '9001' },
+                    adGroup: { id: '9101' },
+                    adGroupCriterion: { criterionId: '9301' },
+                    segments: { date: '2026-11-28' },
+                    metrics: { impressions: '50', clicks: '5', costMicros: '500000', conversions: 1, conversionsValue: '10' },
+                  },
+                ],
+              },
+            ]);
+          }
+          if (gaql.includes('FROM ad_group_ad')) return jsonResp(googleFixtures.ads);
+          if (gaql.includes('FROM ad_group')) return jsonResp(googleFixtures.adGroups);
+          if (gaql.includes('FROM keyword_view')) return jsonResp(googleFixtures.keywords);
+          if (req.url.includes('offlineUserDataJobs:create')) {
+            return jsonResp({ resourceName: 'customers/1234567890/offlineUserDataJobs/909' });
+          }
+          if (req.url.includes(':uploadClickConversions')) {
+            return jsonResp({
+              results: [
+                {
+                  conversionAction: 'customers/1234567890/conversionActions/501',
+                  conversionDateTime: '2026-11-30 12:00:00+00:00',
+                  gclid: 'gclid_ok',
+                },
+                {},
+              ],
+              partialFailureError: {
+                code: 3,
+                message: 'A partial failure occurred.',
+                details: [
+                  {
+                    errors: [
+                      {
+                        errorCode: { conversionUploadError: 'EXPIRED_EVENT' },
+                        message: 'The click has expired.',
+                        location: {
+                          fieldPathElements: [{ fieldName: 'conversions', index: 1 }],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            });
+          }
+          return jsonResp({ results: [{ resourceName: 'customers/1234567890/ok/1' }] });
+        },
+      };
+
+      const adapter = new GoogleAdapter({
+        credentials: googleCreds,
+        mode: 'SANDBOX',
+        httpClient: fakeHttp,
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      // 1. listStructure preserves composite IDs & includes REMOVED entities (no status != 'REMOVED' filter)
+      const structure = await adapter.listStructure('123-456-7890');
+      expect(structure.ads[0]?.externalId).toBe('9101~9201');
+      expect(structure.ads[0]?.creativeExternalId).toBe('google-cr-9101~9201');
+      expect(structure.keywords[0]?.externalId).toBe('9101~9301');
+      expect(structure.negativeKeywords[0]?.externalId).toBe('9001~9401');
+      const structureGaqls = requests
+        .filter((r) => r.url.includes('googleAds:searchStream'))
+        .map((r) => String(r.body['query']));
+      expect(structureGaqls.some((q) => q.includes("status != 'REMOVED'"))).toBe(false);
+
+      // 2. fetchMetrics & fetchQuality emit matching composite IDs
+      const adMetrics = await adapter.fetchMetrics({
+        accountExternalId: '123-456-7890',
+        from: '2026-11-28',
+        to: '2026-11-28',
+        level: 'AD',
+      });
+      expect(adMetrics[0]?.entityExternalId).toBe('9101~9201');
+      const kwMetrics = await adapter.fetchMetrics({
+        accountExternalId: '123-456-7890',
+        from: '2026-11-28',
+        to: '2026-11-28',
+        level: 'KEYWORD',
+      });
+      expect(kwMetrics[0]?.entityExternalId).toBe('9101~9301');
+      const quality = await adapter.fetchQuality({ accountExternalId: '123-456-7890' });
+      expect(quality[0]?.entityExternalId).toBe('9101~9301');
+
+      // 3. setStatus builds composite resourceNames from either composite externalId or parentExternalId
+      await adapter.setStatus(
+        {
+          platform: 'GOOGLE',
+          accountExternalId: '123-456-7890',
+          entityType: 'AD',
+          externalId: '9201',
+          parentExternalId: '9101',
+        },
+        'PAUSED',
+      );
+      await adapter.setStatus(
+        {
+          platform: 'GOOGLE',
+          accountExternalId: '123-456-7890',
+          entityType: 'KEYWORD',
+          externalId: '9101~9301',
+        },
+        'PAUSED',
+      );
+      await expect(
+        adapter.setStatus(
+          {
+            platform: 'GOOGLE',
+            accountExternalId: '123-456-7890',
+            entityType: 'AD',
+            externalId: '9201',
+          },
+          'PAUSED',
+        ),
+      ).rejects.toThrow(PlatformValidationError);
+
+      const adMutate = requests.find((r) => r.url.includes('adGroupAds:mutate'));
+      expect((adMutate?.body['operations'] as Array<{ update: { resourceName: string } }>)[0]?.update.resourceName).toBe(
+        'customers/1234567890/adGroupAds/9101~9201',
+      );
+      const kwMutate = requests.find((r) => r.url.includes('adGroupCriteria:mutate'));
+      expect((kwMutate?.body['operations'] as Array<{ update: { resourceName: string } }>)[0]?.update.resourceName).toBe(
+        'customers/1234567890/adGroupCriteria/9101~9301',
+      );
+
+      // 4. removeNegativeKeyword does not double-prefix {campaignId}~
+      await adapter.removeNegativeKeyword(
+        {
+          platform: 'GOOGLE',
+          accountExternalId: '123-456-7890',
+          entityType: 'CAMPAIGN',
+          externalId: '9001',
+        },
+        '9001~9401',
+      );
+      await adapter.removeNegativeKeyword(
+        {
+          platform: 'GOOGLE',
+          accountExternalId: '123-456-7890',
+          entityType: 'CAMPAIGN',
+          externalId: '9001',
+        },
+        '9402',
+      );
+      const negRemoves = requests.filter((r) => r.url.includes('campaignCriteria:mutate'));
+      expect((negRemoves[0]?.body['operations'] as Array<{ remove: string }>)[0]?.remove).toBe(
+        'customers/1234567890/campaignCriteria/9001~9401',
+      );
+      expect((negRemoves[1]?.body['operations'] as Array<{ remove: string }>)[0]?.remove).toBe(
+        'customers/1234567890/campaignCriteria/9001~9402',
+      );
+
+      // 5. updateTargeting mutates campaignCriteria (not adGroupCriteria) with geoTargetConstant
+      await adapter.updateTargeting(
+        {
+          platform: 'GOOGLE',
+          accountExternalId: '123-456-7890',
+          entityType: 'AD_GROUP',
+          externalId: '9101',
+          parentExternalId: '9001',
+        },
+        { geoTargetIds: ['2050', 'geoTargetConstants/2840'] },
+      );
+      const geoMutate = requests.filter((r) => r.url.includes('campaignCriteria:mutate'))[2];
+      const geoOps = geoMutate?.body['operations'] as Array<{
+        create: { campaign: string; location: { geoTargetConstant: string } };
+      }>;
+      expect(geoOps[0]?.create).toEqual({
+        campaign: 'customers/1234567890/campaigns/9001',
+        location: { geoTargetConstant: 'geoTargetConstants/2050' },
+      });
+      expect(geoOps[1]?.create.location.geoTargetConstant).toBe('geoTargetConstants/2840');
+
+      // 6. uploadAudienceMembers emits separate UserData per customer
+      const unequalUpload = await adapter.uploadAudienceMembers({
+        accountExternalId: '123-456-7890',
+        audienceExternalId: '908',
+        sha256Emails: ['a'.repeat(64), 'b'.repeat(64)],
+        sha256Phones: ['c'.repeat(64)],
+      });
+      expect(unequalUpload.uploaded).toBe(3);
+      const addOpsUnpaired = requests.filter((r) => r.url.includes(':addOperations'))[0];
+      expect((addOpsUnpaired?.body['operations'] as unknown[]).length).toBe(3);
+
+      const pairedUpload = await adapter.uploadAudienceMembers({
+        accountExternalId: '123-456-7890',
+        audienceExternalId: '908',
+        sha256Emails: ['a'.repeat(64), 'b'.repeat(64)],
+        sha256Phones: ['c'.repeat(64), 'd'.repeat(64)],
+      });
+      expect(pairedUpload.uploaded).toBe(2);
+      const addOpsPaired = requests.filter((r) => r.url.includes(':addOperations'))[1];
+      expect((addOpsPaired?.body['operations'] as unknown[]).length).toBe(2);
+
+      // 7. sendConversionEvents surfaces partialFailureError per index
+      const convRes = await adapter.sendConversionEvents({
+        accountExternalId: '123-456-7890',
+        trackerExternalId: '501',
+        events: [
+          {
+            eventId: 'ev-ok',
+            eventName: 'Purchase',
+            eventTimeIso: '2026-11-30T12:00:00Z',
+            valueMicros: 10_000_000n,
+            currency: 'USD',
+            gclid: 'gclid_ok',
+          },
+          {
+            eventId: 'ev-expired',
+            eventName: 'Purchase',
+            eventTimeIso: '2026-08-01T12:00:00Z',
+            valueMicros: 20_000_000n,
+            currency: 'USD',
+            gclid: 'gclid_expired',
+          },
+        ],
+      });
+      expect(convRes.received).toBe(1);
+      expect(convRes.failedIndices).toEqual([
+        { index: 1, message: 'EXPIRED_EVENT — The click has expired.' },
+      ]);
+    });
+
+    it('MetaAdapter: multipart /adimages (bytes & sourceUrl + SSRF guard), CAPI fbc format, version-aware lookalike & smart_promotion_type, JPY 0-decimal scaling, targetingsearch, pageId guard, CBO bid_strategy', async () => {
+      const metaCreds = {
+        appId: 'm-app-1',
+        appSecret: 'm-sec-1',
+        systemUserToken: 'EAA_TEST',
+        adAccountId: 'act_9876543210',
+      };
+      const calls: Array<{
+        method: string;
+        url: string;
+        body?: Record<string, unknown>;
+        headers?: Record<string, string>;
+        rawBody?: Uint8Array;
+      }> = [];
+
+      const createFakeHttp = (): PlatformHttpClient => ({
+        async request(req) {
+          const isJson = typeof req.body === 'string';
+          calls.push({
+            method: req.method,
+            url: req.url,
+            body: isJson && req.body ? (JSON.parse(req.body as string) as Record<string, unknown>) : undefined,
+            headers: req.headers,
+            rawBody: req.body instanceof Uint8Array ? req.body : undefined,
+          });
+          if (req.url === 'https://cdn.example.com/banner.png') {
+            return {
+              status: 200,
+              headers: { 'content-type': 'image/png' },
+              bodyText: '',
+              bodyBytes: new Uint8Array([137, 80, 78, 71]),
+            };
+          }
+          if (req.url.includes('/adimages')) {
+            return jsonResp({
+              images: { 'banner.png': { hash: 'img_hash_multi', url: 'https://fbcdn.net/banner.png' } },
+            });
+          }
+          if (req.url.includes('/targetingsearch')) {
+            return jsonResp({ data: [{ id: 'beh_1', name: 'Engaged Shoppers' }] });
+          }
+          if (req.url.includes('/events')) {
+            return jsonResp({ events_received: 2 });
+          }
+          return jsonResp({ id: 'm_id_1' });
+        },
+      });
+
+      const v22Adapter = new MetaAdapter({
+        credentials: metaCreds,
+        mode: 'SANDBOX',
+        apiVersion: 'v22.0',
+        httpClient: createFakeHttp(),
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      // 1. uploadMediaAsset (IMAGE) uses multipart for both contentBase64 and sourceUrl, and blocks SSRF loopback
+      const imgFromUrl = await v22Adapter.uploadMediaAsset({
+        accountExternalId: 'act_9876543210',
+        kind: 'IMAGE',
+        name: 'banner',
+        mimeType: 'image/png',
+        sourceUrl: 'https://cdn.example.com/banner.png',
+      });
+      expect(imgFromUrl.externalId).toBe('img_hash_multi');
+      const imgPost = calls.find((c) => c.url.includes('/adimages'));
+      expect(imgPost?.headers?.['content-type']).toContain('multipart/form-data; boundary=');
+      expect(imgPost?.rawBody).toBeInstanceOf(Uint8Array);
+      expect(imgPost?.body).toBeUndefined();
+
+      await expect(
+        v22Adapter.uploadMediaAsset({
+          accountExternalId: 'act_9876543210',
+          kind: 'IMAGE',
+          name: 'ssrf.png',
+          mimeType: 'image/png',
+          sourceUrl: 'http://127.0.0.1/secret.png',
+        }),
+      ).rejects.toThrow(PlatformValidationError);
+
+      // 2. sendConversionEvents formats raw fbclid -> fb.1.<ms>.<fbclid> and keeps existing fb.1.*
+      await v22Adapter.sendConversionEvents({
+        accountExternalId: 'act_9876543210',
+        trackerExternalId: 'px_123',
+        events: [
+          {
+            eventId: 'ev_raw',
+            eventName: 'Purchase',
+            eventTimeIso: '2026-11-30T10:00:00.000Z',
+            valueMicros: 50_000_000n,
+            currency: 'USD',
+            fbclid: 'IwAR_RAW_CLICK',
+          },
+          {
+            eventId: 'ev_pre',
+            eventName: 'Purchase',
+            eventTimeIso: '2026-11-30T10:00:00.000Z',
+            valueMicros: 50_000_000n,
+            currency: 'USD',
+            fbclid: 'fb.1.1700000000000.IwAR_EXISTING',
+          },
+        ],
+      });
+      const capiCall = calls.find((c) => c.url.includes('/px_123/events'));
+      const capiRows = capiCall?.body?.['data'] as Array<{ user_data: { fbc?: string } }>;
+      expect(capiRows[0]?.user_data.fbc).toBe(
+        `fb.1.${Date.parse('2026-11-30T10:00:00.000Z')}.IwAR_RAW_CLICK`,
+      );
+      expect(capiRows[1]?.user_data.fbc).toBe('fb.1.1700000000000.IwAR_EXISTING');
+
+      // 3. searchTargetingOptions BEHAVIOR hits /{actId}/targetingsearch?limit_type=behaviors
+      const behaviors = await v22Adapter.searchTargetingOptions({
+        accountExternalId: 'act_9876543210',
+        query: 'shoppers',
+        type: 'BEHAVIOR',
+      });
+      expect(behaviors[0]?.name).toBe('Engaged Shoppers');
+      const behReq = calls.find((c) => c.url.includes('/targetingsearch'));
+      expect(behReq?.url).toContain('/act_9876543210/targetingsearch');
+      expect(behReq?.url).toContain('limit_type=behaviors');
+
+      // 4. publishCreative rejects missing or '0' pageId
+      await expect(
+        v22Adapter.publishCreative({
+          accountExternalId: 'act_9876543210',
+          type: 'IMAGE',
+          name: 'No Page Creative',
+          pageId: '0',
+        }),
+      ).rejects.toThrow(PlatformValidationError);
+
+      // 5. updateAdGroupBid omits bid_strategy when not passed (CBO-safe)
+      await v22Adapter.updateAdGroupBid(
+        {
+          platform: 'META',
+          accountExternalId: 'act_9876543210',
+          entityType: 'AD_GROUP',
+          externalId: 'm_set_1',
+        },
+        createMoney(1_500_000n, 'USD'),
+      );
+      const bidUpdateCall = calls.find((c) => c.url.endsWith('/m_set_1'));
+      expect(bidUpdateCall?.body).toEqual({ bid_amount: '150' });
+
+      // 6. v22.0 Lookalike includes country; v27.0 omits country; v25+ omits smart_promotion_type; JPY 0-decimal scaling
+      await v22Adapter.createLookalikeAudience({
+        accountExternalId: 'act_9876543210',
+        sourceAudienceExternalId: 'm_aud_1',
+        name: 'LAL v22',
+        country: 'bd',
+        ratio: 0.01,
+      });
+      const lalV22 = calls.filter((c) => c.url.includes('/customaudiences')).pop();
+      expect(lalV22?.body?.['lookalike_spec']).toEqual({
+        type: 'similarity',
+        ratio: 0.01,
+        country: 'BD',
+      });
+
+      const v27Adapter = new MetaAdapter({
+        credentials: metaCreds,
+        mode: 'SANDBOX',
+        apiVersion: 'v27.0',
+        httpClient: createFakeHttp(),
+        retryOptions: { sleep: async () => undefined },
+      });
+
+      await v27Adapter.createLookalikeAudience({
+        accountExternalId: 'act_9876543210',
+        sourceAudienceExternalId: 'm_aud_1',
+        name: 'LAL v27',
+        country: 'bd',
+        ratio: 0.01,
+      });
+      const lalV27 = calls.filter((c) => c.url.includes('/customaudiences')).pop();
+      expect(lalV27?.body?.['lookalike_spec']).toEqual({
+        type: 'similarity',
+        ratio: 0.01,
+      });
+
+      await v27Adapter.publishCampaignTree({
+        accountExternalId: 'act_9876543210',
+        platform: 'META',
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Japan Launch',
+          currency: 'JPY',
+          dailyBudgetMicros: '50000000', // 50 JPY (0-decimal minor unit = '50')
+          advantagePlusShopping: true,
+          adSets: [],
+        },
+      });
+      const jpyCmpCall = calls.filter((c) => c.url.includes('/campaigns')).pop();
+      expect(jpyCmpCall?.body?.['daily_budget']).toBe('50');
+      expect(jpyCmpCall?.body?.['smart_promotion_type']).toBeUndefined();
     });
   });
 });

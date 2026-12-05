@@ -217,11 +217,15 @@ export class DraftPublisherService {
     version: number,
   ): Promise<PublishExecutionResult> {
     const adapter = this.adapterResolver.forConnection(draft.account.connection);
+    const payloadWithCurrency: Record<string, unknown> = {
+      currency: draft.account.currency,
+      ...payload,
+    };
     const tree = await adapter.publishCampaignTree({
       accountExternalId: draft.account.externalId,
       platform: draft.platform,
       kind: draft.kind,
-      payload,
+      payload: payloadWithCurrency,
     });
 
     const budgetRaw = payload['dailyBudgetMicros'];
@@ -399,10 +403,15 @@ export class DraftPublisherService {
       accountExternalId: draft.account.externalId,
       platform: draft.platform,
       kind: draft.kind,
-      payload: { ...payload, campaignExternalId: campaign.externalId },
+      payload: {
+        currency: draft.account.currency,
+        ...payload,
+        campaignExternalId: campaign.externalId,
+      },
     });
 
     const budgetRaw = payload['dailyBudgetMicros'];
+    const lifetimeRaw = payload['lifetimeBudgetMicros'];
     const adGroup = await this.repo.createAdGroupRecord({
       campaignId: campaign.id,
       platform: draft.platform,
@@ -411,6 +420,10 @@ export class DraftPublisherService {
       dailyBudgetMicros:
         typeof budgetRaw === 'string' || typeof budgetRaw === 'bigint'
           ? parseMicros(budgetRaw)
+          : null,
+      lifetimeBudgetMicros:
+        typeof lifetimeRaw === 'string' || typeof lifetimeRaw === 'bigint'
+          ? parseMicros(lifetimeRaw)
           : null,
       targeting: (payload['audience'] ?? null) as Prisma.InputJsonValue,
     });
@@ -672,6 +685,7 @@ export class DraftPublisherService {
           accountExternalId: draft.account.externalId,
           entityType: 'KEYWORD',
           externalId: keyword.externalId,
+          parentExternalId: keyword.adGroup.externalId,
         },
         targetStatus,
       );
@@ -710,6 +724,7 @@ export class DraftPublisherService {
           accountExternalId: draft.account.externalId,
           entityType: 'AD',
           externalId: ad.externalId,
+          parentExternalId: ad.adGroup.externalId,
         },
         targetStatus,
       );

@@ -54,7 +54,9 @@ import {
   QualityRow,
   SearchTermQuery,
   SearchTermRow,
+  SendConversionEventFailure,
   SendConversionEventsInput,
+  SendConversionEventsResult,
   TargetingOptionDomain,
   TargetingSearchInput,
   UpdateCampaignBiddingInput,
@@ -200,19 +202,19 @@ export class GoogleAdapter implements PlatformAdapter {
       ),
       this.client.searchStream(
         accountExternalId,
-        `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.start_date_time, campaign.end_date_time, campaign_budget.amount_micros FROM campaign WHERE campaign.status != 'REMOVED'`,
+        `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type, campaign.start_date_time, campaign.end_date_time, campaign_budget.amount_micros FROM campaign`,
       ),
       this.client.searchStream(
         accountExternalId,
-        `SELECT campaign.id, ad_group.id, ad_group.name, ad_group.status, ad_group.cpc_bid_micros FROM ad_group WHERE ad_group.status != 'REMOVED'`,
+        `SELECT campaign.id, ad_group.id, ad_group.name, ad_group.status, ad_group.cpc_bid_micros FROM ad_group`,
       ),
       this.client.searchStream(
         accountExternalId,
-        `SELECT ad_group.id, ad_group_ad.status, ad_group_ad.policy_summary.approval_status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad.responsive_display_ad.headlines, ad_group_ad.ad.responsive_display_ad.long_headline, ad_group_ad.ad.responsive_display_ad.descriptions, ad_group_ad.ad.responsive_display_ad.business_name, ad_group_ad.ad.video_responsive_ad.headlines FROM ad_group_ad WHERE ad_group_ad.status != 'REMOVED'`,
+        `SELECT ad_group.id, ad_group_ad.status, ad_group_ad.policy_summary.approval_status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad.responsive_display_ad.headlines, ad_group_ad.ad.responsive_display_ad.long_headline, ad_group_ad.ad.responsive_display_ad.descriptions, ad_group_ad.ad.responsive_display_ad.business_name, ad_group_ad.ad.video_responsive_ad.headlines FROM ad_group_ad`,
       ),
       this.client.searchStream(
         accountExternalId,
-        `SELECT ad_group.id, ad_group_criterion.criterion_id, ad_group_criterion.status, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.quality_info.quality_score, ad_group_criterion.quality_info.search_predicted_ctr, ad_group_criterion.quality_info.creative_quality_score, ad_group_criterion.quality_info.post_click_quality_score, metrics.average_cpc FROM keyword_view WHERE ad_group_criterion.status != 'REMOVED'`,
+        `SELECT ad_group.id, ad_group_criterion.criterion_id, ad_group_criterion.status, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.quality_info.quality_score, ad_group_criterion.quality_info.search_predicted_ctr, ad_group_criterion.quality_info.creative_quality_score, ad_group_criterion.quality_info.post_click_quality_score, metrics.average_cpc FROM keyword_view`,
       ),
       this.client.searchStream(
         accountExternalId,
@@ -391,9 +393,10 @@ export class GoogleAdapter implements PlatformAdapter {
     for (const r of rows) {
       const id = r.adGroupCriterion?.criterionId;
       if (!id) continue;
+      const agId = r.adGroup?.id;
       results.push({
         entityType: 'KEYWORD',
-        entityExternalId: id,
+        entityExternalId: agId ? `${agId}~${id}` : id,
         platform: 'GOOGLE',
         qualityScore: r.adGroupCriterion?.qualityInfo?.qualityScore ?? null,
         expectedCtr: r.adGroupCriterion?.qualityInfo?.searchPredictedCtr ?? null,
@@ -1201,10 +1204,20 @@ export class GoogleAdapter implements PlatformAdapter {
     }
 
     if (ref.entityType === 'AD') {
+      const compositeAdId = ref.externalId.includes('~')
+        ? ref.externalId
+        : ref.parentExternalId
+          ? `${ref.parentExternalId}~${ref.externalId}`
+          : null;
+      if (!compositeAdId) {
+        throw new PlatformValidationError(
+          `Google Ads AD status update requires composite "{adGroupId}~{adId}" externalId or parentExternalId (got "${ref.externalId}").`,
+        );
+      }
       await this.client.mutate(ref.accountExternalId, 'adGroupAds', [
         {
           update: {
-            resourceName: `customers/${cleanCustomer}/adGroupAds/${ref.externalId}`,
+            resourceName: `customers/${cleanCustomer}/adGroupAds/${compositeAdId}`,
             status: googleStatus,
           },
           updateMask: 'status',
@@ -1214,10 +1227,20 @@ export class GoogleAdapter implements PlatformAdapter {
     }
 
     if (ref.entityType === 'KEYWORD') {
+      const compositeKwId = ref.externalId.includes('~')
+        ? ref.externalId
+        : ref.parentExternalId
+          ? `${ref.parentExternalId}~${ref.externalId}`
+          : null;
+      if (!compositeKwId) {
+        throw new PlatformValidationError(
+          `Google Ads KEYWORD status update requires composite "{adGroupId}~{criterionId}" externalId or parentExternalId (got "${ref.externalId}").`,
+        );
+      }
       await this.client.mutate(ref.accountExternalId, 'adGroupCriteria', [
         {
           update: {
-            resourceName: `customers/${cleanCustomer}/adGroupCriteria/${ref.externalId}`,
+            resourceName: `customers/${cleanCustomer}/adGroupCriteria/${compositeKwId}`,
             status: googleStatus,
           },
           updateMask: 'status',
@@ -1359,13 +1382,33 @@ export class GoogleAdapter implements PlatformAdapter {
       : [];
     if (geoIds.length === 0) return;
 
+    // Official Google Ads API spec: geo location criteria belong on CampaignCriterion (campaignCriteria), not AdGroupCriterion.
+    let campaignExternalId =
+      ref.entityType === 'CAMPAIGN' ? ref.externalId : (ref.parentExternalId ?? '');
+    if (!campaignExternalId && ref.entityType === 'AD_GROUP') {
+      const rows = await this.client.searchStream(
+        ref.accountExternalId,
+        `SELECT campaign.id FROM ad_group WHERE ad_group.id = ${ref.externalId} LIMIT 1`,
+      );
+      campaignExternalId = rows[0]?.campaign?.id ?? '';
+    }
+    if (!campaignExternalId) {
+      throw new PlatformValidationError(
+        `Google Ads geo targeting update requires a campaignExternalId (pass parentExternalId for AD_GROUP ref "${ref.externalId}").`,
+      );
+    }
+
     const ops = geoIds.map((geoId) => ({
       create: {
-        adGroup: `customers/${cleanCustomer}/adGroups/${ref.externalId}`,
-        location: { geoTargetConstant: `geoTargetConstants/${geoId}` },
+        campaign: `customers/${cleanCustomer}/campaigns/${campaignExternalId}`,
+        location: {
+          geoTargetConstant: geoId.startsWith('geoTargetConstants/')
+            ? geoId
+            : `geoTargetConstants/${geoId}`,
+        },
       },
     }));
-    await this.client.mutate(ref.accountExternalId, 'adGroupCriteria', ops);
+    await this.client.mutate(ref.accountExternalId, 'campaignCriteria', ops);
   }
 
   async addKeywords(ref: ExternalRef, keywords: KeywordInput[]): Promise<ExternalRef[]> {
@@ -1409,9 +1452,12 @@ export class GoogleAdapter implements PlatformAdapter {
 
   async removeNegativeKeyword(ref: ExternalRef, negativeExternalId: string): Promise<void> {
     const cleanCustomer = stripGoogleCustomerId(ref.accountExternalId);
+    const compositeId = negativeExternalId.includes('~')
+      ? negativeExternalId
+      : `${ref.externalId}~${negativeExternalId}`;
     await this.client.mutate(ref.accountExternalId, 'campaignCriteria', [
       {
-        remove: `customers/${cleanCustomer}/campaignCriteria/${ref.externalId}~${negativeExternalId}`,
+        remove: `customers/${cleanCustomer}/campaignCriteria/${compositeId}`,
       },
     ]);
   }
@@ -1558,19 +1604,45 @@ export class GoogleAdapter implements PlatformAdapter {
     );
     const jobRn = jobRes.resourceName ?? `customers/${cleanCustomer}/offlineUserDataJobs/0`;
 
-    const identifiers: Array<Record<string, string>> = [
-      ...input.sha256Emails.map((h) => ({ hashedEmail: h })),
-      ...input.sha256Phones.map((h) => ({ hashedPhoneNumber: h })),
-    ];
+    // Official Google Ads API spec: each UserData operation represents a single customer (max 20 identifiers per UserData; max 100k identifiers per addOperations request).
+    const operations: Array<{
+      create: { userIdentifiers: Array<Record<string, string>>; consent: typeof consent };
+    }> = [];
+    if (
+      input.sha256Emails.length > 0 &&
+      input.sha256Emails.length === input.sha256Phones.length
+    ) {
+      for (let i = 0; i < input.sha256Emails.length; i += 1) {
+        operations.push({
+          create: {
+            userIdentifiers: [
+              { hashedEmail: input.sha256Emails[i]! },
+              { hashedPhoneNumber: input.sha256Phones[i]! },
+            ],
+            consent,
+          },
+        });
+      }
+    } else {
+      for (const email of input.sha256Emails) {
+        operations.push({ create: { userIdentifiers: [{ hashedEmail: email }], consent } });
+      }
+      for (const phone of input.sha256Phones) {
+        operations.push({ create: { userIdentifiers: [{ hashedPhoneNumber: phone }], consent } });
+      }
+    }
 
-    if (identifiers.length > 0) {
-      await this.client.postCustomerAction(input.accountExternalId, `/${jobRn}:addOperations`, {
-        operations: [{ create: { userIdentifiers: identifiers, consent } }],
-      });
+    const BATCH_SIZE = 10_000;
+    if (operations.length > 0) {
+      for (let offset = 0; offset < operations.length; offset += BATCH_SIZE) {
+        await this.client.postCustomerAction(input.accountExternalId, `/${jobRn}:addOperations`, {
+          operations: operations.slice(offset, offset + BATCH_SIZE),
+        });
+      }
       await this.client.postCustomerAction(input.accountExternalId, `/${jobRn}:run`, {});
     }
 
-    return { uploaded: Math.max(input.sha256Emails.length, input.sha256Phones.length) };
+    return { uploaded: operations.length };
   }
 
   async createLookalikeAudience(_input?: CreateLookalikeAudienceInput): Promise<AudienceDomain> {
@@ -1621,7 +1693,9 @@ export class GoogleAdapter implements PlatformAdapter {
     };
   }
 
-  async sendConversionEvents(input: SendConversionEventsInput): Promise<{ received: number }> {
+  async sendConversionEvents(
+    input: SendConversionEventsInput,
+  ): Promise<SendConversionEventsResult> {
     const cleanCustomer = stripGoogleCustomerId(input.accountExternalId);
     const conversions = input.events.map((ev) => {
       const userIdentifiers: Array<Record<string, string>> = [];
@@ -1640,7 +1714,27 @@ export class GoogleAdapter implements PlatformAdapter {
       };
     });
 
-    await this.client.postCustomerAction(
+    interface GoogleUploadClickConversionsResponse {
+      results?: Array<Record<string, unknown>>;
+      partialFailureError?: {
+        code?: number;
+        message?: string;
+        details?: Array<{
+          errors?: Array<{
+            message?: string;
+            errorCode?: Record<string, string>;
+            location?: {
+              fieldPathElements?: Array<{
+                fieldName?: string;
+                index?: number;
+              }>;
+            };
+          }>;
+        }>;
+      };
+    }
+
+    const res = await this.client.postCustomerAction<GoogleUploadClickConversionsResponse>(
       input.accountExternalId,
       ':uploadClickConversions',
       {
@@ -1649,7 +1743,46 @@ export class GoogleAdapter implements PlatformAdapter {
       },
     );
 
-    return { received: conversions.length };
+    const failedByIndex = new Map<number, string>();
+    const pf = res?.partialFailureError;
+    if (pf) {
+      for (const detail of pf.details ?? []) {
+        for (const err of detail.errors ?? []) {
+          const convPath = err.location?.fieldPathElements?.find(
+            (el) => el.fieldName === 'conversions' && typeof el.index === 'number',
+          );
+          const errCode = err.errorCode ? Object.values(err.errorCode).join(':') : '';
+          const msg = [errCode, err.message ?? pf.message ?? 'Google conversion upload error']
+            .filter(Boolean)
+            .join(' — ');
+          if (convPath && typeof convPath.index === 'number') {
+            const existing = failedByIndex.get(convPath.index);
+            failedByIndex.set(convPath.index, existing ? `${existing}; ${msg}` : msg);
+          }
+        }
+      }
+
+      // If partialFailureError was returned without indexed fieldPathElements, inspect empty result slots
+      if (failedByIndex.size === 0) {
+        const results = Array.isArray(res.results) ? res.results : [];
+        for (let idx = 0; idx < conversions.length; idx += 1) {
+          const slot = results[idx];
+          if (!slot || Object.keys(slot).length === 0) {
+            failedByIndex.set(idx, pf.message ?? 'Google click conversion partial failure.');
+          }
+        }
+      }
+    }
+
+    const failedIndices: SendConversionEventFailure[] = Array.from(failedByIndex.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([index, message]) => ({ index, message }));
+    const received = Math.max(0, conversions.length - failedIndices.length);
+
+    return {
+      received,
+      ...(failedIndices.length > 0 ? { failedIndices } : {}),
+    };
   }
 
   async searchTargetingOptions(input: TargetingSearchInput): Promise<TargetingOptionDomain[]> {

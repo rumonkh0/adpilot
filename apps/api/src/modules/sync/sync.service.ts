@@ -250,8 +250,11 @@ export class SyncService {
           chunksSucceeded += 1;
         }
 
-        // Advance cursor only after all chunks succeed (never past a failed window)
-        await this.syncRepo.advanceSyncCursor(connection.id, job, dateRange.to);
+        // Advance cursor only after all chunks succeed AND at least one account was synced
+        // (prevents advancing cursor across the backfill window with 0 rows if ACCOUNTS hasn't run yet)
+        if (accounts.length > 0) {
+          await this.syncRepo.advanceSyncCursor(connection.id, job, dateRange.to);
+        }
       }
 
       await this.syncRepo.finishSyncRun({

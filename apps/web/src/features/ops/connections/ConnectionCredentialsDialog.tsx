@@ -55,6 +55,7 @@ export function ConnectionCredentialsDialog({
   const [mAppSecret, setMAppSecret] = useState('');
   const [mSystemToken, setMSystemToken] = useState('');
   const [mAdAccountId, setMAdAccountId] = useState('');
+  const [mConversionActionType, setMConversionActionType] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -71,6 +72,7 @@ export function ConnectionCredentialsDialog({
     setMAppSecret('');
     setMSystemToken('');
     setMAdAccountId('');
+    setMConversionActionType('');
 
     if (editing) {
       setPlatform(editing.platform);
@@ -113,6 +115,9 @@ export function ConnectionCredentialsDialog({
           appSecret: mAppSecret.trim(),
           systemUserToken: mSystemToken.trim(),
           adAccountId: mAdAccountId.trim(),
+          ...(mConversionActionType.trim()
+            ? { conversionActionType: mConversionActionType.trim() }
+            : {}),
         });
         if (!parsed.success) {
           setErrorMsg(parsed.error.issues[0]?.message ?? 'Complete all required Meta fields.');
@@ -181,7 +186,16 @@ export function ConnectionCredentialsDialog({
 
             <div className="space-y-1.5">
               <Label>Mode</Label>
-              <Select value={mode} onValueChange={(v) => setMode(v as DbMode)}>
+              <Select
+                value={mode}
+                onValueChange={(v) => {
+                  const next = v as DbMode;
+                  setMode(next);
+                  if (!editing && next !== 'DEMO') {
+                    setIncludeCredentials(true);
+                  }
+                }}
+              >
                 <SelectTrigger className="h-9 text-xs">
                   <SelectValue />
                 </SelectTrigger>
@@ -298,6 +312,15 @@ export function ConnectionCredentialsDialog({
                   value={mAdAccountId}
                   onChange={(e) => setMAdAccountId(e.target.value)}
                   placeholder="act_1234567890"
+                />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <Label htmlFor="m-conv">Conversion Action Type (optional)</Label>
+                <Input
+                  id="m-conv"
+                  value={mConversionActionType}
+                  onChange={(e) => setMConversionActionType(e.target.value)}
+                  placeholder="offsite_conversion.fb_pixel_purchase (or lead, complete_registration)"
                 />
               </div>
             </div>

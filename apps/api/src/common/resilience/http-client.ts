@@ -7,12 +7,14 @@ export interface PlatformHttpRequest {
   readonly headers?: Record<string, string>;
   readonly body?: string | Uint8Array;
   readonly timeoutMs?: number;
+  readonly responseType?: 'text' | 'binary';
 }
 
 export interface PlatformHttpResponse {
   readonly status: number;
   readonly headers: Record<string, string>;
   readonly bodyText: string;
+  readonly bodyBytes?: Uint8Array;
 }
 
 export interface PlatformHttpClient {
@@ -57,6 +59,7 @@ interface FetchResponseLike {
   readonly status: number;
   readonly headers: FetchHeadersLike;
   text(): Promise<string>;
+  arrayBuffer(): Promise<ArrayBuffer>;
 }
 
 interface FetchRequestInitLike {
@@ -91,6 +94,15 @@ export class FetchPlatformHttpClient implements PlatformHttpClient {
       response.headers.forEach((value: string, key: string) => {
         headers[key.toLowerCase()] = value;
       });
+      if (req.responseType === 'binary') {
+        const buf = await response.arrayBuffer();
+        return {
+          status: response.status,
+          headers,
+          bodyText: '',
+          bodyBytes: new Uint8Array(buf),
+        };
+      }
       const bodyText = await response.text();
       return {
         status: response.status,

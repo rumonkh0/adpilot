@@ -116,4 +116,45 @@ describe('ConnectionsService.resolveCredentials', () => {
     expect(serialized).not.toContain(secretVal);
     expect((caught as ConnectionUnavailableError).message).toContain('invalid or corrupted');
   });
+
+  it('allows .env-backed SANDBOX connection creation and reports token_valid=true in getHealthDiagnostics', async () => {
+    const envCfg = validateEnvConfig({
+      ENCRYPTION_KEY: validKey,
+      GOOGLE_ADS_CLIENT_ID: 'env-cid',
+      GOOGLE_ADS_CLIENT_SECRET: 'env-csec',
+      GOOGLE_ADS_REFRESH_TOKEN: 'env-rtok',
+      GOOGLE_ADS_DEVELOPER_TOKEN: 'env-dtok',
+      GOOGLE_ADS_CUSTOMER_ID: '1234567890',
+    });
+    const createdRow = {
+      ...makeConnection({ platform: 'GOOGLE', mode: 'SANDBOX', status: 'PENDING' }),
+      adAccounts: [],
+      syncRuns: [],
+    };
+    const mockRepo = {
+      create: jest.fn().mockResolvedValue(createdRow),
+      listAllWithAccounts: jest.fn().mockResolvedValue([createdRow]),
+    } as unknown as ConnectionsRepository;
+    const mockAudit = {
+      record: jest.fn().mockResolvedValue(undefined),
+    } as unknown as AuditService;
+
+    const envService = new ConnectionsService(
+      mockRepo,
+      new TokenVaultService(envCfg),
+      {} as AdapterFactory,
+      mockAudit,
+      envCfg,
+    );
+
+    const created = await envService.createConnection(
+      { platform: 'GOOGLE', mode: 'SANDBOX', label: 'Env-backed Google' },
+      { requestId: 'req-1', actor: 'test', actorUserId: null },
+    );
+    expect(created.status).toBe('PENDING');
+
+    const health = await envService.getHealthDiagnostics();
+    const tokenCheck = health.connections[0]?.checks.find((c) => c.name === 'token_valid');
+    expect(tokenCheck?.ok).toBe(true);
+  });
 });

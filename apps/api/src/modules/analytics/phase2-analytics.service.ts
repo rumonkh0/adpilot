@@ -768,7 +768,15 @@ export class Phase2AnalyticsService {
 
     const grouped = new Map<
       string,
-      { query: string; page: string; clicks: number; impressions: number; weightedPosSum: number }
+      {
+        query: string;
+        page: string;
+        clicks: number;
+        impressions: number;
+        weightedPosSum: number;
+        rawPosSum: number;
+        rowCount: number;
+      }
     >();
 
     for (const r of rows) {
@@ -779,17 +787,26 @@ export class Phase2AnalyticsService {
         clicks: 0,
         impressions: 0,
         weightedPosSum: 0,
+        rawPosSum: 0,
+        rowCount: 0,
       };
+      const pos = Number(r.position);
       existing.clicks += r.clicks;
       existing.impressions += r.impressions;
-      existing.weightedPosSum += Number(r.position) * Math.max(1, r.impressions);
+      existing.weightedPosSum += pos * r.impressions;
+      existing.rawPosSum += pos;
+      existing.rowCount += 1;
       grouped.set(key, existing);
     }
 
     let items: SeoKeywordItem[] = Array.from(grouped.values()).map((g) => {
       const ctr = g.impressions > 0 ? roundTo(g.clicks / g.impressions, 4) : 0;
       const avgPosition =
-        g.impressions > 0 ? roundTo(g.weightedPosSum / g.impressions, 2) : 0;
+        g.impressions > 0
+          ? roundTo(g.weightedPosSum / g.impressions, 2)
+          : g.rowCount > 0
+            ? roundTo(g.rawPosSum / g.rowCount, 2)
+            : 0;
       const paidInfo = paidMap.get(g.query);
       const isPaidKeyword = Boolean(paidInfo);
       const paidCostMicros = paidInfo ? paidInfo.costMicros.toString() : '0';

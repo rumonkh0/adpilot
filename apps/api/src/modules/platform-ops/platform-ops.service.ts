@@ -583,6 +583,16 @@ export class PlatformOpsService {
     if (!tracker) {
       throw new NotFoundError(`ConversionTracker ${body.trackerId} was not found.`);
     }
+    if (tracker.platform === 'META' && tracker.kind === 'CUSTOM_CONVERSION') {
+      throw new ValidationError(
+        'Meta Conversions API events must be sent to a PIXEL tracker, not a CUSTOM_CONVERSION tracker.',
+      );
+    }
+    if (tracker.platform === 'META' && tracker.kind === 'CUSTOM_CONVERSION') {
+      throw new ValidationError(
+        'Meta Conversions API events must be sent to a Meta Pixel (kind=PIXEL), not a Custom Conversion.',
+      );
+    }
 
     const candidateKeys = body.events.map((ev) => `${tracker.id}:${ev.eventId}`);
     const existingKeys = await this.repo.findExistingEventDedupeKeys(candidateKeys);
@@ -630,25 +640,33 @@ export class PlatformOpsService {
       ctx,
       execute: async () => {
         const adapter = this.adapterResolver.forConnection(tracker.account.connection);
-        const { received } = await adapter.sendConversionEvents({
+        const { received, failedIndices } = await adapter.sendConversionEvents({
           accountExternalId: tracker.account.externalId,
           trackerExternalId: tracker.externalId,
           events: hashedPayload,
         });
 
+        const failedByIndex = new Map<number, string>(
+          (failedIndices ?? []).map((f) => [f.index, f.message]),
+        );
+
         await this.repo.createConversionEventLogs(
-          freshEvents.map((ev) => ({
-            trackerId: tracker.id,
-            platform: tracker.platform,
-            dedupeKey: `${tracker.id}:${ev.eventId}`,
-            eventName: ev.eventName,
-            eventTime: new Date(ev.eventTime),
-            valueMicros: parseMicros(ev.valueMicros),
-            currency: ev.currency,
-            clickId: ev.gclid ?? ev.fbclid ?? null,
-            orderId: ev.orderId ?? null,
-            status: 'SENT',
-          })),
+          freshEvents.map((ev, idx) => {
+            const failureMessage = failedByIndex.get(idx);
+            return {
+              trackerId: tracker.id,
+              platform: tracker.platform,
+              dedupeKey: `${tracker.id}:${ev.eventId}`,
+              eventName: ev.eventName,
+              eventTime: new Date(ev.eventTime),
+              valueMicros: parseMicros(ev.valueMicros),
+              currency: ev.currency,
+              clickId: ev.gclid ?? ev.fbclid ?? null,
+              orderId: ev.orderId ?? null,
+              status: failureMessage ? 'FAILED' : 'SENT',
+              rawResponse: failureMessage ? { error: failureMessage } : null,
+            };
+          }),
         );
 
         return { sent: received, deduplicatedSkipped };
@@ -802,6 +820,14 @@ export class PlatformOpsService {
       execute: async () => {
         const adapter = this.adapterResolver.forConnection(ext.account.connection);
         const remoteLeads = await adapter.fetchLeads(ext.account.externalId, ext.externalId);
+        const adExtIds = Array.from(
+          new Set(
+            remoteLeads
+              .map((l) => l.adExternalId)
+              .filter((v): v is string => typeof v === 'string' && v.length > 0),
+          ),
+        );
+        const adIdByExternalId = await this.repo.findAdIdsByExternalIds(ext.accountId, adExtIds);
 
         const saved = await this.repo.upsertLeadItems(
           ext.id,
@@ -811,7 +837,7 @@ export class PlatformOpsService {
             submittedAt: new Date(l.submittedAtIso),
             fieldData: l.fieldData as unknown as Prisma.InputJsonValue,
             campaignId: ext.campaignId,
-            adId: l.adExternalId ?? null,
+            adId: l.adExternalId ? (adIdByExternalId.get(l.adExternalId) ?? null) : null,
           })),
         );
 

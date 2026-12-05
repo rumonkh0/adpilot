@@ -303,6 +303,7 @@ export class AdGroupWritesService {
             accountExternalId: ag.campaign.account.externalId,
             entityType: 'AD_GROUP',
             externalId: ag.externalId,
+            parentExternalId: ag.campaign.externalId,
           },
           body.targeting,
         );

@@ -112,6 +112,28 @@ function formatMetaTimestamp(dateOrIso: string, endOfDay = false): string {
   return endOfDay ? `${dateOrIso}T23:59:59+0000` : `${dateOrIso}T00:00:00+0000`;
 }
 
+/**
+ * Official Meta Conversions API `fbc` format: `fb.1.<creation_time_ms>.<fbclid>`.
+ * Preserves already-formatted `fb.1.*` values as-is.
+ */
+function formatMetaFbc(rawFbclid: string, eventTimeIso: string): string {
+  const trimmed = rawFbclid.trim();
+  if (/^fb\.1\.\d+\./.test(trimmed)) return trimmed;
+  const parsedMs = new Date(eventTimeIso).getTime();
+  const creationTimeMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
+  return `fb.1.${creationTimeMs}.${trimmed}`;
+}
+
+function ensureImageFilename(name: string, mimeType: string): string {
+  const trimmed = name.trim() || 'ad-image';
+  if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(trimmed)) return trimmed;
+  const lowerMime = mimeType.toLowerCase();
+  if (lowerMime.includes('png')) return `${trimmed}.png`;
+  if (lowerMime.includes('webp')) return `${trimmed}.webp`;
+  if (lowerMime.includes('gif')) return `${trimmed}.gif`;
+  return `${trimmed}.jpg`;
+}
+
 function extractTargetedCountries(targeting: Record<string, unknown>): string[] {
   const geoLocs = targeting['geo_locations'];
   if (typeof geoLocs === 'object' && geoLocs !== null) {
@@ -451,6 +473,23 @@ export class MetaAdapter implements PlatformAdapter {
             'EU targeting requires dsaBeneficiary and dsaPayor on the Ad Set unless default DSA values are configured on the Meta Ad Account.',
         });
       }
+
+      const rawAds = Array.isArray(s['ads']) ? s['ads'] : [];
+      rawAds.forEach((rawAd: unknown, adIdx: number) => {
+        if (typeof rawAd !== 'object' || rawAd === null) return;
+        const adObj = rawAd as Record<string, unknown>;
+        if (!adObj['creativeExternalId'] && typeof adObj['creative'] === 'object' && adObj['creative'] !== null) {
+          const crIn = adObj['creative'] as Record<string, unknown>;
+          const pageId = typeof crIn['pageId'] === 'string' ? crIn['pageId'].trim() : '';
+          if (pageId.length === 0 || pageId === '0') {
+            errors.push({
+              path: `adSets[${idx}].ads[${adIdx}].creative.pageId`,
+              code: 'META_PAGE_ID_REQUIRED',
+              message: 'Meta ad creatives require a valid Facebook Page ID (pageId).',
+            });
+          }
+        }
+      });
     });
 
     return { valid: errors.length === 0, errors, warnings };
@@ -504,7 +543,10 @@ export class MetaAdapter implements PlatformAdapter {
     }
 
     if (payload['advantagePlusShopping'] === true) {
-      campaignBody['smart_promotion_type'] = 'GUIDED_CREATION';
+      // Meta deprecated smart_promotion_type='GUIDED_CREATION' starting in Graph API v25.0
+      if (this.client.getApiVersionMajor() < 25) {
+        campaignBody['smart_promotion_type'] = 'GUIDED_CREATION';
+      }
       if (typeof payload['existingCustomerBudgetPct'] === 'number') {
         campaignBody['existing_customer_budget_percentage'] = payload['existingCustomerBudgetPct'];
       }
@@ -881,9 +923,10 @@ export class MetaAdapter implements PlatformAdapter {
     if (ref.entityType !== 'AD_GROUP') {
       throw new NotSupportedError('Meta Ad Set bid updates apply at AD_GROUP level.');
     }
+    // Only send bid_strategy when explicitly provided so CBO campaigns (which set bid_strategy at campaign level) are not rejected.
     await this.client.requestJson('POST', `/${ref.externalId}`, undefined, {
       bid_amount: microsToMetaMinorUnits(bid.amountMicros, bid.currency),
-      bid_strategy: bidStrategy ?? 'LOWEST_COST_WITH_BID_CAP',
+      ...(bidStrategy ? { bid_strategy: bidStrategy } : {}),
     });
   }
 
@@ -926,15 +969,37 @@ export class MetaAdapter implements PlatformAdapter {
     const actId = ensureMetaActPrefix(input.accountExternalId);
 
     if (input.kind === 'IMAGE') {
-      const res = await this.client.requestJson<{
+      // Official Meta Marketing API /adimages spec: accepts multipart binary upload (`filename=@...`), NOT a `url` scrape parameter.
+      let imageBytes: Buffer;
+      let imageMimeType = input.mimeType || 'image/jpeg';
+
+      if (input.contentBase64) {
+        imageBytes = Buffer.from(input.contentBase64, 'base64');
+      } else if (input.sourceUrl) {
+        const downloaded = await this.client.fetchBinary(input.sourceUrl);
+        imageBytes = downloaded.bytes;
+        imageMimeType = downloaded.mimeType || imageMimeType;
+      } else {
+        throw new PlatformValidationError(
+          'Meta image upload requires either contentBase64 or a downloadable sourceUrl.',
+        );
+      }
+
+      const res = await this.client.requestMultipart<{
         images?: Record<string, { hash?: string; url?: string }>;
         hash?: string;
         url?: string;
-      }>('POST', `/${actId}/adimages`, undefined, {
-        name: input.name,
-        ...(input.contentBase64 ? { bytes: input.contentBase64 } : {}),
-        ...(input.sourceUrl ? { url: input.sourceUrl } : {}),
-      });
+      }>(
+        `/${actId}/adimages`,
+        {},
+        {
+          fieldName: 'filename',
+          filename: ensureImageFilename(input.name, imageMimeType),
+          mimeType: imageMimeType,
+          bytes: imageBytes,
+        },
+        false,
+      );
 
       const firstImg = res.images ? Object.values(res.images)[0] : undefined;
       const hash = firstImg?.hash ?? res.hash ?? '';
@@ -946,7 +1011,7 @@ export class MetaAdapter implements PlatformAdapter {
         externalId: hash,
         kind: 'IMAGE',
         name: input.name,
-        mimeType: input.mimeType,
+        mimeType: imageMimeType,
         url,
         thumbnailUrl: url,
       };
@@ -998,7 +1063,12 @@ export class MetaAdapter implements PlatformAdapter {
 
   async publishCreative(input: PublishCreativeInput): Promise<ExternalRef> {
     const actId = ensureMetaActPrefix(input.accountExternalId);
-    const pageId = input.pageId ?? '0';
+    const pageId = input.pageId?.trim() ?? '';
+    if (pageId.length === 0 || pageId === '0') {
+      throw new PlatformValidationError(
+        'Meta publishCreative requires a valid Facebook Page ID (pageId).',
+      );
+    }
 
     const objectStorySpec: Record<string, unknown> = {
       page_id: pageId,
@@ -1180,6 +1250,13 @@ export class MetaAdapter implements PlatformAdapter {
 
   async createLookalikeAudience(input: CreateLookalikeAudienceInput): Promise<AudienceDomain> {
     const actId = ensureMetaActPrefix(input.accountExternalId);
+    // Official Meta Marketing API spec: `lookalike_spec.country` is supported/required on v22.0–v26.0,
+    // and removed/rejected on v27.0+ (where location is inherited from Ad Set targeting).
+    const lookalikeSpec: Record<string, unknown> = {
+      type: 'similarity',
+      ratio: input.ratio,
+      ...(this.client.getApiVersionMajor() < 27 ? { country: input.country.toUpperCase() } : {}),
+    };
     const created = await this.client.requestJson<{ id: string }>(
       'POST',
       `/${actId}/customaudiences`,
@@ -1188,11 +1265,7 @@ export class MetaAdapter implements PlatformAdapter {
         name: input.name,
         subtype: 'LOOKALIKE',
         origin_audience_id: input.sourceAudienceExternalId,
-        lookalike_spec: {
-          type: 'similarity',
-          country: input.country.toUpperCase(),
-          ratio: input.ratio,
-        },
+        lookalike_spec: lookalikeSpec,
       },
     );
 
@@ -1299,7 +1372,7 @@ export class MetaAdapter implements PlatformAdapter {
       user_data: {
         ...(ev.sha256Email ? { em: [ev.sha256Email] } : {}),
         ...(ev.sha256Phone ? { ph: [ev.sha256Phone] } : {}),
-        ...(ev.fbclid ? { fbc: ev.fbclid } : {}),
+        ...(ev.fbclid ? { fbc: formatMetaFbc(ev.fbclid, ev.eventTimeIso) } : {}),
         ...(ev.fbp ? { fbp: ev.fbp } : {}),
         ...(ev.clientIpAddress ? { client_ip_address: ev.clientIpAddress } : {}),
         ...(ev.clientUserAgent ? { client_user_agent: ev.clientUserAgent } : {}),
@@ -1322,14 +1395,7 @@ export class MetaAdapter implements PlatformAdapter {
   }
 
   async searchTargetingOptions(input: TargetingSearchInput): Promise<TargetingOptionDomain[]> {
-    const metaType =
-      input.type === 'GEO'
-        ? 'adgeolocation'
-        : input.type === 'BEHAVIOR'
-          ? 'adbehavior'
-          : 'adinterest';
-
-    const res = await this.client.requestJson<{
+    interface MetaTargetingSearchResponse {
       data?: Array<{
         id?: string;
         key?: string;
@@ -1338,11 +1404,30 @@ export class MetaAdapter implements PlatformAdapter {
         audience_size_upper_bound?: number;
         path?: string[];
       }>;
-    }>('GET', '/search', {
-      type: metaType,
-      q: input.query,
-      limit: '25',
-    });
+    }
+
+    let res: MetaTargetingSearchResponse;
+    if (input.type === 'BEHAVIOR') {
+      // Official Meta Marketing API spec: use ad-account-scoped `/act_<ID>/targetingsearch?limit_type=behaviors`
+      // (`GET /search?type=adbehavior` is invalid).
+      const actId = ensureMetaActPrefix(input.accountExternalId);
+      res = await this.client.requestJson<MetaTargetingSearchResponse>(
+        'GET',
+        `/${actId}/targetingsearch`,
+        {
+          q: input.query,
+          limit_type: 'behaviors',
+          limit: '25',
+        },
+      );
+    } else {
+      const metaType = input.type === 'GEO' ? 'adgeolocation' : 'adinterest';
+      res = await this.client.requestJson<MetaTargetingSearchResponse>('GET', '/search', {
+        type: metaType,
+        q: input.query,
+        limit: '25',
+      });
+    }
 
     return (res.data ?? []).map((item) => ({
       id: item.id ?? item.key ?? '',

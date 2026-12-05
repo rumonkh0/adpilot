@@ -110,6 +110,25 @@ export class ConnectionsService {
     return PLATFORM_CREDENTIAL_SCHEMAS[platform].parse(credentials);
   }
 
+  private hasEnvCredentials(platform: Platform): boolean {
+    if (!this.envConfig) return false;
+    if (platform === 'GOOGLE') {
+      return Boolean(
+        this.envConfig.GOOGLE_ADS_CLIENT_ID &&
+          this.envConfig.GOOGLE_ADS_CLIENT_SECRET &&
+          this.envConfig.GOOGLE_ADS_REFRESH_TOKEN &&
+          this.envConfig.GOOGLE_ADS_DEVELOPER_TOKEN &&
+          this.envConfig.GOOGLE_ADS_CUSTOMER_ID,
+      );
+    }
+    return Boolean(
+      this.envConfig.META_APP_ID &&
+        this.envConfig.META_APP_SECRET &&
+        this.envConfig.META_SYSTEM_USER_TOKEN &&
+        this.envConfig.META_AD_ACCOUNT_ID,
+    );
+  }
+
   resolveCredentials(connection: Connection): PlatformCredentialsOverride | undefined {
     if (connection.mode === 'DEMO' || !connection.encryptedCredentials) {
       return undefined;
@@ -163,7 +182,7 @@ export class ConnectionsService {
     let encryptedCredentials: string | null = null;
     let keyVersion = 1;
 
-    if (body.mode !== 'DEMO' && !body.credentials) {
+    if (body.mode !== 'DEMO' && !body.credentials && !this.hasEnvCredentials(body.platform)) {
       throw new ValidationError(
         `Credentials are required when creating a ${body.mode} connection for ${body.platform}.`,
       );
@@ -346,7 +365,7 @@ export class ConnectionsService {
       const missingScopes =
         conn.lastCheckedAt !== null ? requiredScopes.filter((s) => !scopes.includes(s)) : [];
 
-      const hasCreds = Boolean(conn.encryptedCredentials);
+      const hasCreds = Boolean(conn.encryptedCredentials) || this.hasEnvCredentials(conn.platform);
       const tokenOk = hasCreds && conn.status !== 'EXPIRED';
       const accountVisible = conn.adAccounts.length > 0 && conn.status !== 'FAILED';
       const whatToFix: string[] = [];
