@@ -1,4 +1,11 @@
-import { BreakdownType, EntityStatus, EntityType, Platform } from '@adpilot/shared';
+import {
+  AdPerformanceEntityParams,
+  AdPerformanceResponse,
+  BreakdownType,
+  EntityStatus,
+  EntityType,
+  Platform,
+} from '@adpilot/shared';
 import { Injectable } from '@nestjs/common';
 import {
   Ad,
@@ -44,21 +51,81 @@ export class AnalyticsRepository {
       where: {
         ...(filter.platform ? { platform: filter.platform } : {}),
         ...(filter.accountId ? { id: filter.accountId } : {}),
+        ...(filter.campaignId || filter.adGroupId ? {
+          campaigns: {
+            some: {
+              id: filter.campaignId,
+              adGroups: filter.adGroupId ? { some: { id: filter.adGroupId } } : undefined,
+            },
+          },
+        } : {}),
       },
       orderBy: { externalId: 'asc' },
     });
   }
 
-  async findLatestMetricDate(filter: MetricScopeFilter): Promise<Date | null> {
+  private async metricScope(
+    filter: MetricScopeFilter,
+    entityType?: EntityType,
+    entityId?: string,
+  ): Promise<Prisma.MetricDailyWhereInput> {
+    const where: Prisma.MetricDailyWhereInput = {
+      platform: filter.platform,
+      accountId: filter.accountId,
+      campaignId: filter.campaignId,
+      entityType: entityType ?? (filter.adGroupId ? PrismaEntityType.AD_GROUP : undefined),
+      entityId,
+    };
+    if (!filter.adGroupId) return where;
+
+    const adGroupId = filter.adGroupId;
+    if (entityType === 'AD' || entityType === 'KEYWORD') {
+      const children = entityType === 'AD'
+        ? await this.prisma.ad.findMany({ where: { adGroupId, id: entityId }, select: { id: true } })
+        : await this.prisma.keyword.findMany({ where: { adGroupId, id: entityId }, select: { id: true } });
+      where.entityId = { in: children.map(({ id }) => id) };
+    } else if ((!entityType || entityType === 'AD_GROUP') && (!entityId || entityId === adGroupId)) {
+      where.entityId = adGroupId;
+    } else {
+      // Broader facts cannot be scoped to a single group.
+      where.entityId = { in: [] };
+    }
+    return where;
+  }
+
+  async findLatestMetricDate(
+    filter: MetricScopeFilter,
+    entityType?: EntityType,
+    entityId?: string,
+  ): Promise<Date | null> {
     const agg = await this.prisma.metricDaily.aggregate({
-      where: {
-        ...(filter.platform ? { platform: filter.platform } : {}),
-        ...(filter.accountId ? { accountId: filter.accountId } : {}),
-        ...(filter.campaignId ? { campaignId: filter.campaignId } : {}),
-      },
+      where: await this.metricScope(filter, entityType, entityId),
       _max: { date: true },
     });
     return agg._max.date;
+  }
+
+  async findAdPerformanceEntity(type: AdPerformanceEntityParams['type'], id: string)
+    : Promise<AdPerformanceResponse['entity'] | null> {
+    const campaignInclude = { account: true } as const;
+    const ad = type === 'AD' ? await this.prisma.ad.findUnique({
+      where: { id },
+      include: { adGroup: { include: { campaign: { include: campaignInclude } } } },
+    }) : null;
+    const group = type === 'AD' ? ad?.adGroup : await this.prisma.adGroup.findUnique({
+      where: { id },
+      include: { campaign: { include: campaignInclude } },
+    });
+    if (!group) return null;
+    const entity = ad ?? group;
+    const { campaign } = group;
+    return {
+      type, id, name: entity.name, externalId: entity.externalId,
+      platform: entity.platform, status: entity.status,
+      accountId: campaign.account.id, accountName: campaign.account.name,
+      campaignId: campaign.id, campaignName: campaign.name,
+      adGroup: ad ? { id: group.id, name: group.name } : null,
+    };
   }
 
   async findLatestMetricDateInRange(
@@ -90,15 +157,11 @@ export class AnalyticsRepository {
     entityId?: string;
   }): Promise<MetricDaily[]> {
     const where: Prisma.MetricDailyWhereInput = {
-      entityType: params.entityType as PrismaEntityType,
+      ...await this.metricScope(params.filter, params.entityType, params.entityId),
       date: {
         gte: new Date(`${params.from}T00:00:00.000Z`),
         lte: new Date(`${params.to}T00:00:00.000Z`),
       },
-      ...(params.filter.platform ? { platform: params.filter.platform } : {}),
-      ...(params.filter.accountId ? { accountId: params.filter.accountId } : {}),
-      ...(params.filter.campaignId ? { campaignId: params.filter.campaignId } : {}),
-      ...(params.entityId ? { entityId: params.entityId } : {}),
     };
 
     return this.prisma.metricDaily.findMany({
@@ -160,14 +223,15 @@ export class AnalyticsRepository {
     >
   > {
     const adGroupId = parentId ?? filter.adGroupId;
+    if (parentId && filter.adGroupId && parentId !== filter.adGroupId) return [];
     return this.prisma.ad.findMany({
       where: {
         ...(filter.platform ? { platform: filter.platform } : {}),
         ...(adGroupId ? { adGroupId } : {}),
-        ...(filter.campaignId ? { adGroup: { campaignId: filter.campaignId } } : {}),
-        ...(filter.accountId
-          ? { adGroup: { campaign: { accountId: filter.accountId } } }
-          : {}),
+        adGroup: {
+          campaignId: filter.campaignId,
+          campaign: { accountId: filter.accountId },
+        },
         ...(status ? { status: status as PrismaEntityStatus } : {}),
         ...(q ? { name: { contains: q, mode: 'insensitive' } } : {}),
       },

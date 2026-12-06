@@ -29,6 +29,7 @@ export type TimeseriesMetricKey =
   | 'conversionValueMicros'
   | 'conversions'
   | 'roas'
+  | 'impressions'
   | 'clicks'
   | 'ctr'
   | 'cpcMicros'
@@ -50,7 +51,7 @@ interface ChartDatum {
   annotationText?: string;
 }
 
-function pointMetricToChartNumber(point: TimeseriesPoint, metric: TimeseriesMetricKey): number {
+function pointMetricToChartNumber(point: TimeseriesPoint, metric: TimeseriesMetricKey): number | undefined {
   switch (metric) {
     case 'costMicros':
       return microsToChartNumber(point.costMicros);
@@ -61,11 +62,13 @@ function pointMetricToChartNumber(point: TimeseriesPoint, metric: TimeseriesMetr
     case 'cpmMicros':
       return microsToChartNumber(point.cpmMicros);
     case 'cpaMicros':
-      return microsToChartNumber(point.cpaMicros);
+      return point.cpaMicros === null ? undefined : microsToChartNumber(point.cpaMicros);
     case 'conversions':
       return decimalToChartNumber(point.conversions);
     case 'roas':
       return point.roas;
+    case 'impressions':
+      return point.impressions;
     case 'clicks':
       return point.clicks;
     case 'ctr':
@@ -88,11 +91,13 @@ function formatPointMetric(
     case 'cpmMicros':
       return fmtMoney(point.cpmMicros, currency);
     case 'cpaMicros':
-      return fmtMoney(point.cpaMicros, currency);
+      return point.cpaMicros === null ? '—' : fmtMoney(point.cpaMicros, currency);
     case 'conversions':
       return fmtDecimal(point.conversions);
     case 'roas':
       return fmtRoas(point.roas);
+    case 'impressions':
+      return fmtInt(point.impressions);
     case 'clicks':
       return fmtInt(point.clicks);
     case 'ctr':
@@ -107,6 +112,7 @@ export function TimeseriesChart({
   currency,
   metric,
   groupByPlatform = false,
+  period,
 }: {
   series: TimeseriesPoint[];
   previousSeries?: TimeseriesPoint[];
@@ -114,6 +120,7 @@ export function TimeseriesChart({
   currency: string;
   metric: TimeseriesMetricKey;
   groupByPlatform?: boolean;
+  period?: TimeseriesResponse['period'];
 }): React.ReactElement {
   const annotationByDate = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -147,19 +154,24 @@ export function TimeseriesChart({
       byDate.set(pt.date, entry);
     }
 
-    const sortedDates = Array.from(byDate.keys()).sort();
-    // Align previousSeries index-by-index onto the current period dates for visual comparison
-    const prevAggByDate = new Map<string, TimeseriesPoint>();
-    for (const pt of previousSeries) {
-      if (!prevAggByDate.has(pt.date)) {
-        prevAggByDate.set(pt.date, pt);
-      }
-    }
+    const prevAggByDate = new Map(previousSeries.map((pt) => [pt.date, pt]));
     const prevDates = Array.from(prevAggByDate.keys()).sort();
 
+    const startMs = period ? Date.parse(period.from) : 0;
+    const endMs = period ? Date.parse(period.to) : 0;
+    const dayMs = 86_400_000;
+    const dateCount = (endMs - startMs) / dayMs + 1;
+    const sortedDates = period && dateCount > 0 && dateCount <= 366
+      ? Array.from({ length: dateCount }, (_, idx) =>
+          new Date(startMs + dayMs * idx).toISOString().slice(0, 10),
+        )
+      : Array.from(byDate.keys()).sort();
+
     return sortedDates.map((date, idx) => {
-      const datum = byDate.get(date)!;
-      const prevDate = prevDates[idx];
+      const datum: ChartDatum = byDate.get(date) ?? { date };
+      const prevDate = period && dateCount > 0
+        ? new Date(Date.parse(date) - dateCount * dayMs).toISOString().slice(0, 10)
+        : prevDates[idx];
       const prevPoint = prevDate ? prevAggByDate.get(prevDate) : undefined;
       if (prevPoint && !groupByPlatform) {
         datum.previous = pointMetricToChartNumber(prevPoint, metric);
@@ -167,7 +179,7 @@ export function TimeseriesChart({
       }
       return datum;
     });
-  }, [series, previousSeries, metric, groupByPlatform, annotationByDate]);
+  }, [series, previousSeries, metric, groupByPlatform, annotationByDate, period]);
 
   const annotationDates = useMemo(
     () =>
@@ -295,7 +307,7 @@ export function TimeseriesChart({
               name={PLATFORM_REGISTRY.GOOGLE.label}
               stroke={PLATFORM_REGISTRY.GOOGLE.color}
               strokeWidth={2}
-              dot={false}
+              dot={period ? { r: 2 } : false}
               activeDot={{ r: 4 }}
             />
             <Line
@@ -304,7 +316,7 @@ export function TimeseriesChart({
               name={PLATFORM_REGISTRY.META.label}
               stroke={PLATFORM_REGISTRY.META.color}
               strokeWidth={2}
-              dot={false}
+              dot={period ? { r: 2 } : false}
               activeDot={{ r: 4 }}
             />
           </>
@@ -316,7 +328,7 @@ export function TimeseriesChart({
               name="Current period"
               stroke="#6366f1"
               strokeWidth={2}
-              dot={false}
+              dot={period ? { r: 2 } : false}
               activeDot={{ r: 4 }}
             />
             {previousSeries.length > 0 && (
@@ -327,7 +339,7 @@ export function TimeseriesChart({
                 stroke="#71717a"
                 strokeWidth={1.5}
                 strokeDasharray="4 4"
-                dot={false}
+                dot={period ? { r: 2 } : false}
               />
             )}
           </>

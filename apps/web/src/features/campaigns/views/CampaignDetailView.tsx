@@ -50,7 +50,7 @@ import { CampaignBiddingDialog } from '../components/CampaignBiddingDialog';
 import { CampaignBudgetDialog } from '../components/CampaignBudgetDialog';
 import { CampaignStatusDialog } from '../components/CampaignStatusDialog';
 import { NegativeKeywordsSection } from '../components/NegativeKeywordsSection';
-import type { CampaignDetailAdGroup } from '../model';
+import { adPerformancePath, type CampaignDetailAdGroup } from '../model';
 import {
   useCampaignAdGroupMetrics,
   useCampaignDetail,
@@ -99,7 +99,7 @@ export function CampaignDetailView({
         header: campaign ? getPlatformConfig(campaign.platform).adGroupLabel : 'Ad Group',
         cell: ({ row }) => (
           <div className="space-y-0.5">
-            <div className="font-medium text-foreground">{row.original.name}</div>
+            <Link className="font-medium text-foreground hover:underline" to={adPerformancePath('AD_GROUP', row.original.id)}>{row.original.name}</Link>
             <div className="font-mono text-[11px] text-muted-foreground">
               ext: {row.original.externalId}
             </div>
@@ -400,7 +400,7 @@ export function CampaignDetailView({
         <KpiCard
           metric="cpaMicros"
           loading={cmpMetricsQuery.isLoading && !cmpMetrics}
-          value={cmpMetrics ? fmtMoneyCompact(cmpMetrics.cpaMicros, campaign.currency) : '—'}
+          value={cmpMetrics?.cpaMicros ? fmtMoneyCompact(cmpMetrics.cpaMicros, campaign.currency) : '—'}
         />
         <KpiCard
           metric="ctr"

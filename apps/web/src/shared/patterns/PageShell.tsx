@@ -7,6 +7,7 @@ export function PageShell({
   actions,
   showFilters = true,
   hidePlatformFilter = false,
+  hideAccountFilter = false,
   hideCompareFilter = false,
   children,
 }: {
@@ -15,6 +16,7 @@ export function PageShell({
   actions?: React.ReactNode;
   showFilters?: boolean;
   hidePlatformFilter?: boolean;
+  hideAccountFilter?: boolean;
   hideCompareFilter?: boolean;
   children: React.ReactNode;
 }): React.ReactElement {
@@ -35,6 +37,7 @@ export function PageShell({
       {showFilters && (
         <FilterBar
           hidePlatform={hidePlatformFilter}
+          hideAccount={hideAccountFilter}
           hideCompare={hideCompareFilter}
         />
       )}

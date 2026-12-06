@@ -86,3 +86,7 @@ export type UpdateCampaignBudgetResponse = z.infer<typeof UpdateCampaignBudgetRe
 export type UpdateCampaignBiddingResponse = z.infer<typeof UpdateCampaignBiddingResponseSchema>;
 export type AddNegativeKeywordsResponse = z.infer<typeof AddNegativeKeywordsResponseSchema>;
 export type UpdateAdGroupBudgetResponse = z.infer<typeof UpdateAdGroupBudgetResponseSchema>;
+
+export function adPerformancePath(type: 'AD' | 'AD_GROUP', id: string): string {
+  return type === 'AD' ? `/analytics/ads/${id}` : `/analytics/ad-groups/${id}`;
+}

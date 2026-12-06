@@ -1,5 +1,6 @@
 import type {
   ActivateCampaignRequest,
+  AdPerformanceEntityParams,
   AddNegativeKeywordsRequest,
   Platform,
   UpdateAdGroupBudgetRequest,
@@ -7,7 +8,7 @@ import type {
   UpdateCampaignBudgetRequest,
   UpdateEntityStatusRequest,
 } from '@adpilot/shared';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { GlobalFilters } from '@/core/workspace';
 import { campaignsApi } from './api';
 
@@ -21,6 +22,22 @@ export const campaignKeys = {
   adGroupMetrics: (id: string, platform: Platform | undefined, filters: GlobalFilters) =>
     ['campaigns', 'ad-group-metrics', id, platform, filters.from, filters.to] as const,
 };
+
+export function useAdPerformance(entity: AdPerformanceEntityParams, filters: GlobalFilters) {
+  return useQuery({
+    queryKey: ['campaigns', 'ad-performance', entity, filters.from, filters.to, filters.compareTo],
+    queryFn: ({ signal }) => campaignsApi.getAdPerformance(entity, filters, signal),
+  });
+}
+
+export function useAdsInGroup(groupId: string, filters: GlobalFilters) {
+  return useInfiniteQuery({
+    queryKey: ['campaigns', 'ads-in-group', groupId, filters.from, filters.to],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => campaignsApi.getAdsInGroup(groupId, filters, pageParam, signal),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+}
 
 export function useCampaignDetail(campaignId: string) {
   return useQuery({

@@ -1,4 +1,6 @@
 import {
+  AdPerformanceEntityParamsSchema,
+  AdPerformanceResponse,
   AttributionQuerySchema,
   AttributionResponse,
   AuctionInsightsResponse,
@@ -27,8 +29,8 @@ import {
   TimeseriesQuerySchema,
   TimeseriesResponse,
 } from '@adpilot/shared';
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { AnalyticsService } from './analytics.service';
 
 @ApiTags('Analytics')
@@ -51,6 +53,21 @@ export class AnalyticsController {
   async getTimeseries(@Query() query: Record<string, unknown>): Promise<TimeseriesResponse> {
     const parsed = TimeseriesQuerySchema.parse(query);
     return this.analyticsService.getTimeseries(parsed);
+  }
+
+  @Get('entities/:type/:id')
+  @ApiParam({ name: 'type', enum: ['AD', 'AD_GROUP'] })
+  @ApiParam({ name: 'id', description: 'Local entity UUID' })
+  @ApiOperation({ summary: 'Single ad or ad group performance, including period totals and a daily trend' })
+  @ApiOkResponse({ description: 'Entity metadata and scoped performance. Totals are null when no metrics were synced.' })
+  async getAdPerformance(
+    @Param() params: Record<string, unknown>,
+    @Query() query: Record<string, unknown>,
+  ): Promise<AdPerformanceResponse> {
+    return this.analyticsService.getAdPerformance(
+      AdPerformanceEntityParamsSchema.parse(params),
+      BaseAnalyticsFilterSchema.parse(query),
+    );
   }
 
   @Get('campaigns')

@@ -24,7 +24,7 @@ export const BaseAnalyticsFilterSchema = z.object({
 export type BaseAnalyticsFilter = z.infer<typeof BaseAnalyticsFilterSchema>;
 
 export const TimeseriesQuerySchema = BaseAnalyticsFilterSchema.extend({
-  entityType: EntityTypeSchema.default('CAMPAIGN'),
+  entityType: EntityTypeSchema.optional(),
   entityId: z.string().uuid().optional(),
   groupBy: z.enum(['none', 'platform']).default('none'),
 });
@@ -268,7 +268,7 @@ export const TimeseriesPointSchema = z.object({
   conversions: DecimalStringSchema,
   conversionValueMicros: MicrosStringSchema,
   roas: z.number(),
-  cpaMicros: MicrosStringSchema,
+  cpaMicros: MicrosStringSchema.nullable(),
   reach: z.number().int().nullable(),
   frequency: z.number().nullable(),
   impressionShare: z.number().nullable(),
@@ -310,6 +310,44 @@ export const TruePerformanceMetricsSchema = z.object({
 });
 export type TruePerformanceMetrics = z.infer<typeof TruePerformanceMetricsSchema>;
 
+export const AdPerformanceEntityParamsSchema = z.object({
+  type: z.enum(['AD', 'AD_GROUP']),
+  id: z.string().uuid(),
+});
+export type AdPerformanceEntityParams = z.infer<typeof AdPerformanceEntityParamsSchema>;
+
+export const AdPerformanceMetricsSchema = TimeseriesPointSchema.pick({
+  costMicros: true,
+  impressions: true,
+  clicks: true,
+  conversions: true,
+  conversionValueMicros: true,
+  cpaMicros: true,
+}).extend({
+  ctr: z.number().nullable(),
+  cpcMicros: MicrosStringSchema.nullable(),
+  cpmMicros: MicrosStringSchema.nullable(),
+  roas: z.number().nullable(),
+});
+export type AdPerformanceMetrics = z.infer<typeof AdPerformanceMetricsSchema>;
+
+export const AdPerformanceResponseSchema = TimeseriesResponseSchema.extend({
+  entity: AdPerformanceEntityParamsSchema.extend({
+    name: z.string(),
+    externalId: z.string(),
+    platform: PlatformSchema,
+    status: EntityStatusSchema,
+    accountId: z.string().uuid(),
+    accountName: z.string(),
+    campaignId: z.string().uuid(),
+    campaignName: z.string(),
+    adGroup: z.object({ id: z.string().uuid(), name: z.string() }).nullable(),
+  }),
+  totals: AdPerformanceMetricsSchema.nullable(),
+  previousTotals: AdPerformanceMetricsSchema.nullable(),
+});
+export type AdPerformanceResponse = z.infer<typeof AdPerformanceResponseSchema>;
+
 export const CampaignTableRowSchema = z.object({
   id: z.string().uuid(),
   externalId: z.string(),
@@ -331,6 +369,7 @@ export const CampaignTableRowSchema = z.object({
   matchType: z.string().nullable().optional(),
   avgCpcMicros: MicrosStringSchema.nullable().optional(),
   quality: z.record(z.unknown()).nullable().optional(),
+  hasMetrics: z.boolean().optional(),
   metrics: z.object({
     costMicros: MicrosStringSchema,
     impressions: z.number().int(),
@@ -341,7 +380,7 @@ export const CampaignTableRowSchema = z.object({
     conversions: DecimalStringSchema,
     conversionValueMicros: MicrosStringSchema,
     roas: z.number(),
-    cpaMicros: MicrosStringSchema,
+    cpaMicros: MicrosStringSchema.nullable(),
     impressionShare: z.number().nullable().optional(),
     lostIsBudget: z.number().nullable().optional(),
     lostIsRank: z.number().nullable().optional(),

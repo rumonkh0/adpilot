@@ -1,7 +1,10 @@
 import {
+  AdPerformanceResponseSchema,
   CampaignsAnalyticsResponseSchema,
   TimeseriesResponseSchema,
   type ActivateCampaignRequest,
+  type AdPerformanceEntityParams,
+  type AdPerformanceResponse,
   type AddNegativeKeywordsRequest,
   type CampaignsAnalyticsResponse,
   type Platform,
@@ -30,6 +33,33 @@ import {
 } from './model';
 
 export const campaignsApi = {
+  getAdPerformance(
+    entity: AdPerformanceEntityParams,
+    filters: GlobalFilters,
+    signal?: AbortSignal,
+  ): Promise<AdPerformanceResponse> {
+    return apiClient.get(
+      `/analytics/entities/${entity.type}/${entity.id}`,
+      AdPerformanceResponseSchema,
+      { from: filters.from, to: filters.to, compareTo: filters.compareTo },
+      signal,
+    );
+  },
+
+  getAdsInGroup(
+    groupId: string,
+    filters: GlobalFilters,
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<CampaignsAnalyticsResponse> {
+    return apiClient.get(
+      '/analytics/campaigns',
+      CampaignsAnalyticsResponseSchema,
+      { level: 'ad', adGroupId: groupId, from: filters.from, to: filters.to, compareTo: 'none', cursor },
+      signal,
+    );
+  },
+
   getDetail(campaignId: string, signal?: AbortSignal): Promise<CampaignDetailResponse> {
     return apiClient.get(
       `/campaigns/${campaignId}`,

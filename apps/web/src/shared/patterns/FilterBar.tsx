@@ -24,9 +24,11 @@ import {
 
 export function FilterBar({
   hidePlatform = false,
+  hideAccount = false,
   hideCompare = false,
 }: {
   hidePlatform?: boolean;
+  hideAccount?: boolean;
   hideCompare?: boolean;
 }): React.ReactElement {
   const { filters, setFilters, resetFilters } = useGlobalFilters();
@@ -147,24 +149,26 @@ export function FilterBar({
         </div>
       )}
 
-      <Select
-        value={filters.accountId ?? 'ALL'}
-        onValueChange={(val) =>
-          setFilters({ accountId: val === 'ALL' ? undefined : val })
-        }
-      >
-        <SelectTrigger className="h-8 w-full text-xs sm:w-[190px]">
-          <SelectValue placeholder="All ad accounts" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="ALL">All ad accounts</SelectItem>
-          {visibleAccounts.map((account) => (
-            <SelectItem key={account.id} value={account.id}>
-              {account.name} ({account.currency})
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {!hideAccount && (
+        <Select
+          value={filters.accountId ?? 'ALL'}
+          onValueChange={(val) =>
+            setFilters({ accountId: val === 'ALL' ? undefined : val })
+          }
+        >
+          <SelectTrigger className="h-8 w-full text-xs sm:w-[190px]">
+            <SelectValue placeholder="All ad accounts" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">All ad accounts</SelectItem>
+            {visibleAccounts.map((account) => (
+              <SelectItem key={account.id} value={account.id}>
+                {account.name} ({account.currency})
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
 
       {!hideCompare && (
         <label className="flex cursor-pointer items-center gap-2 px-1 text-xs text-muted-foreground sm:ml-auto">

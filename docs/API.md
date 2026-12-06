@@ -173,6 +173,22 @@ Extra query: `entityType` (`CAMPAIGN` default | `AD_GROUP` | `AD` | `KEYWORD`), 
 }
 ```
 
+### 2.2.1 `GET /analytics/entities/:type/:id`
+
+Returns detail and historical performance for one Google or Meta ad (`AD`) or ad
+group (`AD_GROUP`, a Meta ad set). Use the local entity UUID. The response includes
+the advertiser and hierarchy, selected period, currency, daily series, and period
+totals. Pass `from`, `to`, and `compareTo=previous|none`. An optional platform,
+account, campaign, or ad-group scope must match the entity.
+
+A missing reporting period has `totals: null` and an empty daily series. Reported
+zeros remain zero. CPA is null when there are no conversions. Ad and group
+rows in `/analytics/campaigns` expose `hasMetrics` to distinguish a missing period
+from reported zeros. When using
+`/analytics/timeseries` with `adGroupId`, the default grain is the group itself.
+Pass `entityType=AD` to aggregate daily ad rows from that group. Device, placement,
+and other dimensional breakdowns remain available at campaign level.
+
 ### 2.3 `GET /analytics/campaigns`
 
 Multi-level drill-down table supporting both Google Ads and Meta Ads hierarchies.

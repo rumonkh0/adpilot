@@ -1,4 +1,7 @@
 import {
+  AdPerformanceEntityParams,
+  AdPerformanceMetrics,
+  AdPerformanceResponse,
   AttributionQuery,
   AttributionResponse,
   AuctionInsightsResponse,
@@ -49,7 +52,7 @@ import {
   formatIsoDateUtc,
   getUtcBoundsForLocalDateRange,
 } from '../../common/dates/date.utils';
-import { CurrencyMismatchError, NotSupportedError } from '../../common/errors/adpilot.error';
+import { CurrencyMismatchError, NotFoundError, NotSupportedError } from '../../common/errors/adpilot.error';
 import {
   applyVatMicros,
   classifySampleConfidence,
@@ -224,6 +227,8 @@ export class AnalyticsService {
 
   private async resolvePeriod(
     filter: BaseAnalyticsFilter,
+    entityType?: EntityType,
+    entityId?: string,
   ): Promise<{
     from: string;
     to: string;
@@ -232,7 +237,7 @@ export class AnalyticsService {
   }> {
     let to = filter.to;
     if (!to) {
-      const latest = await this.repo.findLatestMetricDate(filter);
+      const latest = await this.repo.findLatestMetricDate(filter, entityType, entityId);
       to = latest ? formatIsoDateUtc(latest) : addDaysUtc(formatIsoDateUtc(new Date()), -1);
     }
     const from = filter.from ?? addDaysUtc(to, -29);
@@ -628,14 +633,73 @@ export class AnalyticsService {
     };
   }
 
+  async getAdPerformance(
+    params: AdPerformanceEntityParams,
+    filters: BaseAnalyticsFilter,
+  ): Promise<AdPerformanceResponse> {
+    const entity = await this.repo.findAdPerformanceEntity(params.type, params.id);
+    const groupId = entity?.adGroup?.id ?? (params.type === 'AD_GROUP' ? params.id : undefined);
+    if (
+      !entity ||
+      (filters.platform && filters.platform !== entity.platform) ||
+      (filters.accountId && filters.accountId !== entity.accountId) ||
+      (filters.campaignId && filters.campaignId !== entity.campaignId) ||
+      (filters.adGroupId && filters.adGroupId !== groupId)
+    ) {
+      throw new NotFoundError('The requested ad or group was not found in this scope.');
+    }
+
+    const { timeseries, currentRows, prevRows, toWorkspace } = await this.loadTimeseries({
+      ...filters,
+      platform: entity.platform,
+      accountId: entity.accountId,
+      campaignId: entity.campaignId,
+      entityId: entity.id,
+      entityType: entity.type,
+      groupBy: 'none',
+    });
+
+    const summarize = (rows: MetricDaily[]): AdPerformanceMetrics | null => {
+      if (rows.length === 0) return null;
+      const agg = createEmptyAgg();
+      for (const row of rows) accumulateMetric(agg, row, toWorkspace);
+      return {
+        costMicros: agg.costMicros.toString(),
+        impressions: agg.impressions,
+        clicks: agg.clicks,
+        conversions: agg.conversions.toFixed(4),
+        conversionValueMicros: agg.conversionValueMicros.toString(),
+        ctr: agg.impressions > 0 ? computeCtr(agg.clicks, agg.impressions) : null,
+        cpcMicros: agg.clicks > 0 ? computeCpcMicros(agg.costMicros, agg.clicks).toString() : null,
+        cpmMicros: agg.impressions > 0 ? computeCpmMicros(agg.costMicros, agg.impressions).toString() : null,
+        roas: agg.costMicros > 0n ? computeRoas(agg.conversionValueMicros, agg.costMicros) : null,
+        cpaMicros: agg.conversions > 0 ? computeCpaMicros(agg.costMicros, agg.conversions).toString() : null,
+      };
+    };
+
+    return {
+      ...timeseries,
+      entity,
+      totals: summarize(currentRows),
+      previousTotals: summarize(prevRows),
+    };
+  }
+
   async getTimeseries(query: TimeseriesQuery): Promise<TimeseriesResponse> {
+    const { timeseries } = await this.loadTimeseries(query);
+    return timeseries;
+  }
+
+  private async loadTimeseries(query: TimeseriesQuery) {
+    const entityType = query.entityType ??
+      (query.adGroupId ? 'AD_GROUP' : 'CAMPAIGN');
     const { currency, toWorkspace } = await this.resolveCurrencyAndFx(query);
-    const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
+    const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query, entityType, query.entityId);
 
     const [currentRows, prevRows, annotations] = await Promise.all([
       this.repo.findMetricDailyRows({
         filter: query,
-        entityType: query.entityType,
+        entityType,
         from,
         to,
         entityId: query.entityId,
@@ -643,7 +707,7 @@ export class AnalyticsService {
       query.compareTo === 'previous'
         ? this.repo.findMetricDailyRows({
             filter: query,
-            entityType: query.entityType,
+            entityType,
             from: prevFrom,
             to: prevTo,
             entityId: query.entityId,
@@ -680,7 +744,7 @@ export class AnalyticsService {
           conversions: agg.conversions.toFixed(4),
           conversionValueMicros: agg.conversionValueMicros.toString(),
           roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
-          cpaMicros: computeCpaMicros(agg.costMicros, agg.conversions).toString(),
+          cpaMicros: agg.conversions > 0 ? computeCpaMicros(agg.costMicros, agg.conversions).toString() : null,
           // Meta reach is non-additive across days/entities: expose exact value only for a single Meta row
           reach: agg.hasMeta && agg.reachRowCount === 1 ? agg.reach : null,
           frequency:
@@ -698,7 +762,7 @@ export class AnalyticsService {
         }));
     };
 
-    return {
+    const timeseries: TimeseriesResponse = {
       period: { from, to },
       currency,
       series: buildSeries(currentRows),
@@ -710,6 +774,7 @@ export class AnalyticsService {
         platform: a.platform,
       })),
     };
+    return { timeseries, currentRows, prevRows, toWorkspace };
   }
 
   async getCampaignsTable(query: CampaignsAnalyticsQuery): Promise<CampaignsAnalyticsResponse> {
@@ -723,7 +788,6 @@ export class AnalyticsService {
       );
     }
 
-    const { from, to, prevFrom, prevTo } = await this.resolvePeriod(query);
     const levelToEntityType: Record<CampaignsAnalyticsQuery['level'], EntityType> = {
       campaign: 'CAMPAIGN',
       ad_group: 'AD_GROUP',
@@ -731,12 +795,20 @@ export class AnalyticsService {
       keyword: 'KEYWORD',
     };
     const entityType = levelToEntityType[query.level];
+    const metricFilter = {
+      ...query,
+      campaignId: query.level === 'ad_group' ? query.parentId ?? query.campaignId : query.campaignId,
+      adGroupId: query.level === 'ad' || query.level === 'keyword'
+        ? query.parentId ?? query.adGroupId
+        : query.adGroupId,
+    };
+    const { from, to, prevFrom, prevTo } = await this.resolvePeriod(metricFilter, entityType);
     const needsTrueMetrics = query.level === 'campaign' || query.level === 'ad';
 
     const [curMetrics, prevMetrics, accounts] = await Promise.all([
-      this.repo.findMetricDailyRows({ filter: query, entityType, from, to }),
+      this.repo.findMetricDailyRows({ filter: metricFilter, entityType, from, to }),
       query.compareTo === 'previous'
-        ? this.repo.findMetricDailyRows({ filter: query, entityType, from: prevFrom, to: prevTo })
+        ? this.repo.findMetricDailyRows({ filter: metricFilter, entityType, from: prevFrom, to: prevTo })
         : Promise.resolve([]),
       needsTrueMetrics ? this.repo.findAccounts(query) : Promise.resolve([]),
     ]);
@@ -794,7 +866,7 @@ export class AnalyticsService {
       conversions: agg.conversions.toFixed(4),
       conversionValueMicros: agg.conversionValueMicros.toString(),
       roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
-      cpaMicros: computeCpaMicros(agg.costMicros, agg.conversions).toString(),
+      cpaMicros: agg.conversions > 0 ? computeCpaMicros(agg.costMicros, agg.conversions).toString() : null,
       ...(platform === 'GOOGLE' && agg.isWeight > 0
         ? {
             impressionShare: roundTo(agg.isWeightedSum / agg.isWeight, 4),
@@ -856,6 +928,7 @@ export class AnalyticsService {
         };
         return {
           id: c.id,
+          hasMetrics: curMap.has(c.id),
           externalId: c.externalId,
           platform: c.platform,
           accountId: c.accountId,
@@ -890,6 +963,7 @@ export class AnalyticsService {
         const metrics = toMetricsObj(agg, g.platform);
         return {
           id: g.id,
+          hasMetrics: curMap.has(g.id),
           externalId: g.externalId,
           platform: g.platform,
           accountId: g.campaign.accountId,
@@ -936,6 +1010,7 @@ export class AnalyticsService {
         };
         return {
           id: a.id,
+          hasMetrics: curMap.has(a.id),
           externalId: a.externalId,
           platform: a.platform,
           accountId: a.adGroup.campaign.accountId,
@@ -966,6 +1041,7 @@ export class AnalyticsService {
         const metrics = toMetricsObj(agg, 'GOOGLE');
         return {
           id: k.id,
+          hasMetrics: curMap.has(k.id),
           externalId: k.externalId,
           platform: 'GOOGLE',
           accountId: k.adGroup.campaign.accountId,
@@ -1032,14 +1108,20 @@ export class AnalyticsService {
 
     const dir = query.order === 'asc' ? 1 : -1;
     rows.sort((a, b) => {
+      if (a.hasMetrics !== b.hasMetrics) return a.hasMetrics ? -1 : 1;
       if (
-        query.sort === 'costMicros' ||
+        query.sort === 'costMicros'  ||
         query.sort === 'cpcMicros' ||
         query.sort === 'cpmMicros' ||
         query.sort === 'cpaMicros'
       ) {
-        const aVal = sortToWorkspace(BigInt(a.metrics[query.sort]), a.currency);
-        const bVal = sortToWorkspace(BigInt(b.metrics[query.sort]), b.currency);
+        const left = a.metrics[query.sort];
+        const right = b.metrics[query.sort];
+        if (left === null || right === null) {
+          return left === right ? 0 : left === null ? 1 : -1;
+        }
+        const aVal = sortToWorkspace(BigInt(left), a.currency);
+        const bVal = sortToWorkspace(BigInt(right), b.currency);
         return compareBigIntDesc(aVal, bVal) * dir * -1;
       }
       return (getSortValue(a) - getSortValue(b)) * dir;
@@ -1054,6 +1136,9 @@ export class AnalyticsService {
   }
 
   async getBreakdown(query: BreakdownAnalyticsQuery): Promise<BreakdownResponse> {
+    if (query.adGroupId) {
+      throw new NotSupportedError('Dimensional breakdowns are currently synced at campaign level.');
+    }
     const { currency, accountCurrencyById, toWorkspace } = await this.resolveCurrencyAndFx(query);
     const { from, to } = await this.resolvePeriod(query);
     const breakdownType = query.type.toUpperCase() as BreakdownType;

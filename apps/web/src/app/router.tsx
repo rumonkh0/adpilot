@@ -13,6 +13,7 @@ const OverviewView = lazy(() =>
 );
 const ChannelRoutePage = lazy(() => import('./pages/ChannelRoutePage'));
 const CampaignRoutePage = lazy(() => import('./pages/CampaignRoutePage'));
+const AdPerformanceRoutePage = lazy(() => import('./pages/AdPerformanceRoutePage'));
 const CrossChannelView = lazy(() =>
   import('@/features/intelligence').then((m) => ({ default: m.CrossChannelView })),
 );
@@ -85,6 +86,8 @@ export const router = createBrowserRouter([
       { path: 'google', element: <Navigate to="/channels/google" replace /> },
       { path: 'meta', element: <Navigate to="/channels/meta" replace /> },
       { path: 'campaigns/:id', element: <CampaignRoutePage /> },
+      { path: 'analytics/ads/:id', element: <AdPerformanceRoutePage type="AD" /> },
+      { path: 'analytics/ad-groups/:id', element: <AdPerformanceRoutePage type="AD_GROUP" /> },
       { path: 'cross-channel', element: <CrossChannelView /> },
       { path: 'approvals', element: <ApprovalsInboxView /> },
       { path: 'approvals/drafts/:id', element: <DraftRoutePage /> },

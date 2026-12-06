@@ -28,7 +28,7 @@ import {
 } from 'recharts';
 import { getPlatformConfig } from '@/core/config/platforms';
 import { useGlobalFilters } from '@/core/workspace';
-import { CampaignBudgetDialog, CampaignStatusDialog } from '@/features/campaigns';
+import { adPerformancePath, CampaignBudgetDialog, CampaignStatusDialog } from '@/features/campaigns';
 import {
   ChartCard,
   DataTable,
@@ -60,7 +60,7 @@ const CONFIDENCE_VARIANT: Record<SampleConfidence, 'success' | 'info' | 'warning
 
 function isFalseWinnerRow(row: CampaignTableRow): boolean {
   const tm = row.trueMetrics;
-  if (!tm || tm.breakEvenRoas === null) return false;
+  if (row.hasMetrics === false || !tm || tm.breakEvenRoas === null) return false;
   return row.metrics.roas >= 3.0 && tm.trueRoas < tm.breakEvenRoas;
 }
 
@@ -115,9 +115,19 @@ export function ChannelCampaignsTab({
   });
 
   const rows = useMemo(
-    () => query.data?.pages.flatMap((page) => page.data) ?? [],
-    [query.data],
+    () => query.isPlaceholderData ? [] : query.data?.pages.flatMap((page) => page.data) ?? [],
+    [query.data, query.isPlaceholderData],
   );
+  const groupsQuery = useChannelCampaigns(
+    platform,
+    { ...filters, compareTo: 'none' },
+    { level: 'ad_group', sort: 'impressions', order: 'desc', limit: 100 },
+    level === 'ad',
+  );
+  const groups = groupsQuery.isPlaceholderData
+    ? []
+    : groupsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+  const selectedGroupName = breadcrumbs.at(-1)?.label;
 
   const handleDrillDown = (row: CampaignTableRow, targetLevel: CampaignTableLevel) => {
     setLevel(targetLevel);
@@ -165,7 +175,17 @@ export function ChannelCampaignsTab({
           return (
             <div className="min-w-[200px] space-y-0.5">
               <div className="flex items-center gap-2">
-                <span className="font-medium text-foreground">{item.name}</span>
+                {item.level === 'ad' || item.level === 'ad_group' ? (
+                  <Link
+                    className="font-medium text-foreground hover:underline"
+                    to={adPerformancePath(item.level === 'ad' ? 'AD' : 'AD_GROUP', item.id)}
+                  >
+                    {item.name}
+                  </Link>
+                ) : (
+                  <span className="font-medium text-foreground">{item.name}</span>
+                )}
+                {item.hasMetrics === false && <Badge variant="outline">No synced metrics</Badge>}
                 {item.matchType && (
                   <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                     {item.matchType}
@@ -220,8 +240,8 @@ export function ChannelCampaignsTab({
         align: 'right',
         cell: ({ row }) => (
           <div className="space-y-0.5">
-            <MoneyCell micros={row.original.metrics.costMicros} currency={row.original.currency} />
-            {row.original.deltaPct?.costMicros !== undefined && (
+            <MoneyCell micros={row.original.hasMetrics === false ? null : row.original.metrics.costMicros} currency={row.original.currency} />
+            {row.original.hasMetrics !== false && row.original.deltaPct?.costMicros !== undefined && (
               <div>
                 <DeltaChip deltaPct={row.original.deltaPct.costMicros} metric="costMicros" />
               </div>
@@ -234,21 +254,21 @@ export function ChannelCampaignsTab({
         header: 'Impr.',
         sortKey: 'impressions',
         align: 'right',
-        cell: ({ row }) => fmtInt(row.original.metrics.impressions),
+        cell: ({ row }) => row.original.hasMetrics === false ? '—' : fmtInt(row.original.metrics.impressions),
       },
       {
         id: 'clicks',
         header: 'Clicks',
         sortKey: 'clicks',
         align: 'right',
-        cell: ({ row }) => fmtInt(row.original.metrics.clicks),
+        cell: ({ row }) => row.original.hasMetrics === false ? '—' : fmtInt(row.original.metrics.clicks),
       },
       {
         id: 'ctr',
         header: 'CTR',
         sortKey: 'ctr',
         align: 'right',
-        cell: ({ row }) => fmtPct(row.original.metrics.ctr),
+        cell: ({ row }) => row.original.hasMetrics === false ? '—' : fmtPct(row.original.metrics.ctr),
       },
       {
         id: 'cpcMicros',
@@ -256,7 +276,7 @@ export function ChannelCampaignsTab({
         sortKey: 'cpcMicros',
         align: 'right',
         cell: ({ row }) => (
-          <MoneyCell micros={row.original.metrics.cpcMicros} currency={row.original.currency} />
+          <MoneyCell micros={row.original.hasMetrics === false || row.original.metrics.clicks === 0 ? null : row.original.metrics.cpcMicros} currency={row.original.currency} />
         ),
       },
       {
@@ -265,7 +285,7 @@ export function ChannelCampaignsTab({
         sortKey: 'cpmMicros',
         align: 'right',
         cell: ({ row }) => (
-          <MoneyCell micros={row.original.metrics.cpmMicros} currency={row.original.currency} />
+          <MoneyCell micros={row.original.hasMetrics === false || row.original.metrics.impressions === 0 ? null : row.original.metrics.cpmMicros} currency={row.original.currency} />
         ),
       },
       {
@@ -273,7 +293,7 @@ export function ChannelCampaignsTab({
         header: 'Conv.',
         sortKey: 'conversions',
         align: 'right',
-        cell: ({ row }) => fmtDecimal(row.original.metrics.conversions),
+        cell: ({ row }) => row.original.hasMetrics === false ? '—' : fmtDecimal(row.original.metrics.conversions),
       },
       {
         id: 'conversionValueMicros',
@@ -281,7 +301,7 @@ export function ChannelCampaignsTab({
         align: 'right',
         cell: ({ row }) => (
           <MoneyCell
-            micros={row.original.metrics.conversionValueMicros}
+            micros={row.original.hasMetrics === false ? null : row.original.metrics.conversionValueMicros}
             currency={row.original.currency}
             compact
           />
@@ -303,8 +323,8 @@ export function ChannelCampaignsTab({
         align: 'right',
         cell: ({ row }) => (
           <div className="space-y-0.5">
-            <span className="font-semibold">{fmtRoas(row.original.metrics.roas)}</span>
-            {row.original.deltaPct?.roas !== undefined && (
+            <span className="font-semibold">{fmtRoas(row.original.hasMetrics === false || row.original.metrics.costMicros === '0' ? null : row.original.metrics.roas)}</span>
+            {row.original.hasMetrics !== false && row.original.deltaPct?.roas !== undefined && (
               <div>
                 <DeltaChip deltaPct={row.original.deltaPct.roas} metric="roas" />
               </div>
@@ -706,6 +726,45 @@ export function ChannelCampaignsTab({
             </SelectContent>
           </Select>
 
+          {level === 'ad' && (
+            <>
+              <Select
+                value={parentId ?? 'ALL'}
+                onValueChange={(value) => {
+                  const group = groups.find((item) => item.id === value);
+                  if (!group) {
+                    handleLevelChange('ad');
+                    return;
+                  }
+                  setParentId(group.id);
+                  setBreadcrumbs([
+                    { label: 'All Ads', level: 'ad' },
+                    { label: group.name, level: 'ad', parentId: group.id },
+                  ]);
+                }}
+              >
+                <SelectTrigger aria-label={`Filter by ${platformCfg.adGroupLabel}`} className="h-8 w-[190px] text-xs">
+                  <SelectValue placeholder={`All ${platformCfg.adGroupPluralLabel}`} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All {platformCfg.adGroupPluralLabel}</SelectItem>
+                  {parentId && !groups.some(({ id }) => id === parentId) && (
+                    <SelectItem value={parentId}>{selectedGroupName ?? 'Selected group'}</SelectItem>
+                  )}
+                  {groups.map((group) => <SelectItem key={group.id} value={group.id}>{group.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              {groupsQuery.hasNextPage && (
+                <Button variant="ghost" size="sm" disabled={groupsQuery.isFetchingNextPage} onClick={() => void groupsQuery.fetchNextPage()}>
+                  Load more groups
+                </Button>
+              )}
+              {groupsQuery.isError && (
+                <Button variant="ghost" size="sm" onClick={() => void groupsQuery.refetch()}>Retry group list</Button>
+              )}
+            </>
+          )}
+
           <Select
             value={status ?? 'ALL'}
             onValueChange={(val) =>
@@ -730,7 +789,7 @@ export function ChannelCampaignsTab({
       <DataTable
         columns={columns}
         data={rows}
-        isLoading={query.isLoading && rows.length === 0}
+        isLoading={(query.isLoading || query.isPlaceholderData) && rows.length === 0}
         sort={sort}
         order={order}
         onSortChange={(nextSort, nextOrder) => {
@@ -745,7 +804,7 @@ export function ChannelCampaignsTab({
         isLoadingMore={query.isFetchingNextPage}
       />
 
-      {(level === 'campaign' || level === 'ad') && rows.some((r) => Boolean(r.trueMetrics)) && (
+      {(level === 'campaign' || level === 'ad') && rows.some((r) => r.hasMetrics !== false && Boolean(r.trueMetrics)) && (
         <ChartCard
           title="Platform ROAS vs. True Delivered ROAS & Break-Even"
           description="Detects False Winners where platform-reported ROAS exceeds true net-delivered return below break-even"
@@ -755,7 +814,7 @@ export function ChannelCampaignsTab({
         >
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
-              data={rows.slice(0, 10).map((r) => ({
+              data={rows.filter((r) => r.hasMetrics !== false).slice(0, 10).map((r) => ({
                 name: r.name.length > 22 ? `${r.name.slice(0, 21)}…` : r.name,
                 platformRoas: Number(r.metrics.roas.toFixed(2)),
                 trueRoas: Number((r.trueMetrics?.trueRoas ?? 0).toFixed(2)),

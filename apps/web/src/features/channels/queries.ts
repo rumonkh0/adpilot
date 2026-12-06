@@ -62,8 +62,10 @@ export function useChannelCampaigns(
   platform: Platform,
   filters: GlobalFilters,
   params: Omit<CampaignsQueryInput, 'cursor'>,
+  enabled = true,
 ) {
   return useInfiniteQuery({
+    enabled,
     queryKey: channelKeys.campaigns(platform, filters, params),
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) =>
