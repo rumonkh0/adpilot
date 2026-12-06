@@ -372,6 +372,17 @@ describe('Draft Publish Characterization (e2e)', () => {
       .send({ version: approved.version + 99 })
       .expect(409);
     expect(ApiErrorResponseSchema.parse(conflictRes.body).code).toBe('VERSION_CONFLICT');
+
+    const publish = () => request(app.getHttpServer())
+      .post(`/api/v1/drafts/${draft.id}/publish`)
+      .set('Authorization', authHeader)
+      .send({ version: approved.version });
+    const concurrent = await Promise.all([publish(), publish()]);
+    expect(concurrent.some((response) => response.status === 200)).toBe(true);
+    expect(concurrent.every((response) => response.status === 200 || response.status === 409)).toBe(true);
+    expect(await prisma.campaign.count({
+      where: { accountId: googleAccountId, name: `VersionLock ${runPrefix}` },
+    })).toBe(1);
   });
 
   it('keeps metaAccountId clean and available for account-scoped draft checks', async () => {

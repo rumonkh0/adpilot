@@ -24,6 +24,7 @@ const STATUS_VARIANT_MAP: Record<string, BadgeVariant> = {
   INFO: 'info',
   DRAFT: 'secondary',
   VALIDATED: 'info',
+  PUBLISHING: 'info',
   PUBLISHED: 'info',
   MEDIUM: 'info',
   RUNNING: 'info',

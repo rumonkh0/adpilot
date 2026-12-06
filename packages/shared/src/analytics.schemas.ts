@@ -383,9 +383,9 @@ export const BreakdownResponseSchema = z.object({
       ctr: z.number(),
       cpcMicros: MicrosStringSchema,
       cpmMicros: MicrosStringSchema,
-      conversions: DecimalStringSchema,
-      conversionValueMicros: MicrosStringSchema,
-      roas: z.number(),
+      conversions: DecimalStringSchema.nullable(),
+      conversionValueMicros: MicrosStringSchema.nullable(),
+      roas: z.number().nullable(),
     }),
   ),
 });

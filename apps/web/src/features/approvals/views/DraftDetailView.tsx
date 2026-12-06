@@ -53,6 +53,7 @@ const STEP_RANK: Record<DraftStatus, number> = {
   VALIDATED: 1,
   PENDING_APPROVAL: 1,
   APPROVED: 2,
+  PUBLISHING: 2,
   PUBLISHED: 3,
   ACTIVATED: 4,
   REJECTED: -1,

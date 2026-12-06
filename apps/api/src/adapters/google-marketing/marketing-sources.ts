@@ -60,10 +60,11 @@ export interface SearchConsoleSource {
 }
 
 export interface MarketingSourceFactory {
-  createGa4Source(credentials: Ga4SourceCredentials, mode: DbMode): WebAnalyticsSource;
+  createGa4Source(credentials: Ga4SourceCredentials, mode: DbMode, requestId?: string): WebAnalyticsSource;
   createGscSource(
     credentials: SearchConsoleSourceCredentials,
     mode: DbMode,
+    requestId?: string,
   ): SearchConsoleSource;
   generateDemoFunnelSteps(from: string, to: string): FunnelStepInputRow[];
   generateDemoGa4Traffic(

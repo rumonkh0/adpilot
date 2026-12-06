@@ -31,6 +31,36 @@ function parseJsonBody(body?: string | Uint8Array): Record<string, unknown> {
   return {};
 }
 
+function googleMutateResponse(body: Record<string, unknown>, campaignId = '902'): PlatformHttpResponse {
+  if (body['validateOnly']) return jsonResp({});
+  const names: Record<string, string> = {
+    campaignBudget: 'campaignBudgets/901',
+    campaign: `campaigns/${campaignId}`,
+    adGroup: 'adGroups/903',
+    adGroupAd: 'adGroupAds/903~904',
+    adGroupCriterion: 'adGroupCriteria/903~905',
+    campaignCriterion: `campaignCriteria/${campaignId}~906`,
+    assetGroup: 'assetGroups/950',
+    assetGroupAsset: 'assetGroupAssets/951',
+    assetGroupSignal: 'assetGroupSignals/952',
+    asset: 'assets/907',
+  };
+  return jsonResp({
+    mutateOperationResponses: (body['mutateOperations'] as Array<Record<string, unknown>>).map((operation) => {
+      const type = Object.keys(operation)[0]!.replace(/Operation$/, '');
+      return { [`${type}Result`]: { resourceName: `customers/1234567890/${names[type]}` } };
+    }),
+  });
+}
+
+function googleOperations(body: Record<string, unknown> | undefined, type: string) {
+  const operations = (body?.['mutateOperations'] ?? []) as Array<Record<string, { create: Record<string, unknown> }>>;
+  return operations.flatMap((operation) => {
+    const match = operation[`${type}Operation`];
+    return match ? [match] : [];
+  });
+}
+
 describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
   describe('GoogleAdapter (REST v26)', () => {
     const credentials = {
@@ -148,6 +178,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           }
           const body = parseJsonBody(req.body);
           mutatePayloads.push({ url: req.url, body });
+          if (req.url.includes('googleAds:mutate')) return googleMutateResponse(body, '777');
           if (req.url.includes('campaignBudgets:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignBudgets/888' }] });
           }
@@ -183,10 +214,35 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(ref.externalId).toBe('777');
 
       const campaignCreateOp = mutatePayloads.find(
-        (p) => p.url.includes('campaigns:mutate') && p.body['validateOnly'] === false,
+        (p) => p.url.includes('googleAds:mutate') && p.body['validateOnly'] === false,
       );
-      const ops = campaignCreateOp?.body['operations'] as Array<{ create: { status: string } }>;
-      expect(ops[0]?.create.status).toBe('PAUSED');
+      expect(googleOperations(campaignCreateOp?.body, 'campaign')[0]?.create['status']).toBe('PAUSED');
+      expect(campaignCreateOp?.body['mutateOperations']).toEqual(mutatePayloads[0]?.body['mutateOperations']);
+      expect(googleOperations(campaignCreateOp?.body, 'campaignBudget')).toHaveLength(1);
+    });
+
+    it('blocks sandbox mutations when the provider does not identify the account as a test advertiser', async () => {
+      const requests: string[] = [];
+      const adapter = new GoogleAdapter({
+        credentials,
+        mode: 'SANDBOX',
+        requireTestAccount: true,
+        httpClient: {
+          async request(req) {
+            requests.push(req.url);
+            if (req.url.includes('oauth2.googleapis.com/token')) return jsonResp(googleFixtures.oauthToken);
+            return jsonResp([{ results: [{ customer: { testAccount: false, manager: false } }] }]);
+          },
+        },
+      });
+      await expect(adapter.createCampaign({
+        accountExternalId: '123-456-7890',
+        kind: 'CAMPAIGN',
+        platform: 'GOOGLE',
+        payload: { name: 'Sandbox draft', dailyBudgetMicros: '10000000' },
+      })).rejects.toThrow('must use a test advertiser account');
+      expect(requests.some((url) => url.includes('googleAds:searchStream'))).toBe(true);
+      expect(requests.some((url) => url.includes(':mutate'))).toBe(false);
     });
 
     it('retries 429 rate limits and maps 401/403 to AuthError / PermissionError', async () => {
@@ -253,6 +309,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           const body = parseJsonBody(req.body);
           calls.push({ url: req.url, body });
 
+          if (req.url.includes('googleAds:mutate')) return googleMutateResponse(body);
           if (req.url.includes('campaignBudgets:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignBudgets/901' }] });
           }
@@ -365,9 +422,9 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(tree.negativeKeywords).toHaveLength(1);
 
       // Verify Google Ads API v26 URL + required campaign fields (bidding, networkSettings, EU declaration, startDateTime)
-      const cmpCreateCall = calls.find((c) => c.url.includes('campaigns:mutate'));
+      const cmpCreateCall = calls.find((c) => c.url.includes('googleAds:mutate'));
       expect(cmpCreateCall?.url).toContain('https://googleads.googleapis.com/v26/');
-      const cmpOps = cmpCreateCall?.body['operations'] as Array<{ create: Record<string, unknown> }>;
+      const cmpOps = googleOperations(cmpCreateCall?.body, 'campaign');
       expect(cmpOps[0]?.create['containsEuPoliticalAdvertising']).toBe(
         'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING',
       );
@@ -406,18 +463,16 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         },
       });
       expect(pmaxTree.adGroups[0]?.externalId).toBe('950');
-      const agAssetCall = calls.find((c) => c.url.includes('assetGroupAssets:mutate'));
-      expect(agAssetCall).toBeDefined();
-      const agSignalCall = calls.find((c) => c.url.includes('assetGroupSignals:mutate'));
-      expect(agSignalCall).toBeDefined();
-
-      const agCreate = calls.find((c) => c.url.includes('adGroups:mutate'));
-      const agOps = agCreate?.body['operations'] as Array<{ create: { status: string } }>;
-      expect(agOps[0]?.create.status).toBe('PAUSED');
-
-      const adCreate = calls.find((c) => c.url.includes('adGroupAds:mutate'));
-      const adOps = adCreate?.body['operations'] as Array<{ create: { status: string } }>;
-      expect(adOps[0]?.create.status).toBe('PAUSED');
+      const pmaxCall = calls.filter((c) => c.url.includes('googleAds:mutate'))[1];
+      expect(googleOperations(pmaxCall?.body, 'assetGroup')).toHaveLength(1);
+      expect(googleOperations(pmaxCall?.body, 'assetGroupAsset').length).toBeGreaterThan(0);
+      expect(googleOperations(pmaxCall?.body, 'assetGroupSignal')).toHaveLength(2);
+      const assetGroupName = googleOperations(pmaxCall?.body, 'assetGroup')[0]?.create['resourceName'];
+      expect(googleOperations(pmaxCall?.body, 'assetGroupAsset').every(
+        (op) => op.create['assetGroup'] === assetGroupName,
+      )).toBe(true);
+      expect(googleOperations(cmpCreateCall?.body, 'adGroup')[0]?.create['status']).toBe('PAUSED');
+      expect(googleOperations(cmpCreateCall?.body, 'adGroupAd')[0]?.create['status']).toBe('PAUSED');
 
       // Google media upload: IMAGE succeeds, raw .mp4 binary without YouTube URL throws NotSupportedError, YouTube URL succeeds
       const media = await adapter.uploadMediaAsset({
@@ -562,7 +617,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
                       costMicros: '42000000',
                       conversions: 6,
                       conversionsValue: '240.00',
-                      videoViews: '3200',
+                      videoTrueviewViews: '3200',
                       videoQuartileP25Rate: 0.45,
                       videoQuartileP50Rate: 0.32,
                       videoQuartileP75Rate: 0.21,
@@ -669,7 +724,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
     });
   });
 
-  describe('MetaAdapter (Graph Marketing API v22.0)', () => {
+  describe('MetaAdapter (Graph Marketing API)', () => {
     const credentials = {
       appId: 'meta-app-1',
       appSecret: 'meta-secret-1',
@@ -747,13 +802,15 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
     });
 
     it('ALWAYS creates Meta campaigns PAUSED with minor-unit budgets and reports missing scopes in checkConnection', async () => {
+      const apiLogs: ApiCallLogEntry[] = [];
       const sentBodies: Array<Record<string, unknown>> = [];
       const fakeHttp: PlatformHttpClient = {
         async request(req) {
           if (req.url.includes('/me/permissions')) {
-            return jsonResp(metaFixtures.permissionsMissingAdsRead);
+            return jsonResp({ data: [] });
           }
           if (req.method === 'POST' && req.url.includes('/campaigns')) {
+            expect(new URL(req.url).searchParams.get('appsecret_proof')).toMatch(/^[a-f0-9]{64}$/);
             sentBodies.push(parseJsonBody(req.body));
             return jsonResp({ id: 'meta_new_999' });
           }
@@ -769,6 +826,8 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         credentials,
         mode: 'SANDBOX',
         httpClient: fakeHttp,
+        includeAppSecretProof: true,
+        apiCallLogger: (entry) => { apiLogs.push(entry); },
       });
 
       const ref = await adapter.createCampaign({
@@ -794,6 +853,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(scopeCheck?.ok).toBe(false);
       expect(scopeCheck?.missing).toContain('ads_read');
       expect(report.whatToFix.some((msg) => msg.includes('ads_read'))).toBe(true);
+      expect(apiLogs[0]?.endpoint).toContain('appsecret_proof=%5BREDACTED%5D');
     });
 
     it('handles 0-decimal (JPY), 2-decimal (BDT), and 3-decimal (KWD) Meta minor-unit budgets accurately', async () => {
@@ -854,7 +914,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(sentBodies[2]?.['daily_budget']).toBe('5000'); // KWD 3-decimal (5.000 -> 5000 fils)
     });
 
-    it('supports Meta v22.0 nested publishCampaignTree (PAUSED, CBO/ABO, bid_strategy, dayparting end_time, EU DSA), graph-video multipart upload, CAROUSEL & DPA creatives, Custom/Lookalike Audiences, CAPI web match params, /search, Instant Lead Forms, Catalogs, and Split Tests', async () => {
+    it('supports Meta v26.0 nested publishCampaignTree (PAUSED, CBO/ABO, bid_strategy, dayparting end_time, EU DSA), graph-video multipart upload, CAROUSEL & DPA creatives, Custom/Lookalike Audiences, CAPI web match params, /search, Instant Lead Forms, Catalogs, and Split Tests', async () => {
       const sentCalls: Array<{
         method: string;
         url: string;
@@ -1003,14 +1063,15 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(tree.adGroups[0]?.ads[0]?.creative?.externalId).toBe('m_cr_1');
 
       const cmpCall = sentCalls.find((c) => c.url.includes('/campaigns'));
-      expect(cmpCall?.url).toContain('https://graph.facebook.com/v22.0/');
+      expect(cmpCall?.url).toContain('https://graph.facebook.com/v26.0/');
       expect(cmpCall?.body?.['status']).toBe('PAUSED');
       expect(cmpCall?.body?.['lifetime_budget']).toBe('25000'); // $250.00 = 25000 cents
-      expect(cmpCall?.body?.['smart_promotion_type']).toBe('GUIDED_CREATION');
+      expect(cmpCall?.body?.['smart_promotion_type']).toBeUndefined();
 
       const setBody = sentCalls.find((c) => c.url.includes('/adsets'))?.body;
       expect(setBody?.['status']).toBe('PAUSED');
-      expect(setBody?.['bid_strategy']).toBe('LOWEST_COST_WITHOUT_CAP');
+      expect(cmpCall?.body?.['bid_strategy']).toBe('LOWEST_COST_WITHOUT_CAP');
+      expect(setBody?.['bid_strategy']).toBeUndefined();
       expect(setBody?.['lifetime_budget']).toBeUndefined(); // CBO active -> omitted on Ad Set!
       expect(setBody?.['end_time']).toBe('2026-12-31T23:59:59+0000');
       expect(setBody?.['dsa_beneficiary']).toBe('Global Brand Ltd');
@@ -1030,7 +1091,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       });
       expect(binVid.externalId).toBe('m_vid_777');
       const vidUploadCall = sentCalls.find((c) => c.url.includes('/advideos'));
-      expect(vidUploadCall?.url).toBe('https://graph-video.facebook.com/v22.0/act_9876543210/advideos');
+      expect(vidUploadCall?.url).toBe('https://graph-video.facebook.com/v26.0/act_9876543210/advideos');
       expect(vidUploadCall?.headers?.['content-type']).toContain('multipart/form-data; boundary=');
       expect(vidUploadCall?.rawBody).toBeInstanceOf(Uint8Array);
 
@@ -1917,6 +1978,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           }
           const body = parseJsonBody(req.body);
           googleCalls.push({ url: req.url, body });
+          if (req.url.includes('googleAds:mutate')) return googleMutateResponse(body);
           if (req.url.includes('campaignBudgets:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignBudgets/901' }] });
           }
@@ -1957,10 +2019,8 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           adGroups: [],
         },
       });
-      const criteriaCall = googleCalls.find((c) => c.url.includes('campaignCriteria:mutate'));
-      const criteriaOps = criteriaCall?.body['operations'] as Array<{
-        create?: { location?: { geoTargetConstant?: string }; language?: { languageConstant?: string } };
-      }>;
+      const criteriaCall = googleCalls.find((c) => c.url.includes('googleAds:mutate'));
+      const criteriaOps = googleOperations(criteriaCall?.body, 'campaignCriterion');
       expect(criteriaOps).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -1988,6 +2048,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           if (req.url.includes('oauth2.googleapis.com/token')) {
             return jsonResp(googleFixtures.oauthToken);
           }
+          if (req.url.includes('googleAds:mutate')) return googleMutateResponse(parseJsonBody(req.body));
           if (req.url.includes('campaignBudgets:mutate')) {
             return jsonResp({ results: [{ resourceName: 'customers/1234567890/campaignBudgets/901' }] });
           }

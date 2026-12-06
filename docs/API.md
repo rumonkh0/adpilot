@@ -661,6 +661,40 @@ On Meta campaigns/ad sets, all keyword endpoints return `422 NOT_SUPPORTED`.
 
 ## 4. Connections, Accounts and Health
 
+### Connect real or test accounts
+
+Generate the Prisma client and deploy migrations against the intended database before starting
+the API. Use a separate database for the first real-data verification if your current database
+contains demo ad accounts.
+
+```sh
+pnpm --filter @adpilot/api prisma:generate
+pnpm --filter @adpilot/api prisma:migrate:deploy
+pnpm build
+```
+
+In **Ops → Connections**, create Google Ads and Meta Ads connections using the intended
+`SANDBOX` or `LIVE` mode, then use **Test**. Google Ads sandbox writes require a Google
+test advertiser account. For Meta, use test assets for sandbox verification. The default
+API versions are Google Ads `v26` and Meta Marketing API `v26.0`. An explicit
+`META_GRAPH_API_VERSION` environment value overrides the new default.
+
+In the same screen configure GA4 and Search Console separately. GA4 uses a property ID and
+`analytics.readonly`. Search Console uses its exact property URL or `sc-domain:` identifier
+and `webmasters.readonly`. Environment-only Search Console OAuth settings can use
+`GSC_CLIENT_ID`, `GSC_CLIENT_SECRET`, `GSC_REFRESH_TOKEN`, and `GSC_SITE_URL`.
+Set any stored demo integration to the intended mode before syncing a real property.
+
+Start with a completed seven-day range. Sync ad accounts and structure before daily metrics,
+then run the GA4 and Search Console imports. Reconcile spend, impressions, clicks, and the
+configured conversion events against provider reports using the same date range and
+attribution settings. Run an isolated paused publish before trying any activation.
+
+Migration 0009 preserves older funnel and keyword rows without assigning them to a new property.
+Resync any dates that should appear under the configured GA4 or Search Console property.
+If a draft stays in `PUBLISHING` after a restart, or reports a partially created Meta campaign,
+check the provider before creating a replacement draft.
+
 ### 4.1 `GET /connections` and `GET /accounts`
 `GET /connections` lists all platform connections and their nested accounts:
 ```json

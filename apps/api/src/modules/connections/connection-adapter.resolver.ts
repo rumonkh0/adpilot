@@ -11,8 +11,8 @@ export class ConnectionAdapterResolver {
     private readonly adapterFactory: AdapterFactory,
   ) {}
 
-  forConnection(connection: Connection): PlatformAdapter {
+  forConnection(connection: Connection, requestId?: string): PlatformAdapter {
     const creds = this.connectionsService.resolveCredentials(connection);
-    return this.adapterFactory.getAdapter(connection.platform, connection.mode, creds);
+    return this.adapterFactory.getAdapter(connection.platform, connection.mode, creds, requestId);
   }
 }

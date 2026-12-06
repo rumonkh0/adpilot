@@ -48,7 +48,7 @@ export interface PaidKeywordOverlapInfo {
 export class Phase2AnalyticsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async bulkUpsertFunnelSteps(rows: readonly FunnelStepInputRow[]): Promise<number> {
+  async bulkUpsertFunnelSteps(rows: readonly FunnelStepInputRow[], propertyId = ''): Promise<number> {
     if (rows.length === 0) return 0;
 
     // Deduplicate in-memory on unique key (date, step, source, device, landingPage)
@@ -64,6 +64,7 @@ export class Phase2AnalyticsRepository {
       const values = batch.map((r) =>
         Prisma.sql`(
           ${randomUUID()},
+          ${propertyId},
           ${new Date(`${r.date}T00:00:00.000Z`)}::date,
           ${r.step},
           ${STEP_ORDER_MAP[r.step]},
@@ -76,9 +77,9 @@ export class Phase2AnalyticsRepository {
 
       await this.prisma.$executeRaw`
         INSERT INTO "funnel_steps_daily"
-          ("id", "date", "step", "stepOrder", "source", "device", "landingPage", "count")
+          ("id", "propertyId", "date", "step", "stepOrder", "source", "device", "landingPage", "count")
         VALUES ${Prisma.join(values)}
-        ON CONFLICT ("date", "step", "source", "device", "landingPage")
+        ON CONFLICT ("propertyId", "date", "step", "source", "device", "landingPage")
         DO UPDATE SET
           "stepOrder" = EXCLUDED."stepOrder",
           "count" = EXCLUDED."count"
@@ -89,9 +90,10 @@ export class Phase2AnalyticsRepository {
     return total;
   }
 
-  async queryFunnelSteps(query: FunnelQuery): Promise<FunnelStepDaily[]> {
+  async queryFunnelSteps(query: FunnelQuery, propertyId = ''): Promise<FunnelStepDaily[]> {
     return this.prisma.funnelStepDaily.findMany({
       where: {
+        propertyId,
         date: {
           gte: new Date(`${query.from}T00:00:00.000Z`),
           lte: new Date(`${query.to}T00:00:00.000Z`),
@@ -104,7 +106,7 @@ export class Phase2AnalyticsRepository {
     });
   }
 
-  async bulkUpsertSeoKeywords(rows: readonly SeoKeywordInputRow[]): Promise<number> {
+  async bulkUpsertSeoKeywords(rows: readonly SeoKeywordInputRow[], siteUrl = ''): Promise<number> {
     if (rows.length === 0) return 0;
 
     const dedup = new Map<string, SeoKeywordInputRow>();
@@ -119,6 +121,7 @@ export class Phase2AnalyticsRepository {
       const values = batch.map((r) =>
         Prisma.sql`(
           ${randomUUID()},
+          ${siteUrl},
           ${new Date(`${r.date}T00:00:00.000Z`)}::date,
           ${r.query},
           ${r.page},
@@ -130,9 +133,9 @@ export class Phase2AnalyticsRepository {
 
       await this.prisma.$executeRaw`
         INSERT INTO "organic_keywords_daily"
-          ("id", "date", "query", "page", "clicks", "impressions", "position")
+          ("id", "siteUrl", "date", "query", "page", "clicks", "impressions", "position")
         VALUES ${Prisma.join(values)}
-        ON CONFLICT ("date", "query", "page")
+        ON CONFLICT ("siteUrl", "date", "query", "page")
         DO UPDATE SET
           "clicks" = EXCLUDED."clicks",
           "impressions" = EXCLUDED."impressions",
@@ -149,9 +152,11 @@ export class Phase2AnalyticsRepository {
     to: string;
     q?: string;
     page?: string;
+    siteUrl?: string;
   }): Promise<OrganicKeywordDaily[]> {
     return this.prisma.organicKeywordDaily.findMany({
       where: {
+        siteUrl: filters.siteUrl ?? '',
         date: {
           gte: new Date(`${filters.from}T00:00:00.000Z`),
           lte: new Date(`${filters.to}T00:00:00.000Z`),
@@ -380,10 +385,11 @@ export class Phase2AnalyticsRepository {
   async queryGa4Traffic(
     from: string,
     to: string,
-    filters?: Pick<Ga4OverviewQuery, 'channelGroup' | 'device'>,
+    filters?: Pick<Ga4OverviewQuery, 'channelGroup' | 'device'> & { propertyId?: string },
   ): Promise<Ga4TrafficDaily[]> {
     return this.prisma.ga4TrafficDaily.findMany({
       where: {
+        ...(filters?.propertyId !== undefined ? { propertyId: filters.propertyId } : {}),
         date: {
           gte: new Date(`${from}T00:00:00.000Z`),
           lte: new Date(`${to}T00:00:00.000Z`),
@@ -395,9 +401,10 @@ export class Phase2AnalyticsRepository {
     });
   }
 
-  async queryGa4LandingPages(query: Ga4LandingPagesQuery): Promise<Ga4LandingPageDaily[]> {
+  async queryGa4LandingPages(query: Ga4LandingPagesQuery, propertyId?: string): Promise<Ga4LandingPageDaily[]> {
     return this.prisma.ga4LandingPageDaily.findMany({
       where: {
+        ...(propertyId !== undefined ? { propertyId } : {}),
         date: {
           gte: new Date(`${query.from}T00:00:00.000Z`),
           lte: new Date(`${query.to}T00:00:00.000Z`),
@@ -422,7 +429,14 @@ export class Phase2AnalyticsRepository {
   async markMarketingIntegrationSynced(provider: MarketingProvider): Promise<void> {
     await this.prisma.marketingIntegration.updateMany({
       where: { provider },
-      data: { lastSyncedAt: new Date() },
+      data: { lastSyncedAt: new Date(), lastError: null },
+    });
+  }
+
+  async markMarketingIntegrationSyncFailed(provider: MarketingProvider, error: string): Promise<void> {
+    await this.prisma.marketingIntegration.updateMany({
+      where: { provider },
+      data: { lastError: error },
     });
   }
 }

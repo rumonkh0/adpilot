@@ -118,6 +118,7 @@ enum DraftStatus {
   VALIDATED
   PENDING_APPROVAL
   APPROVED
+  PUBLISHING
   PUBLISHED // created on platform, still PAUSED
   ACTIVATED // explicitly turned on
   REJECTED
@@ -675,6 +676,7 @@ model TouchPoint {
 // ───────────────────── PHASE 2 (Optional in MVP, can be populated via later migrations) ─────────────────────
 
 model FunnelStepDaily {
+  propertyId  String   @default("")
   id          String   @id @default(uuid())
   date        DateTime @db.Date
   step        String // VISIT | VIEW_PRODUCT | ADD_TO_CART | CHECKOUT | PURCHASE
@@ -684,11 +686,12 @@ model FunnelStepDaily {
   landingPage String
   count       Int
 
-  @@unique([date, step, source, device, landingPage])
+  @@unique([propertyId, date, step, source, device, landingPage])
   @@map("funnel_steps_daily")
 }
 
 model OrganicKeywordDaily {
+  siteUrl     String   @default("")
   id          String   @id @default(uuid())
   date        DateTime @db.Date
   query       String
@@ -697,7 +700,7 @@ model OrganicKeywordDaily {
   impressions Int
   position    Decimal  @db.Decimal(6, 2)
 
-  @@unique([date, query, page])
+  @@unique([siteUrl, date, query, page])
   @@map("organic_keywords_daily")
 }
 

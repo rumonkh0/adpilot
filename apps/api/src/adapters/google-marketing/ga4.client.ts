@@ -57,6 +57,7 @@ export interface Ga4ClientOptions {
 }
 
 interface Ga4RunReportResponse {
+  readonly rowCount?: number;
   readonly metadata?: {
     readonly currencyCode?: string;
   };
@@ -64,6 +65,74 @@ interface Ga4RunReportResponse {
     readonly dimensionValues?: Array<{ readonly value?: string }>;
     readonly metricValues?: Array<{ readonly value?: string }>;
   }>;
+}
+
+function funnelReport(from: string, to: string) {
+  return {
+    dateRanges: [{ startDate: from, endDate: to }],
+    dimensions: [
+      { name: 'date' },
+      { name: 'eventName' },
+      { name: 'sessionSource' },
+      { name: 'deviceCategory' },
+      { name: 'landingPage' },
+    ],
+    metrics: [{ name: 'eventCount' }],
+    dimensionFilter: {
+      filter: {
+        fieldName: 'eventName',
+        inListFilter: {
+          values: ['session_start', 'view_item', 'add_to_cart', 'begin_checkout', 'purchase'],
+        },
+      },
+    },
+  };
+}
+
+function trafficReport(from: string, to: string) {
+  return {
+    dateRanges: [{ startDate: from, endDate: to }],
+    dimensions: [
+      { name: 'date' },
+      { name: 'sessionSource' },
+      { name: 'sessionMedium' },
+      { name: 'sessionCampaignName' },
+      { name: 'sessionDefaultChannelGroup' },
+      { name: 'deviceCategory' },
+    ],
+    metrics: [
+      { name: 'sessions' },
+      { name: 'totalUsers' },
+      { name: 'newUsers' },
+      { name: 'engagedSessions' },
+      { name: 'bounceRate' },
+      { name: 'averageSessionDuration' },
+      { name: 'eventCount' },
+      { name: 'keyEvents' },
+      { name: 'purchaseRevenue' },
+    ],
+  };
+}
+
+function landingPageReport(from: string, to: string) {
+  return {
+    dateRanges: [{ startDate: from, endDate: to }],
+    dimensions: [
+      { name: 'date' },
+      { name: 'landingPagePlusQueryString' },
+      { name: 'sessionSourceMedium' },
+      { name: 'deviceCategory' },
+    ],
+    metrics: [
+      { name: 'sessions' },
+      { name: 'totalUsers' },
+      { name: 'engagedSessions' },
+      { name: 'bounceRate' },
+      { name: 'averageSessionDuration' },
+      { name: 'keyEvents' },
+      { name: 'purchaseRevenue' },
+    ],
+  };
 }
 
 function formatGa4Date(raw: string): string {
@@ -113,8 +182,7 @@ export class Ga4DataClient {
     this.mode = options.mode;
     this.httpClient = options.httpClient ?? new FetchPlatformHttpClient();
     this.rateLimiter =
-      options.rateLimiter ??
-      new TokenBucketRateLimiter({ capacity: 10, refillTokensPerSecond: 5 });
+      options.rateLimiter ?? new TokenBucketRateLimiter({ capacity: 10, refillTokensPerSecond: 5 });
     this.circuitBreaker =
       options.circuitBreaker ?? new CircuitBreaker({ platform: 'GOOGLE', failureThreshold: 5 });
     this.apiCallLogger = options.apiCallLogger;
@@ -190,7 +258,8 @@ export class Ga4DataClient {
     let retries = 0;
 
     try {
-      const { result, retryCount } = await withRetry(async () => {
+      const { result, retryCount } = await withRetry(async (attempt) => {
+        retries = attempt - 1;
         await this.rateLimiter.acquire();
         return this.circuitBreaker.execute(async () => {
           const accessToken = await this.ensureAccessToken();
@@ -236,14 +305,38 @@ export class Ga4DataClient {
     }
   }
 
-  async checkConnection(propertyIdOverride?: string): Promise<MarketingCheckResult> {
-    const cleanProp = (propertyIdOverride ?? this.credentials.propertyId).replace(/^properties\//, '');
-    try {
-      await this.runReport(cleanProp, {
-        dateRanges: [{ startDate: 'yesterday', endDate: 'yesterday' }],
-        metrics: [{ name: 'sessions' }],
-        limit: '1',
+  private async *reportPages(
+    propertyId: string,
+    payload: Record<string, unknown> & { dimensions: Array<{ name: string }> },
+    maxPages: number,
+  ): AsyncGenerator<Ga4RunReportResponse> {
+    for (let page = 0; page < maxPages; page += 1) {
+      const offset = page * GA4_PAGE_SIZE;
+      const result = await this.runReport(propertyId, {
+        ...payload,
+        limit: String(GA4_PAGE_SIZE),
+        offset: String(offset),
+        orderBys: payload.dimensions.map(({ name }) => ({ dimension: { dimensionName: name } })),
       });
+      const rows = result.rows?.length ?? 0;
+      yield result;
+      if (result.rowCount !== undefined ? offset + rows >= result.rowCount : rows < GA4_PAGE_SIZE) {
+        return;
+      }
+      if (rows === 0) break;
+    }
+    throw new PlatformValidationError('GA4 report is incomplete. Retry with a smaller date range.');
+  }
+
+  async checkConnection(propertyIdOverride?: string): Promise<MarketingCheckResult> {
+    const cleanProp = (propertyIdOverride ?? this.credentials.propertyId).replace(
+      /^properties\//,
+      '',
+    );
+    try {
+      for (const report of [trafficReport, landingPageReport, funnelReport]) {
+        await this.runReport(cleanProp, { ...report('yesterday', 'yesterday'), limit: '1' });
+      }
 
       return {
         ok: true,
@@ -289,48 +382,34 @@ export class Ga4DataClient {
     to: string,
     propertyIdOverride?: string,
   ): Promise<FunnelStepInputRow[]> {
-    const cleanProp = (propertyIdOverride ?? this.credentials.propertyId).replace(/^properties\//, '');
-    const result = await this.runReport(cleanProp, {
-      dateRanges: [{ startDate: from, endDate: to }],
-      dimensions: [
-        { name: 'date' },
-        { name: 'eventName' },
-        { name: 'sessionSource' },
-        { name: 'deviceCategory' },
-        { name: 'landingPage' },
-      ],
-      metrics: [{ name: 'eventCount' }],
-      dimensionFilter: {
-        filter: {
-          fieldName: 'eventName',
-          inListFilter: {
-            values: ['session_start', 'view_item', 'add_to_cart', 'begin_checkout', 'purchase'],
-          },
-        },
-      },
-      limit: '100000',
-    });
+    const cleanProp = (propertyIdOverride ?? this.credentials.propertyId).replace(
+      /^properties\//,
+      '',
+    );
+    const pages = this.reportPages(cleanProp, funnelReport(from, to), 10);
 
     const merged = new Map<string, FunnelStepInputRow>();
-    for (const row of result.rows ?? []) {
-      const dims = row.dimensionValues ?? [];
-      const rawDate = dims[0]?.value ?? '';
-      const eventName = dims[1]?.value ?? '';
-      const step = GA4_EVENT_TO_FUNNEL_STEP[eventName];
-      if (!rawDate || !step) continue;
+    for await (const result of pages) {
+      for (const row of result.rows ?? []) {
+        const dims = row.dimensionValues ?? [];
+        const rawDate = dims[0]?.value ?? '';
+        const eventName = dims[1]?.value ?? '';
+        const step = GA4_EVENT_TO_FUNNEL_STEP[eventName];
+        if (!rawDate || !step) continue;
 
-      const date = formatGa4Date(rawDate);
-      const source = (dims[2]?.value ?? 'direct').toLowerCase().slice(0, 120);
-      const device = (dims[3]?.value ?? 'desktop').toLowerCase().slice(0, 60);
-      const landingPage = (dims[4]?.value ?? '/').slice(0, 300);
-      const count = parseGa4Int(row.metricValues?.[0]?.value);
+        const date = formatGa4Date(rawDate);
+        const source = (dims[2]?.value ?? 'direct').toLowerCase().slice(0, 120);
+        const device = (dims[3]?.value ?? 'desktop').toLowerCase().slice(0, 60);
+        const landingPage = (dims[4]?.value ?? '/').slice(0, 300);
+        const count = parseGa4Int(row.metricValues?.[0]?.value);
 
-      const key = `${date}|${step}|${source}|${device}|${landingPage}`;
-      const existing = merged.get(key);
-      if (existing) {
-        merged.set(key, { ...existing, count: existing.count + count });
-      } else {
-        merged.set(key, { date, step, source, device, landingPage, count });
+        const key = `${date}|${step}|${source}|${device}|${landingPage}`;
+        const existing = merged.get(key);
+        if (existing) {
+          merged.set(key, { ...existing, count: existing.count + count });
+        } else {
+          merged.set(key, { date, step, source, device, landingPage, count });
+        }
       }
     }
 
@@ -346,36 +425,15 @@ export class Ga4DataClient {
     propertyIdOverride?: string,
     maxPages = 10,
   ): Promise<Ga4TrafficInputRow[]> {
-    const cleanProp = (propertyIdOverride ?? this.credentials.propertyId).replace(/^properties\//, '');
+    const cleanProp = (propertyIdOverride ?? this.credentials.propertyId).replace(
+      /^properties\//,
+      '',
+    );
     const merged = new Map<string, Ga4TrafficInputRow>();
 
-    for (let page = 0; page < maxPages; page += 1) {
-      const offset = page * GA4_PAGE_SIZE;
-      const result = await this.runReport(cleanProp, {
-        dateRanges: [{ startDate: from, endDate: to }],
-        dimensions: [
-          { name: 'date' },
-          { name: 'sessionSource' },
-          { name: 'sessionMedium' },
-          { name: 'sessionCampaignName' },
-          { name: 'sessionDefaultChannelGroup' },
-          { name: 'deviceCategory' },
-        ],
-        metrics: [
-          { name: 'sessions' },
-          { name: 'totalUsers' },
-          { name: 'newUsers' },
-          { name: 'engagedSessions' },
-          { name: 'bounceRate' },
-          { name: 'averageSessionDuration' },
-          { name: 'eventCount' },
-          { name: 'conversions' },
-          { name: 'purchaseRevenue' },
-        ],
-        limit: String(GA4_PAGE_SIZE),
-        offset: String(offset),
-      });
+    const pages = this.reportPages(cleanProp, trafficReport(from, to), maxPages);
 
+    for await (const result of pages) {
       const currency = (result.metadata?.currencyCode ?? 'USD').toUpperCase().slice(0, 3);
       const rows = result.rows ?? [];
 
@@ -392,7 +450,10 @@ export class Ga4DataClient {
         const defaultChannelGroup = (dims[4]?.value ?? 'Unassigned').slice(0, 120);
         const deviceCategory = (dims[5]?.value ?? 'desktop').toLowerCase().slice(0, 60);
 
-        const bounceRate = Math.min(1, Math.max(0, Number(parseGa4Float(mets[4]?.value).toFixed(4))));
+        const bounceRate = Math.min(
+          1,
+          Math.max(0, Number(parseGa4Float(mets[4]?.value).toFixed(4))),
+        );
         const avgSessionDurationSec = Number(parseGa4Float(mets[5]?.value).toFixed(2));
         const conversions = Number(parseGa4Float(mets[7]?.value).toFixed(4));
 
@@ -417,10 +478,6 @@ export class Ga4DataClient {
           currency,
         });
       }
-
-      if (rows.length < GA4_PAGE_SIZE) {
-        break;
-      }
     }
 
     return Array.from(merged.values());
@@ -435,32 +492,15 @@ export class Ga4DataClient {
     propertyIdOverride?: string,
     maxPages = 10,
   ): Promise<Ga4LandingPageInputRow[]> {
-    const cleanProp = (propertyIdOverride ?? this.credentials.propertyId).replace(/^properties\//, '');
+    const cleanProp = (propertyIdOverride ?? this.credentials.propertyId).replace(
+      /^properties\//,
+      '',
+    );
     const merged = new Map<string, Ga4LandingPageInputRow>();
 
-    for (let page = 0; page < maxPages; page += 1) {
-      const offset = page * GA4_PAGE_SIZE;
-      const result = await this.runReport(cleanProp, {
-        dateRanges: [{ startDate: from, endDate: to }],
-        dimensions: [
-          { name: 'date' },
-          { name: 'landingPagePlusQueryString' },
-          { name: 'sessionSourceMedium' },
-          { name: 'deviceCategory' },
-        ],
-        metrics: [
-          { name: 'sessions' },
-          { name: 'totalUsers' },
-          { name: 'engagedSessions' },
-          { name: 'bounceRate' },
-          { name: 'averageSessionDuration' },
-          { name: 'conversions' },
-          { name: 'purchaseRevenue' },
-        ],
-        limit: String(GA4_PAGE_SIZE),
-        offset: String(offset),
-      });
+    const pages = this.reportPages(cleanProp, landingPageReport(from, to), maxPages);
 
+    for await (const result of pages) {
       const currency = (result.metadata?.currencyCode ?? 'USD').toUpperCase().slice(0, 3);
       const rows = result.rows ?? [];
 
@@ -475,7 +515,10 @@ export class Ga4DataClient {
         const sessionSourceMedium = (dims[2]?.value ?? '(direct) / (none)').slice(0, 250);
         const deviceCategory = (dims[3]?.value ?? 'desktop').toLowerCase().slice(0, 60);
 
-        const bounceRate = Math.min(1, Math.max(0, Number(parseGa4Float(mets[3]?.value).toFixed(4))));
+        const bounceRate = Math.min(
+          1,
+          Math.max(0, Number(parseGa4Float(mets[3]?.value).toFixed(4))),
+        );
         const avgSessionDurationSec = Number(parseGa4Float(mets[4]?.value).toFixed(2));
         const conversions = Number(parseGa4Float(mets[5]?.value).toFixed(4));
 
@@ -495,10 +538,6 @@ export class Ga4DataClient {
           purchaseRevenueMicros: parseGa4MicrosString(mets[6]?.value),
           currency,
         });
-      }
-
-      if (rows.length < GA4_PAGE_SIZE) {
-        break;
       }
     }
 

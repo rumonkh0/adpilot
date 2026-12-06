@@ -29,7 +29,7 @@ import {
   MarketingSourceFactory,
 } from '../../adapters/google-marketing/marketing-sources';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
-import { addDaysUtc, formatIsoDateUtc } from '../../common/dates/date.utils';
+import { addDaysUtc, formatIsoDateUtc, splitDateChunks } from '../../common/dates/date.utils';
 import { ConnectionUnavailableError } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
 import { AuditService } from '../audit/audit.service';
@@ -68,6 +68,43 @@ export class Phase2AnalyticsService {
     return this.envConfig.MODE.toUpperCase() as DbMode;
   }
 
+  private async trackMarketingSync<T>(
+    provider: 'GA4' | 'GSC',
+    ctx: RequestContext,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await Promise.allSettled([
+        this.repo.markMarketingIntegrationSyncFailed(provider, reason),
+        this.auditService.record({
+          requestId: ctx.requestId,
+          actor: ctx.actor,
+          actorUserId: ctx.actorUserId ?? null,
+          action: 'marketing.sync',
+          entityType: provider,
+          entityId: null,
+          platform: 'GOOGLE',
+          mode: this.dbMode,
+          outcome: 'FAILED',
+          reason,
+        }),
+      ]);
+      throw error;
+    }
+  }
+
+  private async reportingSource(provider: 'GA4' | 'GSC'): Promise<string> {
+    const config = await this.connectionsService?.resolveMarketingConfig(provider);
+    const mode = config?.mode ?? this.dbMode;
+    const id = config?.externalPropertyId ??
+      (provider === 'GA4' ? this.envConfig.GA4_PROPERTY_ID : this.envConfig.GSC_SITE_URL);
+    if (mode === 'DEMO') return provider === 'GA4' ? 'demo:ga4' : 'demo:gsc';
+    return provider === 'GA4' ? (id ?? '').replace(/^properties\//, '') : id ?? '';
+  }
+
   async canAutoSyncGa4(): Promise<boolean> {
     if (this.envConfig.MODE === 'demo') return true;
     if (this.connectionsService) {
@@ -93,8 +130,8 @@ export class Phase2AnalyticsService {
       this.envConfig.GSC_REFRESH_TOKEN ?? this.envConfig.GOOGLE_ADS_REFRESH_TOKEN;
     return Boolean(
       this.envConfig.GSC_SITE_URL &&
-        this.envConfig.GOOGLE_ADS_CLIENT_ID &&
-        this.envConfig.GOOGLE_ADS_CLIENT_SECRET &&
+        (this.envConfig.GSC_CLIENT_ID ?? this.envConfig.GOOGLE_ADS_CLIENT_ID) &&
+        (this.envConfig.GSC_CLIENT_SECRET ?? this.envConfig.GOOGLE_ADS_CLIENT_SECRET) &&
         refreshToken,
     );
   }
@@ -102,7 +139,7 @@ export class Phase2AnalyticsService {
   // ───────────────────────── 1. WEBSITE FUNNEL (GA4) ─────────────────────────
 
   async getFunnel(query: FunnelQuery): Promise<FunnelResponse> {
-    const rows = await this.repo.queryFunnelSteps(query);
+    const rows = await this.repo.queryFunnelSteps(query, await this.reportingSource('GA4'));
 
     const totalsByStep = new Map<FunnelStepName, number>();
     const sourceStats = new Map<string, { visits: number; purchases: number }>();
@@ -171,7 +208,7 @@ export class Phase2AnalyticsService {
   }
 
   async getFunnelDropOffSegments(from: string, to: string): Promise<FunnelDropOffSegment[]> {
-    const rows = await this.repo.queryFunnelSteps({ from, to });
+    const rows = await this.repo.queryFunnelSteps({ from, to }, await this.reportingSource('GA4'));
     const bySeg = new Map<
       string,
       { source: string; device: string; landingPage: string; checkouts: number; purchases: number }
@@ -206,7 +243,7 @@ export class Phase2AnalyticsService {
     body: IngestFunnelStepsRequest,
     ctx: RequestContext,
   ): Promise<IngestOrSyncCountResponse> {
-    const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(body.rows);
+    const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(body.rows, await this.reportingSource('GA4'));
 
     await this.auditService.record({
       requestId: ctx.requestId,
@@ -223,7 +260,11 @@ export class Phase2AnalyticsService {
     return { source: 'DIRECT_INGEST', rowsUpserted };
   }
 
-  async syncFunnelFromGa4(
+  async syncFunnelFromGa4(body: SyncGa4FunnelRequest, ctx: RequestContext): Promise<IngestOrSyncCountResponse> {
+    return this.trackMarketingSync('GA4', ctx, () => this.runFunnelFromGa4(body, ctx));
+  }
+
+  private async runFunnelFromGa4(
     body: SyncGa4FunnelRequest,
     ctx: RequestContext,
   ): Promise<IngestOrSyncCountResponse> {
@@ -234,7 +275,7 @@ export class Phase2AnalyticsService {
 
     if (effectiveMode === 'DEMO') {
       const demoRows = this.marketingSources.generateDemoFunnelSteps(body.from, body.to);
-      const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(demoRows);
+      const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(demoRows, 'demo:ga4');
       await this.repo.markMarketingIntegrationSynced('GA4');
       await this.auditService.record({
         requestId: ctx.requestId,
@@ -273,9 +314,10 @@ export class Phase2AnalyticsService {
     const client = this.marketingSources.createGa4Source(
       { clientId, clientSecret, refreshToken, propertyId },
       effectiveMode,
+      ctx.requestId,
     );
     const rows = await client.fetchFunnelSteps(body.from, body.to, propertyId);
-    const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(rows);
+    const rowsUpserted = await this.repo.bulkUpsertFunnelSteps(rows, propertyId.replace(/^properties\//, ''));
     await this.repo.markMarketingIntegrationSynced('GA4');
 
     await this.auditService.record({
@@ -295,7 +337,11 @@ export class Phase2AnalyticsService {
 
   // ───────────────────────── 1B. FULL GA4 TRAFFIC & LANDING PAGES ─────────────────────────
 
-  async syncFullFromGa4(
+  async syncFullFromGa4(body: SyncGa4FullRequest, ctx: RequestContext): Promise<SyncGa4FullResponse> {
+    return this.trackMarketingSync('GA4', ctx, () => this.runFullFromGa4(body, ctx));
+  }
+
+  private async runFullFromGa4(
     body: SyncGa4FullRequest,
     ctx: RequestContext,
   ): Promise<SyncGa4FullResponse> {
@@ -309,16 +355,16 @@ export class Phase2AnalyticsService {
       const activeCampaigns = await this.repo.listActiveCampaignNames();
       const trafficRows = this.marketingSources
         .generateDemoGa4Traffic(body.from, body.to, activeCampaigns)
-        .map((r) => ({ ...r, propertyId }));
+        .map((r) => ({ ...r, propertyId: 'demo:ga4' }));
       const lpRows = this.marketingSources
         .generateDemoGa4LandingPages(body.from, body.to)
-        .map((r) => ({ ...r, propertyId }));
+        .map((r) => ({ ...r, propertyId: 'demo:ga4' }));
       const funnelRows = this.marketingSources.generateDemoFunnelSteps(body.from, body.to);
 
       const [trafficRowsUpserted, landingPageRowsUpserted, funnelRowsUpserted] = await Promise.all([
         this.repo.bulkUpsertGa4Traffic(trafficRows),
         this.repo.bulkUpsertGa4LandingPages(lpRows),
-        this.repo.bulkUpsertFunnelSteps(funnelRows),
+        this.repo.bulkUpsertFunnelSteps(funnelRows, 'demo:ga4'),
       ]);
       await this.repo.markMarketingIntegrationSynced('GA4');
 
@@ -374,6 +420,7 @@ export class Phase2AnalyticsService {
     const client = this.marketingSources.createGa4Source(
       { clientId, clientSecret, refreshToken, propertyId },
       effectiveMode,
+      ctx.requestId,
     );
 
     // Warm cached access token on the first call, then fetch remaining reports concurrently
@@ -386,7 +433,7 @@ export class Phase2AnalyticsService {
     const [trafficRowsUpserted, landingPageRowsUpserted, funnelRowsUpserted] = await Promise.all([
       this.repo.bulkUpsertGa4Traffic(trafficRows),
       this.repo.bulkUpsertGa4LandingPages(lpRows),
-      this.repo.bulkUpsertFunnelSteps(funnelRows),
+      this.repo.bulkUpsertFunnelSteps(funnelRows, propertyId.replace(/^properties\//, '')),
     ]);
     await this.repo.markMarketingIntegrationSynced('GA4');
 
@@ -472,13 +519,16 @@ export class Phase2AnalyticsService {
     const prevTo = addDaysUtc(query.from, -1);
     const prevFrom = addDaysUtc(prevTo, -(len - 1));
 
+    const propertyId = await this.reportingSource('GA4');
     const [currentRows, prevRows] = await Promise.all([
       this.repo.queryGa4Traffic(query.from, query.to, {
+        propertyId,
         channelGroup: query.channelGroup,
         device: query.device,
       }),
       query.compareTo === 'previous'
         ? this.repo.queryGa4Traffic(prevFrom, prevTo, {
+            propertyId,
             channelGroup: query.channelGroup,
             device: query.device,
           })
@@ -684,7 +734,7 @@ export class Phase2AnalyticsService {
   }
 
   async getGa4LandingPages(query: Ga4LandingPagesQuery): Promise<Ga4LandingPagesResponse> {
-    const rows = await this.repo.queryGa4LandingPages(query);
+    const rows = await this.repo.queryGa4LandingPages(query, await this.reportingSource('GA4'));
     const currency = rows[0]?.currency ?? this.envConfig.WORKSPACE_CURRENCY;
     const grouped = new Map<
       string,
@@ -762,6 +812,7 @@ export class Phase2AnalyticsService {
         to: query.to,
         q: query.q,
         page: query.page,
+        siteUrl: await this.reportingSource('GSC'),
       }),
       this.repo.findActivePaidKeywordsWithSpend(query.from, query.to),
     ]);
@@ -879,7 +930,7 @@ export class Phase2AnalyticsService {
     body: IngestSeoKeywordsRequest,
     ctx: RequestContext,
   ): Promise<IngestOrSyncCountResponse> {
-    const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(body.rows);
+    const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(body.rows, await this.reportingSource('GSC'));
 
     await this.auditService.record({
       requestId: ctx.requestId,
@@ -896,7 +947,11 @@ export class Phase2AnalyticsService {
     return { source: 'DIRECT_INGEST', rowsUpserted };
   }
 
-  async syncSeoFromGsc(
+  async syncSeoFromGsc(body: SyncGscRequest, ctx: RequestContext): Promise<IngestOrSyncCountResponse> {
+    return this.trackMarketingSync('GSC', ctx, () => this.runSeoFromGsc(body, ctx));
+  }
+
+  private async runSeoFromGsc(
     body: SyncGscRequest,
     ctx: RequestContext,
   ): Promise<IngestOrSyncCountResponse> {
@@ -912,7 +967,7 @@ export class Phase2AnalyticsService {
         body.to,
         paidKeywords,
       );
-      const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(demoRows);
+      const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(demoRows, 'demo:gsc');
       await this.repo.markMarketingIntegrationSynced('GSC');
 
       await this.auditService.record({
@@ -931,8 +986,8 @@ export class Phase2AnalyticsService {
     }
 
     const siteUrl = body.siteUrl ?? cfg?.externalPropertyId ?? this.envConfig.GSC_SITE_URL;
-    const clientId = cfg?.credentials?.clientId ?? this.envConfig.GOOGLE_ADS_CLIENT_ID;
-    const clientSecret = cfg?.credentials?.clientSecret ?? this.envConfig.GOOGLE_ADS_CLIENT_SECRET;
+    const clientId = cfg?.credentials?.clientId ?? this.envConfig.GSC_CLIENT_ID ?? this.envConfig.GOOGLE_ADS_CLIENT_ID;
+    const clientSecret = cfg?.credentials?.clientSecret ?? this.envConfig.GSC_CLIENT_SECRET ?? this.envConfig.GOOGLE_ADS_CLIENT_SECRET;
     const refreshToken =
       cfg?.credentials?.refreshToken ??
       this.envConfig.GSC_REFRESH_TOKEN ??
@@ -947,9 +1002,13 @@ export class Phase2AnalyticsService {
     const client = this.marketingSources.createGscSource(
       { clientId, clientSecret, refreshToken, siteUrl },
       effectiveMode,
+      ctx.requestId,
     );
-    const rows = await client.fetchSearchAnalytics(body.from, body.to, siteUrl);
-    const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(rows);
+    let rowsUpserted = 0;
+    for (const day of splitDateChunks(body.from, body.to, 1)) {
+      const rows = await client.fetchSearchAnalytics(day.from, day.to, siteUrl);
+      rowsUpserted += await this.repo.bulkUpsertSeoKeywords(rows, siteUrl);
+    }
     await this.repo.markMarketingIntegrationSynced('GSC');
 
     await this.auditService.record({

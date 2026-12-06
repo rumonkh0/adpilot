@@ -84,6 +84,7 @@ import {
   resolveGoogleCountryCriterionId,
 } from './google.normalizer';
 import { GoogleAdsCredentials } from './google.types';
+import { GoogleCampaignPlan, GoogleMutationResults, records, requireResourceName } from './google-campaign-plan';
 
 function extractResourceId(resourceName?: string): string {
   if (!resourceName) return '';
@@ -172,6 +173,22 @@ const GOOGLE_DAY_ENUM: Record<AdScheduleWindowDomain['dayOfWeek'], string> = {
   SUN: 'SUNDAY',
 };
 
+function buildScheduleOperations(campaign: string, schedule: readonly AdScheduleWindowDomain[]) {
+  return schedule.map((window) => ({
+    create: {
+      campaign,
+      ...(window.bidModifier !== undefined ? { bidModifier: window.bidModifier } : {}),
+      adSchedule: {
+        dayOfWeek: GOOGLE_DAY_ENUM[window.dayOfWeek],
+        startHour: window.startHour,
+        startMinute: 'ZERO',
+        endHour: window.endHour,
+        endMinute: 'ZERO',
+      },
+    },
+  }));
+}
+
 export class GoogleAdapter implements PlatformAdapter {
   public readonly platform: Platform = 'GOOGLE';
   private readonly client: GoogleAdsClient;
@@ -187,6 +204,10 @@ export class GoogleAdapter implements PlatformAdapter {
       this.credentials.customerId,
       `SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone, customer.status, customer.manager FROM customer LIMIT 1`,
     );
+
+    if (rows.some((row) => row.customer?.manager === true)) {
+      throw new PlatformValidationError('Use the Google Ads advertiser customer ID as the report target and the manager ID as the login customer ID.');
+    }
 
     const accounts: AdAccountDomain[] = [];
     for (const row of rows) {
@@ -298,7 +319,7 @@ export class GoogleAdapter implements PlatformAdapter {
 
     const videoFields =
       level !== 'KEYWORD'
-        ? ', metrics.video_views, metrics.video_quartile_p25_rate, metrics.video_quartile_p50_rate, metrics.video_quartile_p75_rate, metrics.video_quartile_p100_rate'
+        ? ', metrics.video_trueview_views, metrics.video_quartile_p25_rate, metrics.video_quartile_p50_rate, metrics.video_quartile_p75_rate, metrics.video_quartile_p100_rate'
         : '';
 
     const gaql = `SELECT customer.currency_code, ${selectEntity}, segments.date, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value${isFields}${videoFields} FROM ${resource} WHERE segments.date BETWEEN '${q.from}' AND '${q.to}'`;
@@ -602,40 +623,18 @@ export class GoogleAdapter implements PlatformAdapter {
       });
     }
 
+    if (draft.kind === 'CAMPAIGN' && channelType === 'VIDEO') {
+      errors.push({
+        path: 'channelType',
+        code: 'GOOGLE_VIDEO_CREATE_UNSUPPORTED',
+        message: 'Google Ads supports reporting on existing Video campaigns only.',
+      });
+    }
+
     if (draft.kind === 'CAMPAIGN' && errors.length === 0) {
-      const euPoliticalDeclaration =
-        typeof payload['containsEuPoliticalAdvertising'] === 'string'
-          ? payload['containsEuPoliticalAdvertising']
-          : 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING';
-
-      const validateCreate: Record<string, unknown> = {
-        name: String(payload['name']),
-        advertisingChannelType: channelType,
-        status: 'PAUSED',
-        containsEuPoliticalAdvertising: euPoliticalDeclaration,
-        ...buildGoogleBiddingFields(payload),
-        ...(channelType === 'SEARCH'
-          ? {
-              networkSettings: {
-                targetGoogleSearch: true,
-                targetSearchNetwork: payload['targetSearchNetwork'] !== false,
-                targetContentNetwork: payload['targetContentNetwork'] === true,
-                targetPartnerSearchNetwork: false,
-              },
-            }
-          : {}),
-        ...(channelType === 'PERFORMANCE_MAX'
-          ? { brandGuidelinesEnabled: payload['brandGuidelinesEnabled'] === true }
-          : {}),
-      };
-
       try {
-        await this.client.mutate(
-          draft.accountExternalId,
-          'campaigns',
-          [{ create: validateCreate }],
-          true, // validateOnly = true: changes nothing on Google Ads
-        );
+        const plan = await this.buildAtomicCampaignPlan(draft);
+        await this.mutateCampaignPlan(draft.accountExternalId, plan.operations, true);
       } catch (err) {
         if (err instanceof PlatformValidationError) {
           errors.push({
@@ -672,72 +671,26 @@ export class GoogleAdapter implements PlatformAdapter {
     const payload = draft.payload;
     const channelType = String(payload['channelType'] ?? 'SEARCH');
 
-    const dailyRaw = payload['dailyBudgetMicros'];
-    const lifetimeRaw = payload['lifetimeBudgetMicros'];
-    const budgetCreate: Record<string, unknown> = {
-      name: `${String(payload['name'])} Budget`,
-      deliveryMethod: 'STANDARD',
-    };
-    if (lifetimeRaw !== undefined && lifetimeRaw !== null) {
-      budgetCreate['totalAmountMicros'] = parseMicros(String(lifetimeRaw)).toString();
-      budgetCreate['explicitlyShared'] = false;
-    } else {
-      budgetCreate['amountMicros'] = parseMicros(String(dailyRaw ?? '0')).toString();
+    if (channelType === 'VIDEO') {
+      throw new NotSupportedError('Google Ads supports reporting on Video campaigns. Use a supported campaign type to publish.');
+    }
+
+    if (channelType === 'SEARCH' || channelType === 'PERFORMANCE_MAX') {
+      const plan = await this.buildAtomicCampaignPlan(draft);
+      const results = await this.mutateCampaignPlan(draft.accountExternalId, plan.operations, false);
+      return plan.toPublishedTree(results);
     }
 
     const budgetRes = await this.client.mutate(draft.accountExternalId, 'campaignBudgets', [
-      { create: budgetCreate },
+      { create: this.buildCampaignBudget(payload) },
     ]);
-    const budgetResourceName = budgetRes.results?.[0]?.resourceName;
-
-    const euPoliticalDeclaration =
-      typeof payload['containsEuPoliticalAdvertising'] === 'string'
-        ? payload['containsEuPoliticalAdvertising']
-        : 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING';
-
-    // Non-negotiable rule: ALWAYS create campaigns in PAUSED state
-    const campaignCreate: Record<string, unknown> = {
-      name: String(payload['name']),
-      advertisingChannelType: channelType,
-      status: 'PAUSED',
-      campaignBudget: budgetResourceName,
-      containsEuPoliticalAdvertising: euPoliticalDeclaration,
-      ...buildGoogleBiddingFields(payload),
-      ...(channelType === 'SEARCH'
-        ? {
-            networkSettings: {
-              targetGoogleSearch: true,
-              targetSearchNetwork: payload['targetSearchNetwork'] !== false,
-              targetContentNetwork: payload['targetContentNetwork'] === true,
-              targetPartnerSearchNetwork: false,
-            },
-          }
-        : {}),
-      ...(channelType === 'PERFORMANCE_MAX'
-        ? { brandGuidelinesEnabled: payload['brandGuidelinesEnabled'] === true }
-        : {}),
-      ...(typeof payload['startDate'] === 'string'
-        ? { startDateTime: `${payload['startDate']} 00:00:00` }
-        : {}),
-      ...(typeof payload['endDate'] === 'string'
-        ? { endDateTime: `${payload['endDate']} 23:59:59` }
-        : {}),
-    };
-
-    if (channelType === 'SHOPPING' && payload['merchantId']) {
-      campaignCreate['shoppingSetting'] = {
-        merchantId: String(payload['merchantId']),
-        salesCountry: String(payload['salesCountry'] ?? 'BD'),
-        campaignPriority: Number(payload['campaignPriority'] ?? 0),
-        enableLocal: false,
-      };
-    }
+    const budgetResourceName = requireResourceName(budgetRes.results?.[0]?.resourceName);
+    const campaignCreate = this.buildCampaignResource(payload, channelType, budgetResourceName);
 
     const cmpRes = await this.client.mutate(draft.accountExternalId, 'campaigns', [
       { create: campaignCreate },
     ]);
-    const campaignResourceName =
-      cmpRes.results?.[0]?.resourceName ?? `customers/${cleanCustomer}/campaigns/0`;
+    const campaignResourceName = requireResourceName(cmpRes.results?.[0]?.resourceName);
     const campaignExternalId = extractResourceId(campaignResourceName);
 
     // Optional dayparting schedule on Campaign
@@ -770,200 +723,7 @@ export class GoogleAdapter implements PlatformAdapter {
     const publishedGroups: Array<PublishedCampaignTree['adGroups'][number]> = [];
     const publishedNegatives: Array<PublishedCampaignTree['negativeKeywords'][number]> = [];
 
-    // Performance Max Asset Groups path (with full AssetGroupAsset links & AssetGroupSignals)
-    if (channelType === 'PERFORMANCE_MAX') {
-      const brandGuidelinesEnabled = payload['brandGuidelinesEnabled'] === true;
-
-      // When brandGuidelinesEnabled=true, attach BUSINESS_NAME & LOGO at Campaign level
-      if (brandGuidelinesEnabled) {
-        const campaignBrandOps: Array<Record<string, unknown>> = [];
-        if (typeof payload['businessName'] === 'string' && payload['businessName'].length > 0) {
-          const bnRes = await this.client.mutate(draft.accountExternalId, 'assets', [
-            { create: { type: 'TEXT', textAsset: { text: payload['businessName'] } } },
-          ]);
-          const bnRn = bnRes.results?.[0]?.resourceName;
-          if (bnRn) {
-            campaignBrandOps.push({
-              create: {
-                campaign: campaignResourceName,
-                asset: bnRn,
-                fieldType: 'BUSINESS_NAME',
-              },
-            });
-          }
-        }
-        if (typeof payload['logoAssetId'] === 'string' && payload['logoAssetId'].length > 0) {
-          campaignBrandOps.push({
-            create: {
-              campaign: campaignResourceName,
-              asset: `customers/${cleanCustomer}/assets/${payload['logoAssetId']}`,
-              fieldType: 'LOGO',
-            },
-          });
-        }
-        if (campaignBrandOps.length > 0) {
-          await this.client.mutate(draft.accountExternalId, 'campaignAssets', campaignBrandOps);
-        }
-      }
-
-      const rawAssetGroups = Array.isArray(payload['assetGroups'])
-        ? payload['assetGroups']
-        : Array.isArray(payload['adGroups'])
-          ? payload['adGroups']
-          : [];
-
-      for (const rawAg of rawAssetGroups) {
-        if (typeof rawAg !== 'object' || rawAg === null) continue;
-        const ag = rawAg as Record<string, unknown>;
-        const agRes = await this.client.mutate(draft.accountExternalId, 'assetGroups', [
-          {
-            create: {
-              name: String(ag['name'] ?? 'PMax Asset Group'),
-              campaign: campaignResourceName,
-              status: 'PAUSED',
-              finalUrls: [String(ag['finalUrl'] ?? 'https://example.com')],
-            },
-          },
-        ]);
-        const agResourceName =
-          agRes.results?.[0]?.resourceName ?? `customers/${cleanCustomer}/assetGroups/0`;
-        const agExtId = extractResourceId(agResourceName);
-
-        // Create & link AssetGroupAssets (HEADLINE, LONG_HEADLINE, DESCRIPTION, MARKETING_IMAGE, SQUARE_MARKETING_IMAGE, LOGO, BUSINESS_NAME, YOUTUBE_VIDEO)
-        const textAssetCreates: Array<{ fieldType: string; op: Record<string, unknown> }> = [];
-        const addTextItems = (list: unknown, fieldType: string) => {
-          if (!Array.isArray(list)) return;
-          for (const item of list) {
-            if (typeof item === 'string' && item.trim().length > 0) {
-              textAssetCreates.push({
-                fieldType,
-                op: { create: { type: 'TEXT', textAsset: { text: item } } },
-              });
-            }
-          }
-        };
-        addTextItems(ag['headlines'], 'HEADLINE');
-        addTextItems(ag['longHeadlines'], 'LONG_HEADLINE');
-        addTextItems(ag['descriptions'], 'DESCRIPTION');
-        if (!brandGuidelinesEnabled && typeof ag['businessName'] === 'string' && ag['businessName']) {
-          textAssetCreates.push({
-            fieldType: 'BUSINESS_NAME',
-            op: { create: { type: 'TEXT', textAsset: { text: ag['businessName'] } } },
-          });
-        }
-        if (Array.isArray(ag['youtubeVideoUrls'])) {
-          for (const urlItem of ag['youtubeVideoUrls']) {
-            const vidId = extractYoutubeVideoId(String(urlItem ?? ''));
-            if (vidId) {
-              textAssetCreates.push({
-                fieldType: 'YOUTUBE_VIDEO',
-                op: { create: { type: 'YOUTUBE_VIDEO', youtubeVideoAsset: { youtubeVideoId: vidId } } },
-              });
-            }
-          }
-        }
-
-        const linkOps: Array<Record<string, unknown>> = [];
-        if (textAssetCreates.length > 0) {
-          const createdAssets = await this.client.mutate(
-            draft.accountExternalId,
-            'assets',
-            textAssetCreates.map((t) => t.op),
-          );
-          textAssetCreates.forEach((item, idx) => {
-            const assetRn = createdAssets.results?.[idx]?.resourceName;
-            if (assetRn) {
-              linkOps.push({
-                create: {
-                  assetGroup: agResourceName,
-                  asset: assetRn,
-                  fieldType: item.fieldType,
-                },
-              });
-            }
-          });
-        }
-
-        const linkExistingIds = (ids: unknown, fieldType: string) => {
-          if (!Array.isArray(ids)) return;
-          for (const id of ids) {
-            if (typeof id === 'string' && id.trim().length > 0) {
-              const rn = id.startsWith('customers/')
-                ? id
-                : `customers/${cleanCustomer}/assets/${id.trim()}`;
-              linkOps.push({
-                create: { assetGroup: agResourceName, asset: rn, fieldType },
-              });
-            }
-          }
-        };
-        linkExistingIds(ag['marketingImageAssetIds'], 'MARKETING_IMAGE');
-        linkExistingIds(ag['squareMarketingImageAssetIds'], 'SQUARE_MARKETING_IMAGE');
-        if (!brandGuidelinesEnabled) {
-          linkExistingIds(ag['logoAssetIds'], 'LOGO');
-        }
-        linkExistingIds(ag['youtubeVideoAssetIds'], 'YOUTUBE_VIDEO');
-
-        if (linkOps.length > 0) {
-          await this.client.mutate(draft.accountExternalId, 'assetGroupAssets', linkOps);
-        }
-
-        // Submit optional Audience Signals / Search Themes via assetGroupSignals:mutate
-        const signal =
-          typeof ag['audienceSignal'] === 'object' && ag['audienceSignal'] !== null
-            ? (ag['audienceSignal'] as Record<string, unknown>)
-            : null;
-        if (signal) {
-          const signalOps: Array<Record<string, unknown>> = [];
-          if (typeof signal['audienceId'] === 'string' && signal['audienceId'].length > 0) {
-            signalOps.push({
-              create: {
-                assetGroup: agResourceName,
-                audience: {
-                  audience: `customers/${cleanCustomer}/audiences/${signal['audienceId']}`,
-                },
-              },
-            });
-          }
-          if (Array.isArray(signal['searchThemes'])) {
-            for (const theme of signal['searchThemes']) {
-              if (typeof theme === 'string' && theme.trim().length > 0) {
-                signalOps.push({
-                  create: {
-                    assetGroup: agResourceName,
-                    searchTheme: { text: theme.trim() },
-                  },
-                });
-              }
-            }
-          }
-          if (signalOps.length > 0) {
-            await this.client.mutate(draft.accountExternalId, 'assetGroupSignals', signalOps);
-          }
-        }
-
-        publishedGroups.push({
-          externalId: agExtId,
-          name: String(ag['name'] ?? 'PMax Asset Group'),
-          platformConfig: {
-            assetGroup: true,
-            brandGuidelinesEnabled,
-            linkedAssetsCount: linkOps.length,
-            audienceSignal: signal,
-          },
-          ads: [],
-          keywords: [],
-        });
-      }
-
-      return {
-        campaignExternalId,
-        adGroups: publishedGroups,
-        negativeKeywords: publishedNegatives,
-      };
-    }
-
-    // Standard Search / Shopping / Video / Display nested hierarchy
+    // Standard Shopping and Display nested hierarchy
     const rawAdGroups = Array.isArray(payload['adGroups']) ? payload['adGroups'] : [];
     for (const rawAg of rawAdGroups) {
       if (typeof rawAg !== 'object' || rawAg === null) continue;
@@ -976,11 +736,7 @@ export class GoogleAdapter implements PlatformAdapter {
       const agType =
         channelType === 'SHOPPING'
           ? 'SHOPPING_PRODUCT_ADS'
-          : channelType === 'VIDEO'
-            ? 'VIDEO_TRUE_VIEW_IN_STREAM'
-            : channelType === 'DISPLAY'
-              ? 'DISPLAY_STANDARD'
-              : 'SEARCH_STANDARD';
+          : 'DISPLAY_STANDARD';
 
       const agRes = await this.client.mutate(draft.accountExternalId, 'adGroups', [
         {
@@ -1013,7 +769,7 @@ export class GoogleAdapter implements PlatformAdapter {
 
         if (adType === 'SHOPPING_PRODUCT' || channelType === 'SHOPPING') {
           adCreatePayload = { shoppingProductAd: {} };
-        } else if (adType === 'YOUTUBE_VIDEO' || channelType === 'VIDEO') {
+        } else if (adType === 'YOUTUBE_VIDEO') {
           const ytVideoId = extractYoutubeVideoId(String(adObj['youtubeVideoUrl'] ?? ''));
           const videoAssetRes = await this.client.mutate(draft.accountExternalId, 'assets', [
             { create: { youtubeVideoAsset: { youtubeVideoId: ytVideoId } } },
@@ -1191,6 +947,135 @@ export class GoogleAdapter implements PlatformAdapter {
       adGroups: publishedGroups,
       negativeKeywords: publishedNegatives,
     };
+  }
+
+  private buildCampaignBudget(payload: Record<string, unknown>): Record<string, unknown> {
+    const dailyRaw = payload['dailyBudgetMicros'];
+    const lifetimeRaw = payload['lifetimeBudgetMicros'];
+    const budgetCreate: Record<string, unknown> = {
+      name: `${String(payload['name'])} Budget`,
+      deliveryMethod: 'STANDARD',
+    };
+    if (lifetimeRaw !== undefined && lifetimeRaw !== null) {
+      budgetCreate['totalAmountMicros'] = parseMicros(String(lifetimeRaw)).toString();
+      budgetCreate['explicitlyShared'] = false;
+    } else {
+      budgetCreate['amountMicros'] = parseMicros(String(dailyRaw ?? '0')).toString();
+    }
+
+    return budgetCreate;
+  }
+
+  private buildCampaignResource(
+    payload: Record<string, unknown>,
+    channelType: string,
+    budgetResourceName: string,
+  ): Record<string, unknown> {
+    const euPoliticalDeclaration =
+      typeof payload['containsEuPoliticalAdvertising'] === 'string'
+        ? payload['containsEuPoliticalAdvertising']
+        : 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING';
+
+    // Non-negotiable rule: ALWAYS create campaigns in PAUSED state
+    const campaignCreate: Record<string, unknown> = {
+      name: String(payload['name']),
+      advertisingChannelType: channelType,
+      status: 'PAUSED',
+      campaignBudget: budgetResourceName,
+      containsEuPoliticalAdvertising: euPoliticalDeclaration,
+      ...buildGoogleBiddingFields(payload),
+      ...(channelType === 'SEARCH'
+        ? {
+            networkSettings: {
+              targetGoogleSearch: true,
+              targetSearchNetwork: payload['targetSearchNetwork'] !== false,
+              targetContentNetwork: payload['targetContentNetwork'] === true,
+              targetPartnerSearchNetwork: false,
+            },
+          }
+        : {}),
+      ...(channelType === 'PERFORMANCE_MAX'
+        ? { brandGuidelinesEnabled: payload['brandGuidelinesEnabled'] === true }
+        : {}),
+      ...(typeof payload['startDate'] === 'string'
+        ? { startDateTime: `${payload['startDate']} 00:00:00` }
+        : {}),
+      ...(typeof payload['endDate'] === 'string'
+        ? { endDateTime: `${payload['endDate']} 23:59:59` }
+        : {}),
+    };
+
+    if (channelType === 'SHOPPING' && payload['merchantId']) {
+      campaignCreate['shoppingSetting'] = {
+        merchantId: String(payload['merchantId']),
+        salesCountry: String(payload['salesCountry'] ?? 'BD'),
+        campaignPriority: Number(payload['campaignPriority'] ?? 0),
+        enableLocal: false,
+      };
+    }
+
+    return campaignCreate;
+  }
+
+  private async buildAtomicCampaignPlan(draft: DraftPayload) {
+    const customer = `customers/${stripGoogleCustomerId(draft.accountExternalId)}`;
+    const payload = draft.payload;
+    const channelType = String(payload['channelType'] ?? 'SEARCH');
+    const plan = new GoogleCampaignPlan(customer);
+    const [budgetName] = plan.createResource('campaignBudgets', 'campaignBudget', this.buildCampaignBudget(payload));
+    const [campaignName, campaignId] = plan.createResource(
+      'campaigns',
+      'campaign',
+      this.buildCampaignResource(payload, channelType, budgetName),
+    );
+
+    const pmax = channelType === 'PERFORMANCE_MAX';
+    const brandGuidelines = payload['brandGuidelinesEnabled'] === true;
+    if (pmax && brandGuidelines) {
+      const [asset] = plan.createResource('assets', 'asset', { textAsset: { text: payload['businessName'] } });
+      plan.create('campaignAsset', { campaign: campaignName, asset, fieldType: 'BUSINESS_NAME' });
+      plan.create('campaignAsset', {
+        campaign: campaignName,
+        asset: plan.assetName(String(payload['logoAssetId'] ?? '')),
+        fieldType: 'LOGO',
+      });
+    }
+
+    for (const op of await this.buildGoogleGeoAndLanguageCriteriaOps(
+      draft.accountExternalId, campaignName, payload['geoTargets'], payload['languages'],
+    )) {
+      plan.addOperation('campaignCriterion', op);
+    }
+    const schedule = Array.isArray(payload['adSchedule'])
+      ? (payload['adSchedule'] as AdScheduleWindowDomain[])
+      : [];
+    for (const op of buildScheduleOperations(campaignName, schedule)) {
+      plan.addOperation('campaignCriterion', op);
+    }
+
+    if (pmax) {
+      plan.addPerformanceMaxGroups(campaignName, records(payload['assetGroups'] ?? payload['adGroups']), brandGuidelines);
+    } else if (channelType === 'SEARCH') {
+      plan.addSearchGroups(campaignName, records(payload['adGroups']));
+    }
+
+    return {
+      operations: plan.operations,
+      toPublishedTree: (results: GoogleMutationResults) => plan.toPublishedTree(campaignId(results), results),
+    };
+  }
+
+  private async mutateCampaignPlan(
+    accountExternalId: string,
+    operations: ReadonlyArray<Record<string, unknown>>,
+    validateOnly: boolean,
+  ): Promise<GoogleMutationResults> {
+    const result = await this.client.postCustomerAction<{ mutateOperationResponses?: GoogleMutationResults }>(
+      accountExternalId,
+      'googleAds:mutate',
+      { mutateOperations: operations, partialFailure: false, validateOnly },
+    );
+    return result.mutateOperationResponses ?? [];
   }
 
   async createAdGroup(draft: DraftPayload): Promise<ExternalRef> {
@@ -1501,19 +1386,7 @@ export class GoogleAdapter implements PlatformAdapter {
       throw new NotSupportedError('Google Ads ad schedules apply at CAMPAIGN level.');
     }
     const cleanCustomer = stripGoogleCustomerId(ref.accountExternalId);
-    const ops = schedule.map((w) => ({
-      create: {
-        campaign: `customers/${cleanCustomer}/campaigns/${ref.externalId}`,
-         ...(w.bidModifier !== undefined ? { bidModifier: w.bidModifier } : {}),
-        adSchedule: {
-          dayOfWeek: GOOGLE_DAY_ENUM[w.dayOfWeek],
-          startHour: w.startHour,
-          startMinute: 'ZERO',
-          endHour: w.endHour,
-          endMinute: 'ZERO',
-        },
-      },
-    }));
+    const ops = buildScheduleOperations(`customers/${cleanCustomer}/campaigns/${ref.externalId}`, schedule);
     if (ops.length > 0) {
       await this.client.mutate(ref.accountExternalId, 'campaignCriteria', ops);
     }
@@ -2212,6 +2085,7 @@ export class GoogleAdapter implements PlatformAdapter {
     }
 
     try {
+      await this.client.verifySandboxAccount(stripGoogleCustomerId(this.credentials.customerId));
       const accounts = await this.listAccounts();
       const visible = accounts.length > 0;
       checks.push({
@@ -2220,7 +2094,6 @@ export class GoogleAdapter implements PlatformAdapter {
         value: accounts[0]?.externalId,
         ...(visible ? {} : { message: `Customer ${this.credentials.customerId} not visible.` }),
       });
-      checks.push({ name: 'api_access_level', ok: true, value: 'BASIC_OR_STANDARD' });
 
       if (!visible) {
         whatToFix.push(
@@ -2232,7 +2105,7 @@ export class GoogleAdapter implements PlatformAdapter {
         platform: 'GOOGLE',
         status: hasScope && visible ? 'HEALTHY' : 'FAILED',
         grantedScopes: grantedScopes.length > 0 ? grantedScopes : [requiredScope],
-        accessLevel: 'BASIC_OR_STANDARD',
+        accessLevel: null,
         tokenExpiresAt: this.client.getTokenExpiresAtIso(),
         checks,
         whatToFix,
@@ -2241,7 +2114,9 @@ export class GoogleAdapter implements PlatformAdapter {
       const msg = err instanceof Error ? err.message : String(err);
       checks.push({ name: 'ad_account_visible', ok: false, message: msg });
       if (err instanceof PermissionError) {
-        whatToFix.push('Grant the Google user access to the target Google Ads customer/MCC.');
+        whatToFix.push(msg.includes('test advertiser')
+          ? 'Use a Google Ads test advertiser ID for this sandbox connection.'
+          : 'Grant the Google user access to the target Google Ads customer/MCC.');
       } else if (err instanceof AuthError) {
         whatToFix.push('Check GOOGLE_ADS_DEVELOPER_TOKEN and OAuth credentials.');
       } else {

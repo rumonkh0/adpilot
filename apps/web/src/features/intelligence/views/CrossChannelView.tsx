@@ -171,7 +171,7 @@ export function CrossChannelView(): React.ReactElement {
           {data && (
             <SectionCard
               title="Unit Economics & Business P&L Waterfall"
-              description="Reconciles gross storefront sales against discounts, refunds, COGS, shipping, fees, and ad spend."
+              description="Reconciles storefront sales and costs with ad spend. Paid filters include orders with a matching touchpoint."
               actions={
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline" className="text-[11px] font-normal">

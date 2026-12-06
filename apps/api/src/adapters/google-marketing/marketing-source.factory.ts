@@ -27,22 +27,23 @@ import {
 export class DefaultMarketingSourceFactory implements MarketingSourceFactory {
   constructor(@Optional() private readonly apiCallLogService?: ApiCallLogService) {}
 
-  createGa4Source(credentials: Ga4SourceCredentials, mode: DbMode): WebAnalyticsSource {
+  createGa4Source(credentials: Ga4SourceCredentials, mode: DbMode, requestId?: string): WebAnalyticsSource {
     return new Ga4DataClient({
       credentials,
       mode,
-      apiCallLogger: this.apiCallLogService?.createWriter(),
+      apiCallLogger: this.apiCallLogService?.createWriter(requestId),
     });
   }
 
   createGscSource(
     credentials: SearchConsoleSourceCredentials,
     mode: DbMode,
+    requestId?: string,
   ): SearchConsoleSource {
     return new SearchConsoleClient({
       credentials,
       mode,
-      apiCallLogger: this.apiCallLogService?.createWriter(),
+      apiCallLogger: this.apiCallLogService?.createWriter(requestId),
     });
   }
 

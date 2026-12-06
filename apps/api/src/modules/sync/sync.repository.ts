@@ -55,6 +55,19 @@ function chunkArray<T>(items: readonly T[], chunkSize: number): T[][] {
   return chunks;
 }
 
+export function resolveMetricEntityId(
+  maps: AccountEntityIdMaps,
+  row: Pick<MetricRow, 'entityType' | 'entityExternalId'>,
+): string | undefined {
+  switch (row.entityType) {
+    case 'ACCOUNT': return maps.accountId;
+    case 'CAMPAIGN': return maps.campaigns.get(row.entityExternalId);
+    case 'AD_GROUP': return maps.adGroups.get(row.entityExternalId);
+    case 'AD': return maps.ads.get(row.entityExternalId);
+    case 'KEYWORD': return maps.keywords.get(row.entityExternalId);
+  }
+}
+
 @Injectable()
 export class SyncRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -217,22 +230,14 @@ export class SyncRepository {
     connectionId: string,
     job: SyncJobType,
     lastSuccessfulDate: string,
-  ): Promise<SyncCursor> {
-    const dt = new Date(`${lastSuccessfulDate}T00:00:00.000Z`);
-    return this.prisma.syncCursor.upsert({
-      where: {
-        connectionId_job: {
-          connectionId,
-          job: job as SyncJob,
-        },
-      },
-      update: { lastSuccessfulDate: dt },
-      create: {
-        connectionId,
-        job: job as SyncJob,
-        lastSuccessfulDate: dt,
-      },
-    });
+  ): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO "sync_cursors" ("id", "connectionId", "job", "lastSuccessfulDate", "updatedAt")
+      VALUES (${randomUUID()}, ${connectionId}, ${job}::"SyncJob", ${lastSuccessfulDate}::date, now())
+      ON CONFLICT ("connectionId", "job") DO UPDATE
+      SET "lastSuccessfulDate" = EXCLUDED."lastSuccessfulDate", "updatedAt" = now()
+      WHERE "sync_cursors"."lastSuccessfulDate" < EXCLUDED."lastSuccessfulDate"
+    `;
   }
 
   async listSyncRuns(query: SyncRunsQuery): Promise<{ items: SyncRun[]; nextCursor: string | null }> {
@@ -267,37 +272,44 @@ export class SyncRepository {
     connectionId: string,
     accounts: readonly AdAccountDomain[],
   ): Promise<AdAccount[]> {
-    const results: AdAccount[] = [];
-    for (const acc of accounts) {
-      const saved = await this.prisma.adAccount.upsert({
-        where: {
-          platform_externalId: {
+    return this.prisma.$transaction(async (tx) => {
+      const results: AdAccount[] = [];
+      for (const acc of accounts) {
+        const saved = await tx.adAccount.upsert({
+          where: {
+            platform_externalId: {
+              platform: acc.platform,
+              externalId: acc.externalId,
+            },
+          },
+          update: {
+            name: acc.name,
+            currency: acc.currency,
+            timezone: acc.timezone,
+            status: acc.status,
+            managerId: acc.managerId ?? null,
+          },
+          create: {
+            connectionId,
             platform: acc.platform,
             externalId: acc.externalId,
+            name: acc.name,
+            currency: acc.currency,
+            timezone: acc.timezone,
+            status: acc.status,
+            managerId: acc.managerId ?? null,
           },
-        },
-        update: {
-          connectionId,
-          name: acc.name,
-          currency: acc.currency,
-          timezone: acc.timezone,
-          status: acc.status,
-          managerId: acc.managerId ?? null,
-        },
-        create: {
-          connectionId,
-          platform: acc.platform,
-          externalId: acc.externalId,
-          name: acc.name,
-          currency: acc.currency,
-          timezone: acc.timezone,
-          status: acc.status,
-          managerId: acc.managerId ?? null,
-        },
-      });
-      results.push(saved);
-    }
-    return results;
+        });
+        if (saved.connectionId !== connectionId) {
+          throw new InvalidStateError(
+            `Ad account ${acc.externalId} already belongs to another ${acc.platform} connection.`,
+            { connectionId, existingConnectionId: saved.connectionId },
+          );
+        }
+        results.push(saved);
+      }
+      return results;
+    });
   }
 
   async upsertAccountStructure(
@@ -618,13 +630,7 @@ export class SyncRepository {
     >();
 
     for (const row of rows) {
-      let entityId: string | undefined;
-      if (row.entityType === 'ACCOUNT') entityId = maps.accountId;
-      else if (row.entityType === 'CAMPAIGN') entityId = maps.campaigns.get(row.entityExternalId);
-      else if (row.entityType === 'AD_GROUP') entityId = maps.adGroups.get(row.entityExternalId);
-      else if (row.entityType === 'AD') entityId = maps.ads.get(row.entityExternalId);
-      else if (row.entityType === 'KEYWORD') entityId = maps.keywords.get(row.entityExternalId);
-
+      const entityId = resolveMetricEntityId(maps, row);
       if (!entityId) continue;
 
       const campaignId = row.campaignExternalId
@@ -742,11 +748,7 @@ export class SyncRepository {
     >();
 
     for (const row of rows) {
-      let entityId: string | undefined;
-      if (row.entityType === 'ACCOUNT') entityId = maps.accountId;
-      else if (row.entityType === 'CAMPAIGN') entityId = maps.campaigns.get(row.entityExternalId);
-      else if (row.entityType === 'AD_GROUP') entityId = maps.adGroups.get(row.entityExternalId);
-      else if (row.entityType === 'AD') entityId = maps.ads.get(row.entityExternalId);
+      const entityId = resolveMetricEntityId(maps, row);
       if (!entityId) continue;
 
       const campaignId = row.campaignExternalId

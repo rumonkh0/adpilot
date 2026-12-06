@@ -65,10 +65,7 @@ export class DraftPublisherService {
 
     await this.assertPublishable(draft);
 
-    // Check optimistic lock version BEFORE mutating the external platform
-    if (draft.version !== body.version) {
-      await this.repo.updateDraftWithVersion(draft.id, body.version, {});
-    }
+    let claimedVersion: number | undefined;
 
     const mode = draft.account.connection.mode as DbMode;
     const payload = (draft.payload as Record<string, unknown>) ?? {};
@@ -130,27 +127,32 @@ export class DraftPublisherService {
         return { passed: true };
       },
       onFailure: async (err) => {
+        if (claimedVersion === undefined) return;
         const msg = err instanceof Error ? err.message : String(err);
-        await this.repo.updateDraftWithVersion(draft.id, body.version, {
+        await this.repo.updateDraftWithVersion(draft.id, claimedVersion, {
           status: 'FAILED',
-          errorMessage: msg,
+          errorMessage: `Check the provider for partially created or updated resources before creating a replacement. ${msg}`,
         });
       },
       execute: async () => {
+        const claimed = await this.repo.updateDraftWithVersion(draft.id, body.version, {
+          status: 'PUBLISHING',
+        });
+        claimedVersion = claimed.version;
         if (draft.kind === 'CAMPAIGN') {
-          return this.publishCampaignDraft(draft, payload, body.version);
+          return this.publishCampaignDraft(draft, payload, claimed.version);
         }
         if (draft.kind === 'AD_GROUP') {
-          return this.publishAdGroupDraft(draft, payload, body.version);
+          return this.publishAdGroupDraft(draft, payload, claimed.version);
         }
         if (draft.kind === 'AD') {
-          return this.publishAdDraft(draft, payload, body.version);
+          return this.publishAdDraft(draft, payload, claimed.version);
         }
         if (draft.kind === 'BUDGET_CHANGE') {
-          return this.publishBudgetChangeDraft(draft, payload, body.version);
+          return this.publishBudgetChangeDraft(draft, payload, claimed.version);
         }
         if (draft.kind === 'STATUS_CHANGE') {
-          return this.publishStatusChangeDraft(draft, payload, body.version);
+          return this.publishStatusChangeDraft(draft, payload, claimed.version);
         }
         throw new ValidationError(`Unsupported draft kind for publish: ${draft.kind}`);
       },
@@ -197,6 +199,9 @@ export class DraftPublisherService {
 
   private async assertPublishable(draft: DraftWithAccount): Promise<void> {
     const policy = await this.guardrailsService.resolvePolicy(draft.accountId, draft.platform);
+    if (draft.status === 'PUBLISHING') {
+      throw new InvalidStateError('Publishing is already in progress. If interrupted, reconcile this draft with the provider before replacing it.');
+    }
     const allowedToPublish =
       policy.enabled && policy.requireApproval
         ? draft.status === 'APPROVED'
@@ -220,8 +225,8 @@ export class DraftPublisherService {
     const adapter = this.adapterResolver.forConnection(draft.account.connection);
     const resolvedPayload = await resolveNestedCreativesInPayload(this.repo, payload);
     const payloadWithCurrency: Record<string, unknown> = {
-      currency: draft.account.currency,
       ...resolvedPayload,
+      currency: draft.account.currency,
     };
     const tree = await adapter.publishCampaignTree({
       accountExternalId: draft.account.externalId,

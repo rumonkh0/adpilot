@@ -6,7 +6,7 @@ import { ApiCallLogEntry, ApiCallLogWriter } from './http-client';
 export class ApiCallLogService {
   constructor(@Optional() private readonly prisma?: PrismaService) {}
 
-  createWriter(): ApiCallLogWriter | undefined {
+  createWriter(requestId?: string): ApiCallLogWriter | undefined {
     if (!this.prisma) return undefined;
     const prisma = this.prisma;
     return async (entry: ApiCallLogEntry) => {
@@ -20,7 +20,7 @@ export class ApiCallLogService {
             latencyMs: entry.latencyMs,
             retryCount: entry.retryCount,
             error: entry.error,
-            requestId: entry.requestId ?? null,
+            requestId: entry.requestId ?? requestId ?? null,
           },
         });
       } catch {

@@ -247,7 +247,7 @@ export function CreativesTab({ platform }: { platform: Platform }): React.ReactE
                     </div>
                     <div className="grid grid-cols-5 gap-1 text-center tabular-nums text-muted-foreground">
                       <div>
-                        <div className="text-[10px]">3s</div>
+                        <div className="text-[10px]">Video starts</div>
                         <div className="font-medium text-foreground">
                           {fmtInt(creative.videoFunnel.views3s)}
                         </div>

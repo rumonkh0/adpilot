@@ -167,7 +167,7 @@ export function FunnelTab(): React.ReactElement {
       },
       {
         id: 'overallConversionRate',
-        header: 'Visit → Purchase CVR',
+        header: 'Purchases / Visits',
         align: 'right',
         cell: ({ row }) => (
           <span className="font-mono tabular-nums text-primary">
@@ -257,17 +257,17 @@ export function FunnelTab(): React.ReactElement {
             <KpiCard
               label="Purchases"
               value={fmtInt(stepMap.get('PURCHASE') ?? 0)}
-              subValue={`Overall CVR: ${fmtPct(data?.overallConversionRate ?? null, 2)}`}
+              subValue={`Purchases / visits: ${fmtPct(data?.overallConversionRate ?? null, 2)}`}
             />
           </KpiGrid>
 
           <SectionCard
-            title="GA4 On-Site Conversion Funnel"
-            description="Step-by-step progression from first landing visit to purchase, computed from GA4 funnel telemetry."
+            title="GA4 Ecommerce Event Counts"
+            description="Event counts and count ratios for the selected dates and filters."
             actions={
               data && (
                 <Badge variant="info" className="font-mono text-[11px]">
-                  Overall CVR: {fmtPct(data.overallConversionRate, 2)}
+                  Purchases / visits: {fmtPct(data.overallConversionRate, 2)}
                 </Badge>
               )
             }
@@ -309,20 +309,20 @@ export function FunnelTab(): React.ReactElement {
 
                         <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
                           <span className="font-mono font-semibold text-foreground">
-                            {fmtInt(step.count)} users
+                            {fmtInt(step.count)} events
                           </span>
                           <Badge variant="secondary">
-                            From Top: {fmtPct(step.conversionRateFromTop, 1)}
+                            Of visits: {fmtPct(step.conversionRateFromTop, 1)}
                           </Badge>
                           {step.conversionRateFromPrevious !== null && (
                             <Badge variant="info">
-                              Prev Step: {fmtPct(step.conversionRateFromPrevious, 1)}
+                              Of prior event count: {fmtPct(step.conversionRateFromPrevious, 1)}
                             </Badge>
                           )}
                           {step.dropOffRateFromPrevious !== null && (
                             <Badge variant={highDropOff ? 'warning' : 'outline'}>
                               <ArrowDownRight className="mr-1 h-3 w-3" />
-                              Drop-off: {fmtPct(step.dropOffRateFromPrevious, 1)}
+                              Lower event volume: {fmtPct(step.dropOffRateFromPrevious, 1)}
                             </Badge>
                           )}
                         </div>
@@ -342,7 +342,7 @@ export function FunnelTab(): React.ReactElement {
           </SectionCard>
 
           <SectionCard
-            title="Conversion Breakdown by Source"
+            title="Ecommerce Events by Source"
             description="Click any traffic source row to filter the funnel visualization above."
           >
             <DataTable
@@ -362,7 +362,7 @@ export function FunnelTab(): React.ReactElement {
       <Dialog open={syncOpen} onOpenChange={setSyncOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Sync GA4 Conversion Funnel</DialogTitle>
+            <DialogTitle>Sync GA4 Ecommerce Events</DialogTitle>
             <DialogDescription>
               Pull funnel events from Google Analytics 4 (or deterministic generator in demo mode) for a date range.
             </DialogDescription>

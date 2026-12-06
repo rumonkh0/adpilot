@@ -40,7 +40,7 @@ export type ApiCallLogWriter = (entry: ApiCallLogEntry) => Promise<void> | void;
 export function sanitizeEndpointForLog(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
-    for (const key of ['access_token', 'client_secret', 'refresh_token', 'token']) {
+    for (const key of ['access_token', 'appsecret_proof', 'client_secret', 'refresh_token', 'token']) {
       if (parsed.searchParams.has(key)) {
         parsed.searchParams.set(key, '[REDACTED]');
       }

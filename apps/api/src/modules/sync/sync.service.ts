@@ -25,9 +25,10 @@ import {
   formatIsoDateUtc,
   splitDateChunks,
 } from '../../common/dates/date.utils';
-import { NotFoundError, NotSupportedError } from '../../common/errors/adpilot.error';
+import { InvalidStateError, NotFoundError, NotSupportedError } from '../../common/errors/adpilot.error';
+import { MetricRow } from '../../domain';
 import { ConnectionAdapterResolver } from '../connections/connection-adapter.resolver';
-import { SyncRepository } from './sync.repository';
+import { AccountEntityIdMaps, resolveMetricEntityId, SyncRepository } from './sync.repository';
 
 const DATE_RANGED_JOBS = new Set<SyncJobType>(['METRICS_DAILY', 'BREAKDOWNS', 'SEARCH_TERMS']);
 const BACKFILL_CHUNK_DAYS = 14;
@@ -174,7 +175,7 @@ export class SyncService {
     let chunksSucceeded = 0;
 
     try {
-      const adapter = this.adapterResolver.forConnection(connection);
+      const adapter = this.adapterResolver.forConnection(connection, run.id);
 
       if (job === 'ACCOUNTS') {
         const accounts = await adapter.listAccounts();
@@ -200,11 +201,30 @@ export class SyncService {
         }
       } else if (dateRange) {
         const accounts = await this.syncRepo.findAccountsByConnection(connection.id);
+        if (accounts.length === 0) {
+          throw new InvalidStateError('No ad accounts are synced for this connection. Run account and structure sync first.');
+        }
+        const structureRefreshed = new Set<string>();
+        let unresolvedRows = 0;
+        const ensureMetricStructure = async (
+          account: (typeof accounts)[number],
+          maps: AccountEntityIdMaps,
+          rows: ReadonlyArray<Pick<MetricRow, 'entityType' | 'entityExternalId'>>,
+        ): Promise<AccountEntityIdMaps> => {
+          if (!rows.some((row) => !resolveMetricEntityId(maps, row))) return maps;
+          if (!structureRefreshed.has(account.id)) {
+            structureRefreshed.add(account.id);
+            const structure = await adapter.listStructure(account.externalId);
+            maps = (await this.syncRepo.upsertAccountStructure(account.id, structure)).maps;
+          }
+          unresolvedRows += rows.filter((row) => !resolveMetricEntityId(maps, row)).length;
+          return maps;
+        };
         const chunks = splitDateChunks(dateRange.from, dateRange.to, BACKFILL_CHUNK_DAYS);
 
         for (const chunk of chunks) {
           for (const acc of accounts) {
-            const maps = await this.syncRepo.loadEntityIdMaps(acc);
+            let maps = await this.syncRepo.loadEntityIdMaps(acc);
 
             if (job === 'METRICS_DAILY') {
               const levels = getSupportedMetricLevels(connection.platform);
@@ -215,6 +235,7 @@ export class SyncService {
                   to: chunk.to,
                   level,
                 });
+                maps = await ensureMetricStructure(acc, maps, rows);
                 totalRowsUpserted += await this.syncRepo.bulkUpsertMetricsDaily(maps, rows);
               }
             } else if (job === 'BREAKDOWNS') {
@@ -226,6 +247,7 @@ export class SyncService {
                   to: chunk.to,
                   breakdownType,
                 });
+                maps = await ensureMetricStructure(acc, maps, rows);
                 totalRowsUpserted += await this.syncRepo.bulkUpsertMetricsBreakdown(maps, rows);
               }
             } else if (job === 'SEARCH_TERMS') {
@@ -250,11 +272,13 @@ export class SyncService {
           chunksSucceeded += 1;
         }
 
-        // Advance cursor only after all chunks succeed AND at least one account was synced
-        // (prevents advancing cursor across the backfill window with 0 rows if ACCOUNTS hasn't run yet)
-        if (accounts.length > 0) {
-          await this.syncRepo.advanceSyncCursor(connection.id, job, dateRange.to);
+        if (unresolvedRows > 0) {
+          throw new InvalidStateError(
+            `${unresolvedRows} metric rows could not be matched to local advertising entities. The sync cursor was kept.`,
+            { unresolvedRows },
+          );
         }
+        await this.syncRepo.advanceSyncCursor(connection.id, job, dateRange.to);
       }
 
       await this.syncRepo.finishSyncRun({
@@ -267,7 +291,7 @@ export class SyncService {
       return run.id;
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
-      const status = chunksSucceeded > 0 ? 'PARTIAL' : 'FAILED';
+      const status = totalRowsUpserted > 0 || chunksSucceeded > 0 ? 'PARTIAL' : 'FAILED';
       await this.syncRepo.finishSyncRun({
         runId: run.id,
         status,

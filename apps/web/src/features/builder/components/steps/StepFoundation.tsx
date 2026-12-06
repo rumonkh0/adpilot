@@ -53,7 +53,6 @@ const GOOGLE_CHANNELS: Array<{ value: GoogleChannelType; label: string }> = [
   { value: 'PERFORMANCE_MAX', label: 'Performance Max (Asset Groups & Search Themes)' },
   { value: 'SHOPPING', label: 'Shopping (Merchant Center Product Feed)' },
   { value: 'DISPLAY', label: 'Display (Responsive Display Ads)' },
-  { value: 'VIDEO', label: 'Video (YouTube Responsive Video Ads)' },
 ];
 
 export function StepFoundation({

@@ -1,4 +1,6 @@
+import { createHmac } from 'node:crypto';
 import { DbMode } from '@adpilot/shared';
+import { DEFAULT_META_GRAPH_VERSION } from '../../common/config/env.config';
 import {
   AuthError,
   PermissionError,
@@ -23,12 +25,11 @@ import {
   MetaPagingResponse,
 } from './meta.types';
 
-const DEFAULT_META_GRAPH_VERSION = 'v22.0';
-
 export interface MetaAdsClientOptions {
   readonly credentials: MetaAdsCredentials;
   readonly mode: DbMode;
   readonly apiVersion?: string;
+  readonly includeAppSecretProof?: boolean;
   readonly httpClient?: PlatformHttpClient;
   readonly rateLimiter?: TokenBucketRateLimiter;
   readonly circuitBreaker?: CircuitBreaker;
@@ -49,6 +50,7 @@ export class MetaAdsClient {
   private readonly credentials: MetaAdsCredentials;
   private readonly mode: DbMode;
   private readonly apiVersion: string;
+  private readonly appSecretProof?: string;
   private readonly graphBaseUrl: string;
   private readonly graphVideoBaseUrl: string;
   private readonly httpClient: PlatformHttpClient;
@@ -60,6 +62,11 @@ export class MetaAdsClient {
 
   constructor(options: MetaAdsClientOptions) {
     this.credentials = options.credentials;
+    if (options.includeAppSecretProof) {
+      this.appSecretProof = createHmac('sha256', options.credentials.appSecret)
+        .update(options.credentials.systemUserToken)
+        .digest('hex');
+    }
     this.mode = options.mode;
     const version =
       options.apiVersion ?? process.env['META_GRAPH_API_VERSION'] ?? DEFAULT_META_GRAPH_VERSION;
@@ -214,13 +221,19 @@ export class MetaAdsClient {
         urlObj.searchParams.set(k, v);
       }
     }
+    if (urlObj.protocol !== 'https:' || urlObj.hostname !== 'graph.facebook.com') {
+      throw new PlatformValidationError('Meta returned a request URL outside graph.facebook.com.');
+    }
+    urlObj.searchParams.delete('access_token');
+    if (this.appSecretProof) urlObj.searchParams.set('appsecret_proof', this.appSecretProof);
     const url = urlObj.toString();
     const startMs = Date.now();
     let lastStatus: number | null = null;
     let retries = 0;
 
     try {
-      const { result, retryCount } = await withRetry(async () => {
+      const { result, retryCount } = await withRetry(async (attempt) => {
+        retries = attempt - 1;
         await this.rateLimiter.acquire();
         return this.circuitBreaker.execute(async () => {
           const response = await this.httpClient.request({
@@ -240,7 +253,9 @@ export class MetaAdsClient {
 
           return response.bodyText.length > 0 ? (JSON.parse(response.bodyText) as T) : ({} as T);
         });
-      }, this.retryOptions);
+      }, method === 'GET' || urlObj.pathname.endsWith('/insights')
+        ? this.retryOptions
+        : { ...this.retryOptions, maxAttempts: 1 });
 
       retries = retryCount;
       await this.logCall(url, lastStatus, Date.now() - startMs, retries, null);
@@ -263,7 +278,9 @@ export class MetaAdsClient {
     useVideoHost = false,
   ): Promise<T> {
     const host = useVideoHost ? this.graphVideoBaseUrl : this.graphBaseUrl;
-    const url = `${host}${path.startsWith('/') ? path : `/${path}`}`;
+    const endpoint = new URL(`${host}${path.startsWith('/') ? path : `/${path}`}`);
+    if (this.appSecretProof) endpoint.searchParams.set('appsecret_proof', this.appSecretProof);
+    const url = endpoint.toString();
     const boundary = `----AdPilotBoundary${Date.now().toString(16)}`;
     const chunks: Buffer[] = [];
 
@@ -292,7 +309,8 @@ export class MetaAdsClient {
     let retries = 0;
 
     try {
-      const { result, retryCount } = await withRetry(async () => {
+      const { result, retryCount } = await withRetry(async (attempt) => {
+        retries = attempt - 1;
         await this.rateLimiter.acquire();
         return this.circuitBreaker.execute(async () => {
           const response = await this.httpClient.request({
@@ -313,7 +331,7 @@ export class MetaAdsClient {
 
           return response.bodyText.length > 0 ? (JSON.parse(response.bodyText) as T) : ({} as T);
         });
-      }, this.retryOptions);
+      }, { ...this.retryOptions, maxAttempts: 1 });
 
       retries = retryCount;
       await this.logCall(url, lastStatus, Date.now() - startMs, retries, null);
@@ -364,6 +382,9 @@ export class MetaAdsClient {
       page += 1;
     }
 
+    if (nextUrl) {
+      throw new PlatformValidationError('Meta report exceeded its page limit. Retry with a smaller date range.');
+    }
     return items;
   }
 

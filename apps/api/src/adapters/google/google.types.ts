@@ -22,6 +22,7 @@ export interface GoogleGaqlRow {
     readonly timeZone?: string;
     readonly status?: string;
     readonly manager?: boolean;
+    readonly testAccount?: boolean;
   };
   readonly campaign?: {
     readonly id?: string;
@@ -129,7 +130,7 @@ export interface GoogleGaqlRow {
     readonly searchImpressionShare?: number;
     readonly searchBudgetLostImpressionShare?: number;
     readonly searchRankLostImpressionShare?: number;
-    readonly videoViews?: string;
+    readonly videoTrueviewViews?: string;
     readonly videoQuartileP25Rate?: number;
     readonly videoQuartileP50Rate?: number;
     readonly videoQuartileP75Rate?: number;

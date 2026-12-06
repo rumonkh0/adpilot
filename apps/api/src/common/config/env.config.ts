@@ -3,6 +3,8 @@ import { CurrencyCodeSchema, PasswordStringSchema, RuntimeModeSchema } from '@ad
 import { z } from 'zod';
 import { isValidIanaTimeZone } from '../dates/date.utils';
 
+export const DEFAULT_META_GRAPH_VERSION = 'v26.0';
+
 const RawEnvSchema = z.object({
   MODE: RuntimeModeSchema.default('demo'),
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -37,7 +39,7 @@ const RawEnvSchema = z.object({
   GOOGLE_ADS_LOGIN_CUSTOMER_ID: z.string().optional(),
   GOOGLE_ADS_CUSTOMER_ID: z.string().optional(),
 
-  META_GRAPH_API_VERSION: z.string().default('v22.0'),
+  META_GRAPH_API_VERSION: z.string().regex(/^v\d+\.0$/).default(DEFAULT_META_GRAPH_VERSION),
   META_APP_ID: z.string().optional(),
   META_APP_SECRET: z.string().optional(),
   META_SYSTEM_USER_TOKEN: z.string().optional(),
@@ -48,6 +50,8 @@ const RawEnvSchema = z.object({
   GA4_CLIENT_SECRET: z.string().optional(),
   GA4_PROPERTY_ID: z.string().optional(),
   GA4_REFRESH_TOKEN: z.string().optional(),
+  GSC_CLIENT_ID: z.string().optional(),
+  GSC_CLIENT_SECRET: z.string().optional(),
   GSC_SITE_URL: z.string().optional(),
   GSC_REFRESH_TOKEN: z.string().optional(),
   ENABLE_PHASE2_CRON: z.enum(['true', 'false']).default('true'),

@@ -295,7 +295,7 @@ export function normalizeGoogleMetricRow(
   const convValStr = String(m.conversionsValue ?? '0');
   const conversionValueMicros = decimalStringToMicros(convValStr);
 
-  const rawVideoViews = Math.max(0, Number.parseInt(m.videoViews ?? '0', 10) || 0);
+  const rawVideoViews = Math.max(0, Number.parseInt(m.videoTrueviewViews ?? '0', 10) || 0);
   const hasVideoMetrics = rawVideoViews > 0 || m.videoQuartileP25Rate !== undefined;
   const videoP25 = hasVideoMetrics ? Math.round(impressions * clampRate(m.videoQuartileP25Rate)) : null;
   const videoP50 =

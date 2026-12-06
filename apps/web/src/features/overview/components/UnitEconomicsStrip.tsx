@@ -19,7 +19,7 @@ export function UnitEconomicsStrip({
   return (
     <SectionCard
       title="Business Unit Economics"
-      description="Recognized net order revenue, COGS, fulfillment costs, and true ad profitability (after cancelled/refunded exclusions)."
+      description="Recognized storefront revenue, costs, and ad spend. Paid filters include orders with a matching touchpoint."
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline" className="text-[11px] font-normal">

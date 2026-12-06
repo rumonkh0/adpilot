@@ -80,7 +80,6 @@ import {
   MetaPermissionRaw,
 } from './meta.types';
 
-const REQUIRED_META_SCOPES = ['ads_read', 'ads_management'] as const;
 
 const EU_DSA_COUNTRIES = new Set([
   'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE',
@@ -667,31 +666,38 @@ export class MetaAdapter implements PlatformAdapter {
       }
     });
 
+    if (draft.kind === 'CAMPAIGN' && errors.length === 0) {
+      const actId = ensureMetaActPrefix(draft.accountExternalId);
+      const currency = typeof payload['currency'] === 'string' ? payload['currency'] : 'USD';
+      try {
+        await this.client.requestJson('POST', `/${actId}/campaigns`, undefined, {
+          ...this.buildCampaignBody(payload, currency),
+          execution_options: ['validate_only'],
+        });
+      } catch (err) {
+        if (!(err instanceof PlatformValidationError)) throw err;
+        errors.push({ path: 'payload', code: 'META_VALIDATE_ONLY_FAILED', message: err.message });
+      }
+    }
+
     return { valid: errors.length === 0, errors, warnings };
   }
 
-  async createCampaign(draft: DraftPayload): Promise<ExternalRef> {
-    const actId = ensureMetaActPrefix(draft.accountExternalId);
-    const tree = await this.publishCampaignTree(draft);
-    return {
-      platform: 'META',
-      accountExternalId: actId,
-      entityType: 'CAMPAIGN',
-      externalId: tree.campaignExternalId,
-    };
+  private getDraftAdSets(payload: Record<string, unknown>): Record<string, unknown>[] {
+    const sets = payload['adSets'] ?? payload['adGroups'];
+    return Array.isArray(sets)
+      ? sets.filter((set): set is Record<string, unknown> => typeof set === 'object' && set !== null)
+      : [];
   }
 
-  /**
-   * Single-click nested publish on Meta Marketing API v22.0:
-   * Campaign (PAUSED, CBO/ABO budget isolation, Advantage+ Shopping, DPA catalog)
-   * -> Ad Sets (PAUSED, required bid_strategy, targeting, dayparting schedule + end_time, EU DSA, promoted_object)
-   * -> AdCreatives (IMAGE / VIDEO / CAROUSEL child_attachments / DYNAMIC_CATALOG template_data) -> Ads (PAUSED).
-   */
-  async publishCampaignTree(draft: DraftPayload): Promise<PublishedCampaignTree> {
-    const actId = ensureMetaActPrefix(draft.accountExternalId);
-    const payload = draft.payload;
-    const currency = typeof payload['currency'] === 'string' ? payload['currency'] : 'USD';
+  private getAdSetBidStrategy(set: Record<string, unknown>): string {
+    if (typeof set['bidStrategy'] === 'string') return set['bidStrategy'];
+    return parseMicros(String(set['bidAmountMicros'] ?? '0')) > 0n
+      ? 'LOWEST_COST_WITH_BID_CAP'
+      : 'LOWEST_COST_WITHOUT_CAP';
+  }
 
+  private buildCampaignBody(payload: Record<string, unknown>, currency: string): Record<string, unknown> {
     const dailyBudgetMicros =
       payload['dailyBudgetMicros'] !== undefined && payload['dailyBudgetMicros'] !== null
         ? parseMicros(String(payload['dailyBudgetMicros']))
@@ -700,8 +706,6 @@ export class MetaAdapter implements PlatformAdapter {
       payload['lifetimeBudgetMicros'] !== undefined && payload['lifetimeBudgetMicros'] !== null
         ? parseMicros(String(payload['lifetimeBudgetMicros']))
         : 0n;
-    const hasCampaignBudget = dailyBudgetMicros > 0n || lifetimeBudgetMicros > 0n;
-
     const campaignBody: Record<string, unknown> = {
       name: String(payload['name']),
       objective: String(payload['objective'] ?? 'OUTCOME_SALES'),
@@ -715,6 +719,14 @@ export class MetaAdapter implements PlatformAdapter {
       campaignBody['lifetime_budget'] = microsToMetaMinorUnits(lifetimeBudgetMicros, currency);
     } else if (dailyBudgetMicros > 0n) {
       campaignBody['daily_budget'] = microsToMetaMinorUnits(dailyBudgetMicros, currency);
+    }
+
+    if (dailyBudgetMicros > 0n || lifetimeBudgetMicros > 0n) {
+      const strategies = new Set(this.getDraftAdSets(payload).map((set) => this.getAdSetBidStrategy(set)));
+      if (strategies.size > 1) {
+        throw new PlatformValidationError('Ad sets in a campaign with a shared budget must use one bid strategy.');
+      }
+      campaignBody['bid_strategy'] = strategies.values().next().value ?? 'LOWEST_COST_WITHOUT_CAP';
     }
 
     if (payload['advantagePlusShopping'] === true) {
@@ -738,6 +750,43 @@ export class MetaAdapter implements PlatformAdapter {
       campaignBody['stop_time'] = formatMetaTimestamp(payload['endDate'], true);
     }
 
+    return campaignBody;
+  }
+
+  async createCampaign(draft: DraftPayload): Promise<ExternalRef> {
+    const actId = ensureMetaActPrefix(draft.accountExternalId);
+    const tree = await this.publishCampaignTree(draft);
+    return {
+      platform: 'META',
+      accountExternalId: actId,
+      entityType: 'CAMPAIGN',
+      externalId: tree.campaignExternalId,
+    };
+  }
+
+  /**
+   * Nested publish on the configured Meta Marketing API version:
+   * Campaign (PAUSED, CBO/ABO budget isolation, Advantage+ Shopping, DPA catalog)
+   * -> Ad Sets (PAUSED, required bid_strategy, targeting, dayparting schedule + end_time, EU DSA, promoted_object)
+   * -> AdCreatives (IMAGE / VIDEO / CAROUSEL child_attachments / DYNAMIC_CATALOG template_data) -> Ads (PAUSED).
+   */
+  async publishCampaignTree(draft: DraftPayload): Promise<PublishedCampaignTree> {
+    const actId = ensureMetaActPrefix(draft.accountExternalId);
+    const payload = draft.payload;
+    const currency = typeof payload['currency'] === 'string' ? payload['currency'] : 'USD';
+
+    const dailyBudgetMicros =
+      payload['dailyBudgetMicros'] !== undefined && payload['dailyBudgetMicros'] !== null
+        ? parseMicros(String(payload['dailyBudgetMicros']))
+        : 0n;
+    const lifetimeBudgetMicros =
+      payload['lifetimeBudgetMicros'] !== undefined && payload['lifetimeBudgetMicros'] !== null
+        ? parseMicros(String(payload['lifetimeBudgetMicros']))
+        : 0n;
+    const hasCampaignBudget = dailyBudgetMicros > 0n || lifetimeBudgetMicros > 0n;
+
+    const campaignBody = this.buildCampaignBody(payload, currency);
+
     const createdCampaign = await this.client.requestJson<{ id: string }>(
       'POST',
       `/${actId}/campaigns`,
@@ -745,19 +794,31 @@ export class MetaAdapter implements PlatformAdapter {
       campaignBody,
     );
     const campaignExternalId = createdCampaign.id;
+    if (!campaignExternalId) {
+      throw new PlatformValidationError('Meta returned no campaign ID. Check Ads Manager before retrying.');
+    }
 
-    const rawSets = Array.isArray(payload['adSets'])
-      ? payload['adSets']
-      : Array.isArray(payload['adGroups'])
-        ? payload['adGroups']
-        : [];
+    try {
+      return await this.publishCampaignChildren(actId, campaignExternalId, payload, currency, hasCampaignBudget);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new PlatformValidationError(`Meta created paused campaign ${campaignExternalId} before a child operation failed. ${reason}`, {
+        campaignExternalId,
+      });
+    }
+  }
 
+  private async publishCampaignChildren(
+    actId: string,
+    campaignExternalId: string,
+    payload: Record<string, unknown>,
+    currency: string,
+    hasCampaignBudget: boolean,
+  ): Promise<PublishedCampaignTree> {
+    const lifetimeBudgetMicros = parseMicros(String(payload['lifetimeBudgetMicros'] ?? '0'));
     const publishedGroups: Array<PublishedCampaignTree['adGroups'][number]> = [];
 
-    for (const rawSet of rawSets) {
-      if (typeof rawSet !== 'object' || rawSet === null) continue;
-      const s = rawSet as Record<string, unknown>;
-
+    for (const s of this.getDraftAdSets(payload)) {
       const setDaily =
         typeof s['dailyBudgetMicros'] === 'string' || typeof s['dailyBudgetMicros'] === 'bigint'
           ? parseMicros(s['dailyBudgetMicros'])
@@ -784,20 +845,13 @@ export class MetaAdapter implements PlatformAdapter {
         ? (s['adSchedule'] as AdScheduleWindowDomain[])
         : null;
 
-      const bidStrategy =
-        typeof s['bidStrategy'] === 'string'
-          ? s['bidStrategy']
-          : setBid !== null && setBid > 0n
-            ? 'LOWEST_COST_WITH_BID_CAP'
-            : 'LOWEST_COST_WITHOUT_CAP';
-
       const adSetBody: Record<string, unknown> = {
         name: String(s['name'] ?? 'Ad Set'),
         campaign_id: campaignExternalId,
         status: 'PAUSED',
         billing_event: String(s['billingEvent'] ?? 'IMPRESSIONS'),
         optimization_goal: String(s['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS'),
-        bid_strategy: bidStrategy,
+        ...(!hasCampaignBudget ? { bid_strategy: this.getAdSetBidStrategy(s) } : {}),
         targeting,
       };
 
@@ -1805,17 +1859,17 @@ export class MetaAdapter implements PlatformAdapter {
       };
     }
 
-    const missingScopes = REQUIRED_META_SCOPES.filter((s) => !grantedScopes.includes(s));
-    if (missingScopes.length > 0) {
-      checks.push({
-        name: 'required_scopes',
-        ok: false,
-        missing: [...missingScopes],
-        message: `Meta: ${missingScopes.join(', ')} permission is missing.`,
-      });
-      whatToFix.push(`Grant ${missingScopes.join(', ')} to the System User.`);
-    } else {
-      checks.push({ name: 'required_scopes', ok: true });
+    const canManage = grantedScopes.includes('ads_management');
+    const canRead = canManage || grantedScopes.includes('ads_read');
+    checks.push({
+      name: 'required_scopes',
+      ok: canRead,
+      ...(!canRead ? { missing: ['ads_read'], message: 'Meta reporting requires ads_read or ads_management.' } : {}),
+    });
+    if (!canManage) {
+      whatToFix.push(canRead
+        ? 'Grant ads_management to the System User to enable campaign publishing.'
+        : 'Grant ads_read or ads_management to the System User.');
     }
 
     // 2. Check ad account visibility
@@ -1836,14 +1890,12 @@ export class MetaAdapter implements PlatformAdapter {
       whatToFix.push(`Assign ad account ${actId} to the System User in Meta Business Settings.`);
     }
 
-    checks.push({ name: 'api_access_level', ok: true, value: 'STANDARD' });
-
-    const allOk = missingScopes.length === 0 && accountVisible;
+    const allOk = canRead && accountVisible;
     return {
       platform: 'META',
       status: allOk ? 'HEALTHY' : 'FAILED',
       grantedScopes,
-      accessLevel: 'STANDARD',
+      accessLevel: null,
       tokenExpiresAt: null,
       checks,
       whatToFix,

@@ -112,6 +112,28 @@ describe('Official GA4 Data API v1beta & Google Search Console API v3 Contract T
     );
   });
 
+  it('uses GA4 key events and rejects a truncated report even when the first page is short', async () => {
+    const reportBodies: Record<string, unknown>[] = [];
+    const client = new Ga4DataClient({
+      credentials: { clientId: 'c', clientSecret: 's', refreshToken: 'r', propertyId: '123' },
+      mode: 'SANDBOX',
+      httpClient: {
+        async request(req) {
+          if (req.url.includes('oauth2.googleapis.com/token')) {
+            return jsonResp({ access_token: 'tok', expires_in: 3600 });
+          }
+          reportBodies.push(JSON.parse(String(req.body)) as Record<string, unknown>);
+          return jsonResp({ rowCount: 2, rows: [{ dimensionValues: [{ value: '20261130' }] }] });
+        },
+      },
+    });
+
+    await expect(client.fetchTrafficAcquisition('2026-11-30', '2026-11-30', undefined, 1))
+      .rejects.toThrow('GA4 report is incomplete');
+    expect(reportBodies[0]?.['metrics']).toContainEqual({ name: 'keyEvents' });
+    expect(reportBodies[0]?.['orderBys']).toContainEqual({ dimension: { dimensionName: 'date' } });
+  });
+
   it('SearchConsoleClient queries official webmasters/v3 searchAnalytics/query and normalizes organic rows', async () => {
     let capturedUrl = '';
     const fakeHttp: PlatformHttpClient = {

@@ -468,7 +468,7 @@ export class AnalyticsService {
     const reportingTimezone = this.resolveReportingTimezone(accounts);
     const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
 
-    const [currentRows, prevRows, campaigns, alerts, orders] = await Promise.all([
+    const [currentRows, prevRows, campaigns, alerts, rangeOrders] = await Promise.all([
       this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
       query.compareTo === 'previous'
         ? this.repo.findMetricDailyRows({
@@ -483,6 +483,13 @@ export class AnalyticsService {
       this.repo.findOrdersWithTouchpoints(startUtc, endUtc),
     ]);
 
+    const scopedCampaignIds = new Set(campaigns.map((campaign) => campaign.id));
+    const orders = query.platform || query.accountId || query.campaignId
+      ? rangeOrders.filter((order) => order.touchpoints.some((touch) =>
+          (!query.platform || touch.platform === query.platform) &&
+          (!(query.accountId || query.campaignId) || (touch.campaignId !== null && scopedCampaignIds.has(touch.campaignId))),
+        ))
+      : rangeOrders;
     const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
     const { currency, accountCurrencyById, toWorkspace } = await this.resolveCurrencyAndFx(
       query,
@@ -1092,6 +1099,12 @@ export class AnalyticsService {
       grouped.set(r.breakdownValue, cur);
     }
 
+    const isMetaRestricted = ['REGION', 'HOUR_OF_DAY', 'HOUR_X_DAY'].includes(breakdownType)
+      && (query.platform === 'META' || rawRows.some((row) => row.platform === 'META'));
+    if (isMetaRestricted && (query.metric === 'conversions' || query.metric === 'roas')) {
+      throw new NotSupportedError('Meta does not provide offsite purchase reporting for this breakdown.');
+    }
+
     const rows = Array.from(grouped.entries())
       .map(([value, agg]) => ({
         value,
@@ -1101,9 +1114,9 @@ export class AnalyticsService {
         ctr: computeCtr(agg.clicks, agg.impressions),
         cpcMicros: computeCpcMicros(agg.costMicros, agg.clicks).toString(),
         cpmMicros: computeCpmMicros(agg.costMicros, agg.impressions).toString(),
-        conversions: agg.conversions.toFixed(4),
-        conversionValueMicros: agg.conversionValueMicros.toString(),
-        roas: computeRoas(agg.conversionValueMicros, agg.costMicros),
+        conversions: isMetaRestricted ? null : agg.conversions.toFixed(4),
+        conversionValueMicros: isMetaRestricted ? null : agg.conversionValueMicros.toString(),
+        roas: isMetaRestricted ? null : computeRoas(agg.conversionValueMicros, agg.costMicros),
       }))
       .sort((a, b) => compareBigIntDesc(BigInt(a.costMicros), BigInt(b.costMicros)));
 
@@ -1550,12 +1563,19 @@ export class AnalyticsService {
     const reportingTimezone = this.resolveReportingTimezone(accounts);
     const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
 
-    const [campaignRows, campaigns, orders] = await Promise.all([
+    const [campaignRows, campaigns, rangeOrders] = await Promise.all([
       this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
       this.repo.findCampaigns(query),
       this.repo.findOrdersWithTouchpoints(startUtc, endUtc),
     ]);
 
+    const scopedCampaignIds = new Set(campaigns.map((campaign) => campaign.id));
+    const orders = query.platform || query.accountId || query.campaignId
+      ? rangeOrders.filter((order) => order.touchpoints.some((touch) =>
+          (!query.platform || touch.platform === query.platform) &&
+          (!(query.accountId || query.campaignId) || (touch.campaignId !== null && scopedCampaignIds.has(touch.campaignId))),
+        ))
+      : rangeOrders;
     const orderCurrencies = Array.from(new Set(orders.map((o) => o.currency)));
     const { currency, toWorkspace } = await this.resolveCurrencyAndFx(
       query,
@@ -1671,7 +1691,7 @@ export class AnalyticsService {
           date,
           type: 'DOUBLE_CLAIM',
           orders: count,
-          note: `Both Google and Meta claimed ${count} overlapping orders on ${date}.`,
+          note: `${count} storefront orders had both Google and Meta touchpoints on ${date}.`,
         });
       }
     }

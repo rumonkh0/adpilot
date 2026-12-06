@@ -163,7 +163,7 @@ describe('Analytics, Alerts & Annotations API (e2e + planted stories)', () => {
 
   it('GET /analytics/breakdown returns dimensional breakdowns including hour_x_day heatmap', async () => {
     const res = await request(app.getHttpServer())
-      .get(`/api/v1/analytics/breakdown?from=${from}&to=${to}&type=hour_x_day&metric=conversions`)
+      .get(`/api/v1/analytics/breakdown?from=${from}&to=${to}&platform=GOOGLE&type=hour_x_day&metric=conversions`)
       .set('Authorization', authHeader)
       .expect(200);
 

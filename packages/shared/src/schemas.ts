@@ -71,6 +71,7 @@ export const DraftStatusSchema = z.enum([
   'VALIDATED',
   'PENDING_APPROVAL',
   'APPROVED',
+  'PUBLISHING',
   'PUBLISHED',
   'ACTIVATED',
   'REJECTED',

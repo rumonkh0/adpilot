@@ -177,8 +177,8 @@ export class DraftsService {
     const adapter = this.adapterResolver.forConnection(draft.account.connection);
     const rawPayload = (draft.payload as Record<string, unknown>) ?? {};
     const basePayload: Record<string, unknown> = {
-      currency: draft.account.currency,
       ...rawPayload,
+      currency: draft.account.currency,
     };
     const payload =
       draft.kind === 'AD'

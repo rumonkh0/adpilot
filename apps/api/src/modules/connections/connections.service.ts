@@ -249,10 +249,16 @@ export class ConnectionsService {
       keyVersion = encrypted.keyVersion;
     }
 
+    if (existing.adAccounts.length > 0 && body.mode !== undefined && body.mode !== existing.mode) {
+      throw new ValidationError('Create a new connection to change the mode of an already synced account.');
+    }
+
+    const nextMode = body.mode ?? existing.mode;
+    const credentialsChanged = body.credentials !== undefined || nextMode !== existing.mode;
     const updated = await this.repo.update(id, {
       label: body.label,
       mode: body.mode,
-      status: body.status,
+      status: body.status ?? (credentialsChanged ? (nextMode === 'DEMO' ? 'HEALTHY' : 'PENDING') : undefined),
       encryptedCredentials,
       keyVersion,
     });
@@ -531,7 +537,8 @@ export class ConnectionsService {
     const nextStatus =
       nextMode === 'DEMO'
         ? 'HEALTHY'
-        : existing?.status === 'HEALTHY' && !body.credentials
+        : existing?.status === 'HEALTHY' && !body.credentials &&
+            existing.mode === nextMode && existing.externalPropertyId === nextProperty
           ? 'HEALTHY'
           : 'PENDING';
 
@@ -597,10 +604,10 @@ export class ConnectionsService {
     }
 
     const clientId =
-      (provider === 'GA4' ? this.envConfig?.GA4_CLIENT_ID : undefined) ??
+      (provider === 'GA4' ? this.envConfig?.GA4_CLIENT_ID : this.envConfig?.GSC_CLIENT_ID) ??
       this.envConfig?.GOOGLE_ADS_CLIENT_ID;
     const clientSecret =
-      (provider === 'GA4' ? this.envConfig?.GA4_CLIENT_SECRET : undefined) ??
+      (provider === 'GA4' ? this.envConfig?.GA4_CLIENT_SECRET : this.envConfig?.GSC_CLIENT_SECRET) ??
       this.envConfig?.GOOGLE_ADS_CLIENT_SECRET;
     const refreshToken =
       (provider === 'GA4'

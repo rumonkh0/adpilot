@@ -26,7 +26,11 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
   const [type, setType] = useState<BreakdownQueryType>(
     cfg.supportedBreakdowns[0]?.type ?? 'device',
   );
-  const [metric, setMetric] = useState<BreakdownMetric>('costMicros');
+  const [selectedMetric, setMetric] = useState<BreakdownMetric>('costMicros');
+  const restrictConversions = platform === 'META' && ['region', 'hour_of_day', 'hour_x_day'].includes(type);
+  const metric = restrictConversions && (selectedMetric === 'conversions' || selectedMetric === 'roas')
+    ? 'costMicros'
+    : selectedMetric;
 
   useEffect(() => {
     if (!cfg.supportedBreakdowns.some((b) => b.type === type)) {
@@ -52,11 +56,11 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
           formattedValue = fmtInt(row.clicks);
           break;
         case 'conversions':
-          value = decimalToChartNumber(row.conversions);
+          value = row.conversions === null ? 0 : decimalToChartNumber(row.conversions);
           formattedValue = fmtDecimal(row.conversions);
           break;
         case 'roas':
-          value = row.roas;
+          value = row.roas ?? 0;
           formattedValue = fmtRoas(row.roas);
           break;
       }
@@ -64,7 +68,7 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
         label: row.value,
         value,
         formattedValue,
-        secondaryText: `ROAS ${fmtRoas(row.roas)} · ${fmtDecimal(row.conversions)} conv.`,
+        secondaryText: row.conversions === null ? undefined : `ROAS ${fmtRoas(row.roas)} · ${fmtDecimal(row.conversions)} conv.`,
       };
     });
   }, [data, metric, type]);
@@ -84,11 +88,11 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
           formattedValue = `${fmtInt(row.clicks)} clicks`;
           break;
         case 'conversions':
-          value = decimalToChartNumber(row.conversions);
+          value = row.conversions === null ? 0 : decimalToChartNumber(row.conversions);
           formattedValue = `${fmtDecimal(row.conversions)} conv.`;
           break;
         case 'roas':
-          value = row.roas;
+          value = row.roas ?? 0;
           formattedValue = `ROAS ${fmtRoas(row.roas)}`;
           break;
       }
@@ -153,7 +157,7 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
         align: 'right',
         cell: ({ row }) => (
           <MoneyCell
-            micros={row.original.conversionValueMicros}
+            micros={row.original.conversionValueMicros ?? undefined}
             currency={data?.currency ?? 'USD'}
             compact
           />
@@ -173,7 +177,7 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
     <div className="space-y-6">
       <ChartCard
         title="Segment Breakdown"
-        description={`Analyze ${cfg.label} performance by dimension`}
+        description={restrictConversions ? 'Meta excludes offsite purchase data for this breakdown.' : `Analyze ${cfg.label} performance by dimension`}
         isLoading={query.isLoading && !data}
         isError={query.isError}
         error={query.error}
@@ -202,8 +206,8 @@ export function ChannelBreakdownsTab({ platform }: { platform: Platform }): Reac
               <SelectContent>
                 <SelectItem value="costMicros">Spend</SelectItem>
                 <SelectItem value="clicks">Clicks</SelectItem>
-                <SelectItem value="conversions">Conversions</SelectItem>
-                <SelectItem value="roas">ROAS</SelectItem>
+                <SelectItem value="conversions" disabled={restrictConversions}>Conversions</SelectItem>
+                <SelectItem value="roas" disabled={restrictConversions}>ROAS</SelectItem>
               </SelectContent>
             </Select>
           </div>

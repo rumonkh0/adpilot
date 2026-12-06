@@ -111,6 +111,7 @@ export class AdapterFactory {
     platform: Platform,
     modeOverride?: RuntimeMode | DbMode,
     credentialsOverride?: PlatformCredentialsOverride,
+    requestId?: string,
   ): PlatformAdapter {
     const resolvedMode = normalizeMode(modeOverride ?? this.envConfig.MODE);
 
@@ -119,13 +120,14 @@ export class AdapterFactory {
     }
 
     const dbMode = toDbMode(resolvedMode);
-    const apiCallLogger = this.apiCallLogService?.createWriter();
+    const apiCallLogger = this.apiCallLogService?.createWriter(requestId);
 
     if (platform === 'GOOGLE') {
       return new GoogleAdapter({
         credentials: this.resolveGoogleCredentials(credentialsOverride),
         mode: dbMode,
         apiVersion: this.envConfig.GOOGLE_ADS_API_VERSION,
+        requireTestAccount: dbMode === 'SANDBOX',
         rateLimiter: this.rateLimiters.GOOGLE,
         circuitBreaker: this.circuitBreakers.GOOGLE,
         apiCallLogger,
@@ -136,6 +138,7 @@ export class AdapterFactory {
       credentials: this.resolveMetaCredentials(credentialsOverride),
       mode: dbMode,
       apiVersion: this.envConfig.META_GRAPH_API_VERSION,
+      includeAppSecretProof: true,
       rateLimiter: this.rateLimiters.META,
       circuitBreaker: this.circuitBreakers.META,
       apiCallLogger,

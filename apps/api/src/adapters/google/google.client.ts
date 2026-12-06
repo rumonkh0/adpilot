@@ -30,6 +30,7 @@ const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export interface GoogleAdsClientOptions {
   readonly credentials: GoogleAdsCredentials;
   readonly mode: DbMode;
+  readonly requireTestAccount?: boolean;
   readonly apiVersion?: string;
   readonly httpClient?: PlatformHttpClient;
   readonly rateLimiter?: TokenBucketRateLimiter;
@@ -56,9 +57,13 @@ export class GoogleAdsClient {
   private tokenExpiresAtMs = 0;
   private grantedScopes: string[] = [];
 
+  private readonly requireTestAccount: boolean;
+  private readonly verifiedSandboxAccounts = new Set<string>();
+
   constructor(options: GoogleAdsClientOptions) {
     this.credentials = options.credentials;
     this.mode = options.mode;
+    this.requireTestAccount = options.requireTestAccount === true;
     const version =
       options.apiVersion ?? process.env['GOOGLE_ADS_API_VERSION'] ?? DEFAULT_GOOGLE_ADS_API_VERSION;
     this.baseUrl = `https://googleads.googleapis.com/${version}`;
@@ -180,7 +185,8 @@ export class GoogleAdsClient {
     let retries = 0;
 
     try {
-      const { result, retryCount } = await withRetry(async () => {
+      const { result, retryCount } = await withRetry(async (attempt) => {
+        retries = attempt - 1;
         await this.rateLimiter.acquire();
         return this.circuitBreaker.execute(async () => {
           const accessToken = await this.ensureAccessToken();
@@ -207,7 +213,10 @@ export class GoogleAdsClient {
 
           return response.bodyText.length > 0 ? (JSON.parse(response.bodyText) as T) : ({} as T);
         });
-      }, this.retryOptions);
+      }, path.endsWith(':mutate') &&
+        !(typeof payload === 'object' && payload !== null && 'validateOnly' in payload && payload.validateOnly === true)
+        ? { ...this.retryOptions, maxAttempts: 1 }
+        : this.retryOptions);
 
       retries = retryCount;
       await this.logCall(url, lastStatus, Date.now() - startMs, retries, null);
@@ -265,6 +274,15 @@ export class GoogleAdsClient {
     return res.resourceNames ?? [];
   }
 
+  async verifySandboxAccount(customerId: string): Promise<void> {
+    if (!this.requireTestAccount || this.verifiedSandboxAccounts.has(customerId)) return;
+    const rows = await this.searchStream(customerId, 'SELECT customer.test_account, customer.manager FROM customer LIMIT 1');
+    if (rows[0]?.customer?.testAccount !== true || rows[0]?.customer?.manager === true) {
+      throw new PermissionError('A Google Ads sandbox connection must use a test advertiser account.');
+    }
+    this.verifiedSandboxAccounts.add(customerId);
+  }
+
   async mutate(
     customerId: string,
     resourcePath: string,
@@ -272,6 +290,7 @@ export class GoogleAdsClient {
     validateOnly = false,
   ): Promise<GoogleMutateResponse> {
     const cleanId = stripGoogleCustomerId(customerId);
+    await this.verifySandboxAccount(cleanId);
     return this.executeGoogleRequest<GoogleMutateResponse>(
       'POST',
       `/customers/${cleanId}/${resourcePath}:mutate`,
@@ -288,6 +307,7 @@ export class GoogleAdsClient {
     payload: Record<string, unknown>,
   ): Promise<T> {
     const cleanId = stripGoogleCustomerId(customerId);
+    await this.verifySandboxAccount(cleanId);
     const normalizedPath = actionSuffix.startsWith('/')
       ? actionSuffix
       : `/customers/${cleanId}${actionSuffix.startsWith(':') ? actionSuffix : `/${actionSuffix}`}`;

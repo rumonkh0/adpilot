@@ -194,7 +194,8 @@ export class SearchConsoleClient {
       let retries = 0;
 
       try {
-        const { result, retryCount } = await withRetry(async () => {
+        const { result, retryCount } = await withRetry(async (attempt) => {
+        retries = attempt - 1;
           await this.rateLimiter.acquire();
           return this.circuitBreaker.execute(async () => {
             const accessToken = await this.ensureAccessToken();
@@ -211,7 +212,8 @@ export class SearchConsoleClient {
                 dimensions: ['date', 'query', 'page'],
                 rowLimit,
                 startRow,
-                dataState: 'all',
+                dataState: 'final',
+                type: 'web',
               }),
             });
             lastStatus = response.status;
@@ -249,6 +251,9 @@ export class SearchConsoleClient {
         }
 
         if (batch.length < rowLimit) break;
+        if (page === maxPages - 1) {
+          throw new PlatformValidationError('Search Console exceeded its page limit. Retry with a smaller date range.');
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         await this.apiCallLogger?.({

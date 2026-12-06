@@ -335,7 +335,7 @@ export function Ga4TrafficTab(): React.ReactElement {
               deltaPct={overview?.deltaPct?.sessions}
             />
             <KpiCard
-              label="Total Users"
+              label="User Counts Across Rows"
               loading={overviewQuery.isLoading && !overview}
               value={overview ? fmtInt(overview.totals.totalUsers) : '—'}
               subValue={overview ? `${fmtInt(overview.totals.newUsers)} new users` : undefined}
@@ -394,7 +394,7 @@ export function Ga4TrafficTab(): React.ReactElement {
           </KpiGrid>
 
           <ChartCard
-            title="Daily Sessions & Conversions"
+            title="Daily Sessions & Key Events"
             description="GA4 web traffic and conversion volume across selected date range"
             isLoading={overviewQuery.isLoading && !overview}
             isEmpty={!overview || overview.timeseries.length === 0}
@@ -434,7 +434,7 @@ export function Ga4TrafficTab(): React.ReactElement {
                     yAxisId="right"
                     type="monotone"
                     dataKey="conversions"
-                    name="Conversions"
+                    name="Key Events"
                     stroke="#10b981"
                     strokeWidth={2}
                     dot={false}
