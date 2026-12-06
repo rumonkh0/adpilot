@@ -13,6 +13,24 @@ export interface CustomerUpsertRecord {
   readonly sha256Phone: string | null;
 }
 
+export interface ScopedEntityMaps {
+  byPlatformExternalId: Map<string, string | null>;
+  byPlatformNameLower: Map<string, string | null>;
+  byCampaignExternalId?: Map<string, string | null>;
+  byCampaignNameLower?: Map<string, string | null>;
+  byExternalIdUnscoped: Map<string, string | null>;
+  byNameLowerUnscoped: Map<string, string | null>;
+}
+
+function setUniqueOrAmbiguous(map: Map<string, string | null>, key: string, id: string): void {
+  const existing = map.get(key);
+  if (existing === undefined) {
+    map.set(key, id);
+  } else if (existing !== id) {
+    map.set(key, null);
+  }
+}
+
 export interface TouchpointInsertRecord {
   readonly channel: string;
   readonly platform: Platform | null;
@@ -134,36 +152,76 @@ export class IngestionRepository {
     });
   }
 
-  async findCampaignMaps(): Promise<{
-    byExternalId: Map<string, string>;
-    byNameLower: Map<string, string>;
-  }> {
+  async findCampaignMaps(): Promise<ScopedEntityMaps> {
     const campaigns = await this.prisma.campaign.findMany({
-      select: { id: true, externalId: true, name: true },
+      select: { id: true, externalId: true, name: true, platform: true },
     });
-    const byExternalId = new Map<string, string>();
-    const byNameLower = new Map<string, string>();
+    const byPlatformExternalId = new Map<string, string | null>();
+    const byPlatformNameLower = new Map<string, string | null>();
+    const byExternalIdUnscoped = new Map<string, string | null>();
+    const byNameLowerUnscoped = new Map<string, string | null>();
+
     for (const c of campaigns) {
-      byExternalId.set(c.externalId, c.id);
-      byNameLower.set(c.name.trim().toLowerCase(), c.id);
+      const nameLower = c.name.trim().toLowerCase();
+      setUniqueOrAmbiguous(byPlatformExternalId, `${c.platform}:${c.externalId}`, c.id);
+      setUniqueOrAmbiguous(byPlatformNameLower, `${c.platform}:${nameLower}`, c.id);
+      setUniqueOrAmbiguous(byExternalIdUnscoped, c.externalId, c.id);
+      setUniqueOrAmbiguous(byNameLowerUnscoped, nameLower, c.id);
     }
-    return { byExternalId, byNameLower };
+    return {
+      byPlatformExternalId,
+      byPlatformNameLower,
+      byExternalIdUnscoped,
+      byNameLowerUnscoped,
+    };
   }
 
-  async findAdMaps(): Promise<{
-    byExternalId: Map<string, string>;
-    byNameLower: Map<string, string>;
-  }> {
+  async findAdMaps(): Promise<ScopedEntityMaps> {
     const ads = await this.prisma.ad.findMany({
-      select: { id: true, externalId: true, name: true },
+      select: {
+        id: true,
+        externalId: true,
+        name: true,
+        platform: true,
+        adGroup: { select: { campaignId: true } },
+      },
     });
-    const byExternalId = new Map<string, string>();
-    const byNameLower = new Map<string, string>();
+    const byPlatformExternalId = new Map<string, string | null>();
+    const byPlatformNameLower = new Map<string, string | null>();
+    const byCampaignExternalId = new Map<string, string | null>();
+    const byCampaignNameLower = new Map<string, string | null>();
+    const byExternalIdUnscoped = new Map<string, string | null>();
+    const byNameLowerUnscoped = new Map<string, string | null>();
+
     for (const a of ads) {
-      byExternalId.set(a.externalId, a.id);
-      byNameLower.set(a.name.trim().toLowerCase(), a.id);
+      const nameLower = a.name.trim().toLowerCase();
+      const campaignId = a.adGroup.campaignId;
+      setUniqueOrAmbiguous(byCampaignExternalId, `${campaignId}:${a.externalId}`, a.id);
+      setUniqueOrAmbiguous(byCampaignNameLower, `${campaignId}:${nameLower}`, a.id);
+      setUniqueOrAmbiguous(byPlatformExternalId, `${a.platform}:${a.externalId}`, a.id);
+      setUniqueOrAmbiguous(byPlatformNameLower, `${a.platform}:${nameLower}`, a.id);
+      setUniqueOrAmbiguous(byExternalIdUnscoped, a.externalId, a.id);
+      setUniqueOrAmbiguous(byNameLowerUnscoped, nameLower, a.id);
     }
-    return { byExternalId, byNameLower };
+    return {
+      byPlatformExternalId,
+      byPlatformNameLower,
+      byCampaignExternalId,
+      byCampaignNameLower,
+      byExternalIdUnscoped,
+      byNameLowerUnscoped,
+    };
+  }
+
+  async findExchangeRates(): Promise<
+    Array<{ fromCurrency: string; toCurrency: string; rateMicros: bigint }>
+  > {
+    if (typeof this.prisma.exchangeRate?.findMany !== 'function') {
+      return [];
+    }
+    return this.prisma.exchangeRate.findMany({
+      select: { fromCurrency: true, toCurrency: true, rateMicros: true },
+    });
   }
 
   async bulkUpsertOrdersWithTouchpoints(

@@ -46,11 +46,26 @@ export interface MetricScopeFilter {
 export class AnalyticsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async hasNonDemoAccounts(filter: MetricScopeFilter): Promise<boolean> {
+    if (filter.accountId || typeof this.prisma.adAccount?.count !== 'function') {
+      return false;
+    }
+    const count = await this.prisma.adAccount.count({
+      where: {
+        ...(filter.platform ? { platform: filter.platform } : {}),
+        connection: { mode: { in: ['LIVE', 'SANDBOX'] } },
+      },
+    });
+    return count > 0;
+  }
+
   async findAccounts(filter: MetricScopeFilter): Promise<AdAccount[]> {
+    const excludeDemo = await this.hasNonDemoAccounts(filter);
     return this.prisma.adAccount.findMany({
       where: {
         ...(filter.platform ? { platform: filter.platform } : {}),
         ...(filter.accountId ? { id: filter.accountId } : {}),
+        ...(excludeDemo ? { connection: { mode: { in: ['LIVE', 'SANDBOX'] } } } : {}),
         ...(filter.campaignId || filter.adGroupId ? {
           campaigns: {
             some: {
@@ -69,12 +84,16 @@ export class AnalyticsRepository {
     entityType?: EntityType,
     entityId?: string,
   ): Promise<Prisma.MetricDailyWhereInput> {
+    const excludeDemo = await this.hasNonDemoAccounts(filter);
     const where: Prisma.MetricDailyWhereInput = {
       platform: filter.platform,
       accountId: filter.accountId,
       campaignId: filter.campaignId,
       entityType: entityType ?? (filter.adGroupId ? PrismaEntityType.AD_GROUP : undefined),
       entityId,
+      ...(excludeDemo
+        ? { account: { connection: { mode: { in: ['LIVE', 'SANDBOX'] } } } }
+        : {}),
     };
     if (!filter.adGroupId) return where;
 
@@ -175,11 +194,13 @@ export class AnalyticsRepository {
     status?: EntityStatus,
     q?: string,
   ): Promise<Array<Campaign & { account: AdAccount }>> {
+    const excludeDemo = await this.hasNonDemoAccounts(filter);
     return this.prisma.campaign.findMany({
       where: {
         ...(filter.platform ? { platform: filter.platform } : {}),
         ...(filter.accountId ? { accountId: filter.accountId } : {}),
         ...(filter.campaignId ? { id: filter.campaignId } : {}),
+        ...(excludeDemo ? { account: { connection: { mode: { in: ['LIVE', 'SANDBOX'] } } } } : {}),
         ...(status ? { status: status as PrismaEntityStatus } : {}),
         ...(q ? { name: { contains: q, mode: 'insensitive' } } : {}),
       },

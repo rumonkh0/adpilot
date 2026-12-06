@@ -41,6 +41,8 @@ export interface PaidKeywordOverlapInfo {
   readonly campaignNames: string[];
   readonly accountId: string;
   readonly campaignId: string;
+  readonly keywordId: string;
+  readonly currency: string;
   readonly costMicros: bigint;
 }
 
@@ -185,13 +187,42 @@ export class Phase2AnalyticsRepository {
   async findActivePaidKeywordsWithSpend(
     from: string,
     to: string,
+    accountId?: string,
   ): Promise<Map<string, PaidKeywordOverlapInfo>> {
+    let excludeDemo = false;
+    if (!accountId && typeof this.prisma.adAccount?.count === 'function') {
+      const nonDemoCount = await this.prisma.adAccount.count({
+        where: {
+          platform: 'GOOGLE',
+          connection: { mode: { in: ['LIVE', 'SANDBOX'] } },
+        },
+      });
+      excludeDemo = nonDemoCount > 0;
+    }
+
     const keywords = await this.prisma.keyword.findMany({
-      where: { status: 'ACTIVE' },
+      where: {
+        status: 'ACTIVE',
+        adGroup: {
+          campaign: {
+            ...(accountId ? { accountId } : {}),
+            ...(excludeDemo
+              ? { account: { connection: { mode: { in: ['LIVE', 'SANDBOX'] } } } }
+              : {}),
+          },
+        },
+      },
       include: {
         adGroup: {
           include: {
-            campaign: { select: { id: true, name: true, accountId: true } },
+            campaign: {
+              select: {
+                id: true,
+                name: true,
+                accountId: true,
+                account: { select: { currency: true } },
+              },
+            },
           },
         },
       },
@@ -219,27 +250,46 @@ export class Phase2AnalyticsRepository {
       costByKwId.set(m.entityId, m._sum.costMicros ?? 0n);
     }
 
+    const bestCostByText = new Map<string, bigint>();
     const byText = new Map<string, PaidKeywordOverlapInfo>();
     for (const kw of keywords) {
-      const normalized = kw.text.trim().toLowerCase();
       const kwCost = costByKwId.get(kw.id) ?? 0n;
+      if (kwCost <= 0n) continue;
+
+      const normalized = kw.text.trim().toLowerCase();
       const cmp = kw.adGroup.campaign;
+      const kwCurrency = cmp.account.currency;
       const existing = byText.get(normalized);
       if (existing) {
         const names = existing.campaignNames.includes(cmp.name)
           ? existing.campaignNames
           : [...existing.campaignNames, cmp.name];
+        const prevBest = bestCostByText.get(normalized) ?? 0n;
+        const isNewBest = kwCost > prevBest;
+        if (isNewBest) {
+          bestCostByText.set(normalized, kwCost);
+        }
+        const sameCurrency = existing.currency === kwCurrency;
         byText.set(normalized, {
           campaignNames: names,
-          accountId: existing.accountId,
-          campaignId: existing.campaignId,
-          costMicros: existing.costMicros + kwCost,
+          accountId: isNewBest ? cmp.accountId : existing.accountId,
+          campaignId: isNewBest ? cmp.id : existing.campaignId,
+          keywordId: isNewBest ? kw.id : existing.keywordId,
+          currency: isNewBest ? kwCurrency : existing.currency,
+          costMicros: sameCurrency
+            ? existing.costMicros + kwCost
+            : isNewBest
+              ? kwCost
+              : existing.costMicros,
         });
       } else {
+        bestCostByText.set(normalized, kwCost);
         byText.set(normalized, {
           campaignNames: [cmp.name],
           accountId: cmp.accountId,
           campaignId: cmp.id,
+          keywordId: kw.id,
+          currency: kwCurrency,
           costMicros: kwCost,
         });
       }

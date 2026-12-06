@@ -473,25 +473,32 @@ export class AnalyticsService {
     const reportingTimezone = this.resolveReportingTimezone(accounts);
     const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
 
-    const [currentRows, prevRows, campaigns, alerts, rangeOrders] = await Promise.all([
-      this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
+    const overviewGrain: EntityType = query.adGroupId ? 'AD_GROUP' : 'CAMPAIGN';
+    const [currentRows, prevRows, campaigns, scopedAds, alerts, rangeOrders] = await Promise.all([
+      this.repo.findMetricDailyRows({ filter: query, entityType: overviewGrain, from, to }),
       query.compareTo === 'previous'
         ? this.repo.findMetricDailyRows({
             filter: query,
-            entityType: 'CAMPAIGN',
+            entityType: overviewGrain,
             from: prevFrom,
             to: prevTo,
           })
         : Promise.resolve([]),
       this.repo.findCampaigns(query),
+      query.adGroupId ? this.repo.findAds(query) : Promise.resolve([]),
       this.repo.countOpenAlerts(),
       this.repo.findOrdersWithTouchpoints(startUtc, endUtc),
     ]);
 
     const scopedCampaignIds = new Set(campaigns.map((campaign) => campaign.id));
-    const orders = query.platform || query.accountId || query.campaignId
+    const scopedAdIds = new Set(scopedAds.map((ad) => ad.id));
+    const hasEntityScope = Boolean(
+      query.platform || query.accountId || query.campaignId || query.adGroupId,
+    );
+    const orders = hasEntityScope
       ? rangeOrders.filter((order) => order.touchpoints.some((touch) =>
           (!query.platform || touch.platform === query.platform) &&
+          (!query.adGroupId || (touch.adId !== null && scopedAdIds.has(touch.adId))) &&
           (!(query.accountId || query.campaignId) || (touch.campaignId !== null && scopedCampaignIds.has(touch.campaignId))),
         ))
       : rangeOrders;
@@ -1962,13 +1969,39 @@ export class AnalyticsService {
     const reportingTimezone = this.resolveReportingTimezone(accounts);
     const { startUtc, endUtc } = getUtcBoundsForLocalDateRange(from, to, reportingTimezone);
 
-    const [orders, campaignRows] = await Promise.all([
+    const [orders, campaignRows, scopedCampaigns, scopedAds] = await Promise.all([
       this.repo.findOrdersWithTouchpoints(startUtc, endUtc),
-      this.repo.findMetricDailyRows({ filter: query, entityType: 'CAMPAIGN', from, to }),
+      this.repo.findMetricDailyRows({
+        filter: query,
+        entityType: query.adGroupId ? 'AD_GROUP' : 'CAMPAIGN',
+        from,
+        to,
+      }),
+      query.accountId || query.campaignId || query.adGroupId
+        ? this.repo.findCampaigns(query)
+        : Promise.resolve([]),
+      query.adGroupId ? this.repo.findAds(query) : Promise.resolve([]),
     ]);
 
+    const scopedCampaignIds = new Set(scopedCampaigns.map((c) => c.id));
+    const scopedAdIds = new Set(scopedAds.map((a) => a.id));
+    const hasTouchScope = Boolean(
+      query.platform || query.accountId || query.campaignId || query.adGroupId,
+    );
+    const isScopedTouchpoint = (tp: (typeof orders)[number]['touchpoints'][number]): boolean => {
+      if (!hasTouchScope) return true;
+      if (query.platform && tp.platform !== query.platform) return false;
+      if (query.adGroupId && (!tp.adId || !scopedAdIds.has(tp.adId))) return false;
+      if (query.accountId || query.campaignId) {
+        if (!tp.campaignId || !scopedCampaignIds.has(tp.campaignId)) return false;
+      }
+      return true;
+    };
+
     const recognizedOrders = orders.filter(
-      (o) => o.status === 'COMPLETED' || o.status === 'PROCESSING',
+      (o) =>
+        (o.status === 'COMPLETED' || o.status === 'PROCESSING') &&
+        (!hasTouchScope || o.touchpoints.some(isScopedTouchpoint)),
     );
     const orderCurrencies = Array.from(new Set(recognizedOrders.map((o) => o.currency)));
     const { currency, toWorkspace } = await this.resolveCurrencyAndFx(
@@ -2035,6 +2068,7 @@ export class AnalyticsService {
 
       for (let i = 0; i < tps.length; i += 1) {
         const tp = tps[i]!;
+        if (!isScopedTouchpoint(tp)) continue;
         const w = weights[i] ?? 0;
         if (w <= 0) continue;
 

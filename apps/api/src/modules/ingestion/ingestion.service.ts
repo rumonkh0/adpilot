@@ -25,7 +25,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Product, WebsiteLead } from '@prisma/client';
 import { APP_ENV_CONFIG, AppEnvConfig } from '../../common/config/env.config';
 import { normalizeAndHashEmail, normalizeAndHashPhone } from '../../common/crypto/pii-hash';
-import { NotFoundError } from '../../common/errors/adpilot.error';
+import { CurrencyMismatchError, NotFoundError } from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
 import { computeGrossProfitMicros } from '../analytics/analytics.math';
 import { AuditService } from '../audit/audit.service';
@@ -33,6 +33,7 @@ import { PlatformOpsService } from '../platform-ops/platform-ops.service';
 import {
   CustomerUpsertRecord,
   IngestionRepository,
+  ScopedEntityMaps,
   OrderItemInsertRecord,
   OrderUpsertRecord,
   TouchpointInsertRecord,
@@ -116,21 +117,81 @@ export class IngestionService {
     return this.envConfig.MODE.toUpperCase() as DbMode;
   }
 
-  private resolveEntityId(
-    maps: { byExternalId: Map<string, string>; byNameLower: Map<string, string> },
+  private resolveCampaignId(
+    maps: ScopedEntityMaps,
+    platform: Platform | null | undefined,
     externalId?: string | null,
     fallbackName?: string | null,
   ): string | null {
-    if (externalId) {
-      const byExt = maps.byExternalId.get(externalId);
-      if (byExt) return byExt;
+    const ext = externalId?.trim();
+    if (ext) {
+      if (platform) {
+        const hit = maps.byPlatformExternalId.get(`${platform}:${ext}`);
+        if (hit !== undefined) return hit;
+      } else {
+        const hit = maps.byExternalIdUnscoped.get(ext);
+        if (hit !== undefined) return hit;
+      }
     }
-    if (fallbackName) {
-      const normalized = fallbackName.trim().toLowerCase();
-      const byExtFallback = maps.byExternalId.get(fallbackName.trim());
-      if (byExtFallback) return byExtFallback;
-      const byName = maps.byNameLower.get(normalized);
-      if (byName) return byName;
+    const name = fallbackName?.trim();
+    if (name) {
+      const nameLower = name.toLowerCase();
+      if (platform) {
+        const byExt = maps.byPlatformExternalId.get(`${platform}:${name}`);
+        if (byExt !== undefined) return byExt;
+        const byName = maps.byPlatformNameLower.get(`${platform}:${nameLower}`);
+        if (byName !== undefined) return byName;
+      } else {
+        const byExt = maps.byExternalIdUnscoped.get(name);
+        if (byExt !== undefined) return byExt;
+        const byName = maps.byNameLowerUnscoped.get(nameLower);
+        if (byName !== undefined) return byName;
+      }
+    }
+    return null;
+  }
+
+  private resolveAdId(
+    maps: ScopedEntityMaps,
+    platform: Platform | null | undefined,
+    campaignId: string | null,
+    externalId?: string | null,
+    fallbackName?: string | null,
+  ): string | null {
+    const ext = externalId?.trim();
+    if (ext) {
+      if (campaignId && maps.byCampaignExternalId) {
+        const hit = maps.byCampaignExternalId.get(`${campaignId}:${ext}`);
+        if (hit !== undefined) return hit;
+      }
+      if (platform) {
+        const hit = maps.byPlatformExternalId.get(`${platform}:${ext}`);
+        if (hit !== undefined) return hit;
+      } else if (!campaignId) {
+        const hit = maps.byExternalIdUnscoped.get(ext);
+        if (hit !== undefined) return hit;
+      }
+    }
+    const name = fallbackName?.trim();
+    if (name) {
+      const nameLower = name.toLowerCase();
+      if (campaignId && maps.byCampaignExternalId && maps.byCampaignNameLower) {
+        const byExt = maps.byCampaignExternalId.get(`${campaignId}:${name}`);
+        if (byExt !== undefined) return byExt;
+        const byName = maps.byCampaignNameLower.get(`${campaignId}:${nameLower}`);
+        if (byName !== undefined) return byName;
+      }
+      if (platform) {
+        const byExt = maps.byPlatformExternalId.get(`${platform}:${name}`);
+        if (byExt !== undefined) return byExt;
+        const byName = maps.byPlatformNameLower.get(`${platform}:${nameLower}`);
+        if (byName !== undefined) return byName;
+      } else if (!campaignId) {
+        const byExt = maps.byExternalIdUnscoped.get(name);
+        if (byExt !== undefined) return byExt;
+        const byName = maps.byNameLowerUnscoped.get(nameLower);
+        if (byName !== undefined) return byName;
+      }
     }
     return null;
   }
@@ -251,8 +312,34 @@ export class IngestionService {
         body.orders.flatMap((o) => (o.items ?? []).map((li) => li.sku)),
       ),
     );
-    const products = await this.repo.findProductsBySkus(skus);
+    const [products, exchangeRates] = await Promise.all([
+      this.repo.findProductsBySkus(skus),
+      this.repo.findExchangeRates(),
+    ]);
     const productBySku = new Map(products.map((p) => [p.sku, p]));
+    const rateMap = new Map<string, bigint>();
+    for (const r of exchangeRates) {
+      rateMap.set(`${r.fromCurrency}->${r.toCurrency}`, r.rateMicros);
+    }
+    const convertCogsToOrderCurrency = (
+      unitCogsMicros: bigint,
+      productCurrency: string,
+      orderCurrency: string,
+    ): bigint => {
+      if (productCurrency === orderCurrency) return unitCogsMicros;
+      const direct = rateMap.get(`${productCurrency}->${orderCurrency}`);
+      if (direct && direct > 0n) {
+        return (unitCogsMicros * direct) / 1_000_000n;
+      }
+      const reverse = rateMap.get(`${orderCurrency}->${productCurrency}`);
+      if (reverse && reverse > 0n) {
+        return (unitCogsMicros * 1_000_000n) / reverse;
+      }
+      throw new CurrencyMismatchError(
+        `Cannot convert product COGS from ${productCurrency} to order currency ${orderCurrency} without an exchange rate.`,
+        { productCurrency, orderCurrency },
+      );
+    };
     const defaultCogsPctBigInt = BigInt(Math.round(this.envConfig.DEFAULT_COGS_PCT));
 
     const customerMap = new Map<string, CustomerUpsertRecord>();
@@ -344,7 +431,11 @@ export class IngestionService {
         if (li.unitCogsMicros !== undefined) {
           unitCogsMicros = parseMicros(li.unitCogsMicros);
         } else if (product) {
-          unitCogsMicros = product.unitCogsMicros;
+          unitCogsMicros = convertCogsToOrderCurrency(
+            product.unitCogsMicros,
+            product.currency,
+            item.currency,
+          );
         } else {
           unitCogsMicros = (unitPriceMicros * defaultCogsPctBigInt) / 100n;
           lineEstimatedCogs = true;
@@ -484,28 +575,49 @@ export class IngestionService {
     item: IngestOrderItem,
     orderedAtDate: Date,
     inferredSignal: { channel: string; platform: Platform | null },
-    campaignMaps: { byExternalId: Map<string, string>; byNameLower: Map<string, string> },
-    adMaps: { byExternalId: Map<string, string>; byNameLower: Map<string, string> },
+    campaignMaps: ScopedEntityMaps,
+    adMaps: ScopedEntityMaps,
   ): TouchpointInsertRecord[] {
     if (item.touchpoints && item.touchpoints.length > 0) {
-      return item.touchpoints.map((tp, idx) => ({
-        channel: tp.channel,
-        platform: tp.platform ?? null,
-        campaignId: this.resolveEntityId(campaignMaps, tp.campaignExternalId ?? null, item.utmCampaign),
-        adId: this.resolveEntityId(adMaps, tp.adExternalId ?? null, item.utmContent ?? null),
-        touchType: tp.touchType,
-        touchedAt: new Date(tp.touchedAt),
-        position: idx,
-      }));
+      return item.touchpoints.map((tp, idx) => {
+        const tpPlatform = tp.platform ?? null;
+        const campaignId = this.resolveCampaignId(
+          campaignMaps,
+          tpPlatform,
+          tp.campaignExternalId ?? null,
+          item.utmCampaign,
+        );
+        return {
+          channel: tp.channel,
+          platform: tpPlatform,
+          campaignId,
+          adId: this.resolveAdId(adMaps, tpPlatform, campaignId, tp.adExternalId ?? null, item.utmContent ?? null),
+          touchType: tp.touchType,
+          touchedAt: new Date(tp.touchedAt),
+          position: idx,
+        };
+      });
     }
 
     if (item.gclid || item.fbclid || item.utmSource) {
+      const campaignId = this.resolveCampaignId(
+        campaignMaps,
+        inferredSignal.platform,
+        null,
+        item.utmCampaign,
+      );
       return [
         {
           channel: inferredSignal.channel,
           platform: inferredSignal.platform,
-          campaignId: this.resolveEntityId(campaignMaps, null, item.utmCampaign),
-          adId: this.resolveEntityId(adMaps, null, item.utmContent ?? null),
+          campaignId,
+          adId: this.resolveAdId(
+            adMaps,
+            inferredSignal.platform,
+            campaignId,
+            null,
+            item.utmContent ?? null,
+          ),
           touchType: 'CLICK',
           touchedAt: orderedAtDate,
           position: 0,
@@ -536,8 +648,10 @@ export class IngestionService {
         source: item.source,
       });
 
-      const campaignId = this.resolveEntityId(
+      const leadPlatform = item.platform !== undefined ? item.platform : inferred.platform;
+      const campaignId = this.resolveCampaignId(
         campaignMaps,
+        leadPlatform,
         item.campaignExternalId,
         item.utmCampaign,
       );

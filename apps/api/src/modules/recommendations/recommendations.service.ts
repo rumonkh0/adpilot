@@ -255,12 +255,16 @@ export class RecommendationsService {
         paidOverlapOnly: true,
         limit: 20,
       });
-      const paidInfoMap = await this.phase2Repo.findActivePaidKeywordsWithSpend(from, to);
+      const paidInfoMap = await this.phase2Repo.findActivePaidKeywordsWithSpend(
+        from,
+        to,
+        query.accountId,
+      );
 
       for (const row of seoRes.data) {
         if (row.opportunityTag !== 'CANNIBALIZATION_RISK') continue;
         const paidInfo = paidInfoMap.get(row.query);
-        if (!paidInfo) continue;
+        if (!paidInfo || paidInfo.costMicros <= 0n) continue;
         if (query.accountId && paidInfo.accountId !== query.accountId) continue;
 
         items.push({
@@ -283,6 +287,7 @@ export class RecommendationsService {
           suggestedDraftKind: 'STATUS_CHANGE',
           suggestedPayload: {
             campaignId: paidInfo.campaignId,
+            keywordId: paidInfo.keywordId,
             keywordText: row.query,
             status: 'PAUSED',
             reason: `AI Recommendation: organic rank #${row.avgPosition} cannibalization test`,
