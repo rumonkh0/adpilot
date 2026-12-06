@@ -2,7 +2,7 @@ export interface GoogleAdsCredentials {
   readonly clientId: string;
   readonly clientSecret: string;
   readonly refreshToken: string;
-  readonly developerToken: string;
+  readonly developerToken?: string;
   readonly customerId: string;
   readonly loginCustomerId?: string;
 }
@@ -126,7 +126,7 @@ export interface GoogleGaqlRow {
     readonly costMicros?: string;
     readonly conversions?: number | string;
     readonly conversionsValue?: number | string;
-    readonly averageCpc?: string;
+    readonly averageCpc?: number | string;
     readonly searchImpressionShare?: number;
     readonly searchBudgetLostImpressionShare?: number;
     readonly searchRankLostImpressionShare?: number;

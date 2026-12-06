@@ -192,9 +192,11 @@ export class GoogleAdsClient {
           const accessToken = await this.ensureAccessToken();
           const headers: Record<string, string> = {
             authorization: `Bearer ${accessToken}`,
-            'developer-token': this.credentials.developerToken,
             'content-type': 'application/json',
           };
+          if (this.credentials.developerToken) {
+            headers['developer-token'] = this.credentials.developerToken;
+          }
           if (this.credentials.loginCustomerId) {
             headers['login-customer-id'] = stripGoogleCustomerId(this.credentials.loginCustomerId);
           }

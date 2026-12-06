@@ -14,7 +14,11 @@ export const GoogleCredentialsInputSchema = z
     clientId: z.string().min(1),
     clientSecret: z.string().min(1),
     refreshToken: z.string().min(1),
-    developerToken: z.string().min(1),
+    developerToken: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : undefined)),
     customerId: z.string().min(1),
     loginCustomerId: z.string().min(1).optional(),
   })

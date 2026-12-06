@@ -117,7 +117,6 @@ export class ConnectionsService {
         this.envConfig.GOOGLE_ADS_CLIENT_ID &&
           this.envConfig.GOOGLE_ADS_CLIENT_SECRET &&
           this.envConfig.GOOGLE_ADS_REFRESH_TOKEN &&
-          this.envConfig.GOOGLE_ADS_DEVELOPER_TOKEN &&
           this.envConfig.GOOGLE_ADS_CUSTOMER_ID,
       );
     }
@@ -364,12 +363,20 @@ export class ConnectionsService {
       }
 
       const scopes = extractScopes(conn.grantedScopes) ?? [];
-      const requiredScopes =
-        conn.platform === 'GOOGLE'
-          ? ['https://www.googleapis.com/auth/adwords']
-          : ['ads_read', 'ads_management'];
-      const missingScopes =
-        conn.lastCheckedAt !== null ? requiredScopes.filter((s) => !scopes.includes(s)) : [];
+      let missingScopes: string[] = [];
+      if (conn.lastCheckedAt !== null) {
+        if (conn.platform === 'GOOGLE') {
+          if (!scopes.includes('https://www.googleapis.com/auth/adwords')) {
+            missingScopes = ['https://www.googleapis.com/auth/adwords'];
+          }
+        } else {
+          const hasMetaReporting =
+            scopes.includes('ads_read') || scopes.includes('ads_management');
+          if (!hasMetaReporting) {
+            missingScopes = ['ads_read'];
+          }
+        }
+      }
 
       const hasCreds = Boolean(conn.encryptedCredentials) || this.hasEnvCredentials(conn.platform);
       const tokenOk = hasCreds && conn.status !== 'EXPIRED';

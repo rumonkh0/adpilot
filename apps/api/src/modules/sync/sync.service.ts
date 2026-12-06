@@ -9,7 +9,7 @@ import {
   SyncRunsQuery,
   SyncRunsResponse,
 } from '@adpilot/shared';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Connection, SyncCursor, SyncRun } from '@prisma/client';
 import { AdapterFactory } from '../../adapters/adapter.factory';
 import {
@@ -62,6 +62,8 @@ function mapSyncCursor(cursor: SyncCursor): SyncCursorItem {
 
 @Injectable()
 export class SyncService {
+  private readonly logger = new Logger(SyncService.name);
+
   constructor(
     private readonly syncRepo: SyncRepository,
     private readonly adapterFactory: AdapterFactory,
@@ -142,10 +144,24 @@ export class SyncService {
     }
 
     const runIds: string[] = [];
+    let firstError: unknown;
 
     for (const job of jobs) {
-      const runId = await this.executeSingleJob(connection, job, request.from, request.to);
-      runIds.push(runId);
+      try {
+        const runId = await this.executeSingleJob(connection, job, request.from, request.to);
+        runIds.push(runId);
+      } catch (err) {
+        if (firstError === undefined) {
+          firstError = err;
+        }
+        this.logger.warn(
+          `Sync job ${job} failed for connection ${connection.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    if (firstError !== undefined) {
+      throw firstError;
     }
 
     return { runIds };
@@ -240,15 +256,28 @@ export class SyncService {
               }
             } else if (job === 'BREAKDOWNS') {
               const breakdownTypes = getSupportedBreakdownTypes(connection.platform);
+              let firstBreakdownError: unknown;
               for (const breakdownType of breakdownTypes) {
-                const rows = await adapter.fetchBreakdown({
-                  accountExternalId: acc.externalId,
-                  from: chunk.from,
-                  to: chunk.to,
-                  breakdownType,
-                });
-                maps = await ensureMetricStructure(acc, maps, rows);
-                totalRowsUpserted += await this.syncRepo.bulkUpsertMetricsBreakdown(maps, rows);
+                try {
+                  const rows = await adapter.fetchBreakdown({
+                    accountExternalId: acc.externalId,
+                    from: chunk.from,
+                    to: chunk.to,
+                    breakdownType,
+                  });
+                  maps = await ensureMetricStructure(acc, maps, rows);
+                  totalRowsUpserted += await this.syncRepo.bulkUpsertMetricsBreakdown(maps, rows);
+                } catch (err) {
+                  if (firstBreakdownError === undefined) {
+                    firstBreakdownError = err;
+                  }
+                  this.logger.warn(
+                    `Breakdown ${breakdownType} failed for account ${acc.externalId}: ${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
+              }
+              if (firstBreakdownError !== undefined) {
+                throw firstBreakdownError;
               }
             } else if (job === 'SEARCH_TERMS') {
               const searchTerms = await adapter.fetchSearchTerms({

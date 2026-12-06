@@ -231,6 +231,20 @@ export function normalizeGoogleAdAndCreative(
   return { ad, creative };
 }
 
+function parseAverageCpcMicros(value?: number | string): bigint | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? BigInt(Math.round(value)) : null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (/^-?\d+$/.test(trimmed)) {
+    return parseMicros(trimmed);
+  }
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? BigInt(Math.round(parsed)) : null;
+}
+
 export function normalizeGoogleKeyword(row: GoogleGaqlRow): KeywordDomain | null {
   const agId = row.adGroup?.id;
   const crit = row.adGroupCriterion;
@@ -246,7 +260,7 @@ export function normalizeGoogleKeyword(row: GoogleGaqlRow): KeywordDomain | null
     expectedCtr: mapQualityRating(crit.qualityInfo?.searchPredictedCtr),
     adRelevance: mapQualityRating(crit.qualityInfo?.creativeQualityScore),
     landingPageExperience: mapQualityRating(crit.qualityInfo?.postClickQualityScore),
-    avgCpcMicros: row.metrics?.averageCpc ? parseMicros(row.metrics.averageCpc) : null,
+    avgCpcMicros: parseAverageCpcMicros(row.metrics?.averageCpc),
   };
 }
 

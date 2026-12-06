@@ -341,7 +341,7 @@ export class MetaAdapter implements PlatformAdapter {
       }),
       this.client.paginateAll<MetaAdRaw>(`/${actId}/ads`, {
         fields:
-          'id,adset_id,name,status,effective_status,quality_ranking,engagement_rate_ranking,conversion_rate_ranking,issues_info,creative{id,name,title,body,call_to_action_type,link_url,image_url,thumbnail_url,video_id,object_type}',
+          'id,adset_id,name,status,effective_status,issues_info,creative{id,name,title,body,call_to_action_type,link_url,image_url,thumbnail_url,video_id,object_type}',
         limit: '200',
       }),
     ]);
@@ -489,19 +489,27 @@ export class MetaAdapter implements PlatformAdapter {
 
   async fetchQuality(q: QualityQuery): Promise<QualityRow[]> {
     const actId = ensureMetaActPrefix(q.accountExternalId);
-    const adsRaw = await this.client.paginateAll<MetaAdRaw>(`/${actId}/ads`, {
-      fields: 'id,quality_ranking,engagement_rate_ranking,conversion_rate_ranking',
-      limit: '200',
+    const rowsRaw = await this.client.fetchInsightsAsync(actId, {
+      level: 'ad',
+      date_preset: 'last_30d',
+      fields: 'ad_id,quality_ranking,engagement_rate_ranking,conversion_rate_ranking',
     });
 
-    return adsRaw.map((ad) => ({
-      entityType: 'AD',
-      entityExternalId: ad.id,
-      platform: 'META',
-      qualityRanking: ad.quality_ranking ?? null,
-      engagementRanking: ad.engagement_rate_ranking ?? null,
-      conversionRanking: ad.conversion_rate_ranking ?? null,
-    }));
+    const results: QualityRow[] = [];
+    const seenAdIds = new Set<string>();
+    for (const row of rowsRaw) {
+      if (!row.ad_id || seenAdIds.has(row.ad_id)) continue;
+      seenAdIds.add(row.ad_id);
+      results.push({
+        entityType: 'AD',
+        entityExternalId: row.ad_id,
+        platform: 'META',
+        qualityRanking: row.quality_ranking ?? null,
+        engagementRanking: row.engagement_rate_ranking ?? null,
+        conversionRanking: row.conversion_rate_ranking ?? null,
+      });
+    }
+    return results;
   }
 
   async validateDraft(draft: DraftPayload): Promise<ValidationResult> {
@@ -1763,17 +1771,42 @@ export class MetaAdapter implements PlatformAdapter {
 
   async listProductCatalogs(accountExternalId: string): Promise<ProductCatalogDomain[]> {
     const actId = ensureMetaActPrefix(accountExternalId);
-    const rows = await this.client.paginateAll<{
+    const accountInfo = await this.client.requestJson<{ business?: { id?: string } }>(
+      'GET',
+      `/${actId}`,
+      { fields: 'business' },
+    );
+    const businessId = accountInfo.business?.id;
+    if (!businessId) {
+      return [];
+    }
+
+    type MetaCatalogRaw = {
       id: string;
       name?: string;
       product_count?: number;
       product_sets?: { data?: Array<Record<string, unknown>> };
-    }>(`/${actId}/product_catalogs`, {
-      fields: 'id,name,product_count,product_sets{id,name,product_count}',
-      limit: '100',
-    });
+    };
+    const fields = 'id,name,product_count,product_sets{id,name,product_count}';
+    const [owned, shared] = await Promise.all([
+      this.client.paginateAll<MetaCatalogRaw>(`/${businessId}/owned_product_catalogs`, {
+        fields,
+        limit: '100',
+      }),
+      this.client.paginateAll<MetaCatalogRaw>(`/${businessId}/client_product_catalogs`, {
+        fields,
+        limit: '100',
+      }),
+    ]);
 
-    return rows.map((r) => ({
+    const byId = new Map<string, MetaCatalogRaw>();
+    for (const row of [...owned, ...shared]) {
+      if (!byId.has(row.id)) {
+        byId.set(row.id, row);
+      }
+    }
+
+    return Array.from(byId.values()).map((r) => ({
       accountExternalId: actId,
       platform: 'META',
       externalId: r.id,

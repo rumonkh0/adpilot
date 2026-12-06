@@ -100,7 +100,7 @@ export function ConnectionCredentialsDialog({
           clientId: gClientId.trim(),
           clientSecret: gClientSecret.trim(),
           refreshToken: gRefreshToken.trim(),
-          developerToken: gDeveloperToken.trim(),
+          ...(gDeveloperToken.trim() ? { developerToken: gDeveloperToken.trim() } : {}),
           customerId: gCustomerId.trim(),
           ...(gLoginCustomerId.trim() ? { loginCustomerId: gLoginCustomerId.trim() } : {}),
         });
@@ -253,7 +253,7 @@ export function ConnectionCredentialsDialog({
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="g-dtok">Developer Token</Label>
+                <Label htmlFor="g-dtok">Developer Token (Optional)</Label>
                 <Input
                   id="g-dtok"
                   type="password"

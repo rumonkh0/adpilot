@@ -734,13 +734,15 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
 
     it('normalizes structure, minor-unit budgets, async insights polling, decimal spend -> BigInt micros, and video funnel', async () => {
       let pollCount = 0;
+      let lastInsightsBody: Record<string, unknown> = {};
       const fakeHttp: PlatformHttpClient = {
         async request(req) {
           if (req.method === 'POST' && req.url.includes('/insights')) {
+            lastInsightsBody = parseJsonBody(req.body);
             return jsonResp({ report_run_id: 'run_555' });
           }
           if (req.url.includes('/run_555/insights')) {
-            const isPlacement = req.url.includes('placement') || pollCount > 2;
+            const isPlacement = Boolean(lastInsightsBody['breakdowns']);
             return jsonResp(
               isPlacement
                 ? metaFixtures.placementBreakdownRows
@@ -777,7 +779,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(structure.adGroups[0]?.dailyBudgetMicros).toBe(45_000_000n);
       expect(structure.adGroups[0]?.learningStatus).toBe('ACTIVE');
       expect(structure.creatives[0]?.type).toBe('VIDEO');
-      expect(structure.ads[0]?.qualityRanking).toBe('BELOW_AVERAGE_20');
+      expect(structure.ads[0]?.qualityRanking).toBeNull();
 
       const metrics = await adapter.fetchMetrics({
         accountExternalId: 'act_9876543210',
@@ -795,6 +797,9 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(metrics[0]?.videoViews3s).toBe(7400);
       expect(metrics[0]?.thruPlays).toBe(2800);
       expect(metrics[0]?.videoP100).toBe(1200);
+
+      const quality = await adapter.fetchQuality({ accountExternalId: 'act_9876543210' });
+      expect(quality[0]?.qualityRanking).toBe('BELOW_AVERAGE_20');
 
       // Google-only features throw NotSupportedError
       await expect(adapter.fetchSearchTerms()).rejects.toThrow(NotSupportedError);
@@ -982,10 +987,16 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
               ],
             });
           }
-          if (req.method === 'GET' && req.url.includes('/product_catalogs')) {
+          if (req.method === 'GET' && req.url.includes('fields=business')) {
+            return jsonResp({ business: { id: 'biz_1' } });
+          }
+          if (req.method === 'GET' && req.url.includes('/owned_product_catalogs')) {
             return jsonResp({
               data: [{ id: 'cat_1', name: 'Main Store Catalog', product_count: 420 }],
             });
+          }
+          if (req.method === 'GET' && req.url.includes('/client_product_catalogs')) {
+            return jsonResp({ data: [] });
           }
           if (req.method === 'POST' && req.url.includes('/ad_studies')) {
             return jsonResp({ id: 'study_1' });
@@ -1265,18 +1276,19 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
             }
             const gaql = String(parseJsonBody(req.body)['query'] ?? '');
             if (gaql.includes('country_criterion_id')) {
+              expect(gaql).toContain("geographic_view.location_type = 'AREA_OF_INTEREST'");
               return jsonResp([
                 {
                   results: [
                     {
                       campaign: { id: '9001' },
-                      geographicView: { countryCriterionId: '2050', locationType: 'LOCATION_OF_INTEREST' },
+                      geographicView: { countryCriterionId: '2050', locationType: 'AREA_OF_INTEREST' },
                       segments: { date: '2026-11-28' },
                       metrics: { impressions: '500', clicks: '25', costMicros: '5000000', conversions: 1, conversionsValue: '20' },
                     },
                     {
                       campaign: { id: '9001' },
-                      geographicView: { countryCriterionId: '2050', locationType: 'LOCATION_OF_INTEREST' },
+                      geographicView: { countryCriterionId: '2050', locationType: 'AREA_OF_INTEREST' },
                       segments: { date: '2026-11-28' },
                       metrics: { impressions: '300', clicks: '15', costMicros: '3000000', conversions: 1, conversionsValue: '10' },
                     },

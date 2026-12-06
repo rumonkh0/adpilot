@@ -345,9 +345,9 @@ export class GoogleAdapter implements PlatformAdapter {
 
     let gaql: string;
     if (breakdownType === 'COUNTRY') {
-      gaql = `SELECT campaign.id, segments.date, geographic_view.country_criterion_id, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM geographic_view WHERE segments.date BETWEEN '${q.from}' AND '${q.to}' AND geographic_view.location_type = 'LOCATION_OF_INTEREST'`;
+      gaql = `SELECT campaign.id, segments.date, geographic_view.country_criterion_id, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM geographic_view WHERE segments.date BETWEEN '${q.from}' AND '${q.to}' AND geographic_view.location_type = 'AREA_OF_INTEREST'`;
     } else if (breakdownType === 'REGION') {
-      gaql = `SELECT campaign.id, segments.date, segments.geo_target_region, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM geographic_view WHERE segments.date BETWEEN '${q.from}' AND '${q.to}' AND geographic_view.location_type = 'LOCATION_OF_INTEREST'`;
+      gaql = `SELECT campaign.id, segments.date, segments.geo_target_region, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM geographic_view WHERE segments.date BETWEEN '${q.from}' AND '${q.to}' AND geographic_view.location_type = 'AREA_OF_INTEREST'`;
     } else {
       const segmentField =
         breakdownType === 'NETWORK'
@@ -2118,7 +2118,7 @@ export class GoogleAdapter implements PlatformAdapter {
           ? 'Use a Google Ads test advertiser ID for this sandbox connection.'
           : 'Grant the Google user access to the target Google Ads customer/MCC.');
       } else if (err instanceof AuthError) {
-        whatToFix.push('Check GOOGLE_ADS_DEVELOPER_TOKEN and OAuth credentials.');
+        whatToFix.push('Check OAuth credentials (client ID/secret, refresh token) and customer ID.');
       } else {
         whatToFix.push('Verify Google Ads API access level and customer ID configuration.');
       }

@@ -43,9 +43,6 @@
         "name": "Reel - Summer Hook v2",
         "status": "ACTIVE",
         "effective_status": "ACTIVE",
-        "quality_ranking": "BELOW_AVERAGE_20",
-        "engagement_rate_ranking": "BELOW_AVERAGE_20",
-        "conversion_rate_ranking": "AVERAGE",
         "creative": {
           "id": "23850301",
           "name": "Reel - Summer Hook v2",
@@ -85,7 +82,10 @@
         "video_p25_watched_actions": [{ "action_type": "video_view", "value": "5100" }],
         "video_p50_watched_actions": [{ "action_type": "video_view", "value": "3400" }],
         "video_p75_watched_actions": [{ "action_type": "video_view", "value": "2100" }],
-        "video_p100_watched_actions": [{ "action_type": "video_view", "value": "1200" }]
+        "video_p100_watched_actions": [{ "action_type": "video_view", "value": "1200" }],
+        "quality_ranking": "BELOW_AVERAGE_20",
+        "engagement_rate_ranking": "BELOW_AVERAGE_20",
+        "conversion_rate_ranking": "AVERAGE"
       }
     ]
   },

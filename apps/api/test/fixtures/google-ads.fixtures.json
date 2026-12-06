@@ -101,7 +101,7 @@
               "postClickQualityScore": "AVERAGE"
             }
           },
-          "metrics": { "averageCpc": "390000" }
+          "metrics": { "averageCpc": 390000.4 }
         }
       ]
     }
