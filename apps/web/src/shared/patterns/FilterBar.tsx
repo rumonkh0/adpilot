@@ -58,10 +58,10 @@ export function FilterBar({
 
   return (
     <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card/60 p-2.5">
-      <div className="flex items-center gap-1.5">
-        <Calendar className="ml-1 h-3.5 w-3.5 text-muted-foreground" />
+      <div className="flex w-full items-center gap-1.5 sm:w-auto">
+        <Calendar className="ml-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <Select value={currentPreset} onValueChange={handlePresetChange}>
-          <SelectTrigger className="h-8 w-[145px] text-xs">
+          <SelectTrigger className="h-8 w-full text-xs sm:w-[145px]">
             <SelectValue placeholder="Date preset" />
           </SelectTrigger>
           <SelectContent>
@@ -76,7 +76,7 @@ export function FilterBar({
         </Select>
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex w-full items-center gap-1.5 sm:w-auto">
         <Input
           type="date"
           aria-label="Start date"
@@ -87,9 +87,9 @@ export function FilterBar({
               setFilters({ from: e.target.value });
             }
           }}
-          className="h-8 w-[132px] text-xs tabular-nums"
+          className="h-8 min-w-0 flex-1 text-xs tabular-nums sm:w-[132px] sm:flex-none"
         />
-        <span className="text-xs text-muted-foreground">to</span>
+        <span className="shrink-0 text-xs text-muted-foreground">to</span>
         <Input
           type="date"
           aria-label="End date"
@@ -100,13 +100,13 @@ export function FilterBar({
               setFilters({ to: e.target.value });
             }
           }}
-          className="h-8 w-[132px] text-xs tabular-nums"
+          className="h-8 min-w-0 flex-1 text-xs tabular-nums sm:w-[132px] sm:flex-none"
         />
       </div>
 
       {!hidePlatform && (
         <div
-          className="inline-flex h-8 items-center rounded-md border border-input bg-background p-0.5"
+          className="inline-flex h-8 max-w-full items-center overflow-x-auto rounded-md border border-input bg-background p-0.5"
           role="group"
           aria-label="Platform filter"
         >
@@ -114,7 +114,7 @@ export function FilterBar({
             type="button"
             onClick={() => handlePlatformSelect(undefined)}
             className={cn(
-              'rounded px-2.5 py-1 text-xs font-medium transition-colors',
+              'shrink-0 rounded px-2.5 py-1 text-xs font-medium transition-colors',
               !filters.platform
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:text-foreground',
@@ -130,7 +130,7 @@ export function FilterBar({
                 type="button"
                 onClick={() => handlePlatformSelect(p.id)}
                 className={cn(
-                  'flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors',
+                  'flex shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors',
                   active
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:text-foreground',
@@ -153,7 +153,7 @@ export function FilterBar({
           setFilters({ accountId: val === 'ALL' ? undefined : val })
         }
       >
-        <SelectTrigger className="h-8 w-[190px] text-xs">
+        <SelectTrigger className="h-8 w-full text-xs sm:w-[190px]">
           <SelectValue placeholder="All ad accounts" />
         </SelectTrigger>
         <SelectContent>
@@ -167,7 +167,7 @@ export function FilterBar({
       </Select>
 
       {!hideCompare && (
-        <label className="ml-auto flex cursor-pointer items-center gap-2 px-1 text-xs text-muted-foreground">
+        <label className="flex cursor-pointer items-center gap-2 px-1 text-xs text-muted-foreground sm:ml-auto">
           <Switch
             checked={filters.compareTo === 'previous'}
             onCheckedChange={(checked) =>

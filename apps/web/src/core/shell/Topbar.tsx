@@ -3,6 +3,7 @@ import {
   Command,
   LogIn,
   LogOut,
+  Menu,
   Moon,
   Sun,
   User,
@@ -48,7 +49,13 @@ function useBreadcrumbs(): Array<{ label: string; href: string }> {
   return [{ label: 'Workspace', href: '/' }];
 }
 
-export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }): React.ReactElement {
+export function Topbar({
+  onOpenCommand,
+  onOpenMobileNav,
+}: {
+  onOpenCommand: () => void;
+  onOpenMobileNav?: () => void;
+}): React.ReactElement {
   const breadcrumbs = useBreadcrumbs();
   const { resolvedTheme, setTheme } = useTheme();
   const { state, logout } = useAuth();
@@ -71,29 +78,51 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }): React.
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/85 px-6 backdrop-blur-md">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs">
-        {breadcrumbs.map((crumb, idx) => {
-          const isLast = idx === breadcrumbs.length - 1;
-          return (
-            <React.Fragment key={crumb.href}>
-              {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
-              {isLast ? (
-                <span className="font-medium text-foreground">{crumb.label}</span>
-              ) : (
-                <Link
-                  to={crumb.href}
-                  className="text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  {crumb.label}
-                </Link>
-              )}
-            </React.Fragment>
-          );
-        })}
-      </nav>
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-background/85 px-3 backdrop-blur-md md:px-6">
+      <div className="flex min-w-0 items-center gap-2">
+        {onOpenMobileNav && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onOpenMobileNav}
+            aria-label="Open navigation menu"
+            className="h-8 w-8 shrink-0 md:hidden"
+          >
+            <Menu className="h-4 w-4" />
+          </Button>
+        )}
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs">
+          {breadcrumbs.map((crumb, idx) => {
+            const isLast = idx === breadcrumbs.length - 1;
+            return (
+              <React.Fragment key={crumb.href}>
+                {idx > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+                {isLast ? (
+                  <span className="truncate font-medium text-foreground">{crumb.label}</span>
+                ) : (
+                  <Link
+                    to={crumb.href}
+                    className="hidden shrink-0 text-muted-foreground transition-colors hover:text-foreground sm:inline"
+                  >
+                    {crumb.label}
+                  </Link>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </nav>
+      </div>
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={onOpenCommand}
+          aria-label="Search or jump"
+          className="h-8 w-8 sm:hidden"
+        >
+          <Command className="h-3.5 w-3.5" />
+        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -121,9 +150,9 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }): React.
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 gap-2 px-2.5 text-xs">
+            <Button variant="outline" size="sm" className="h-8 gap-2 px-2 sm:px-2.5 text-xs">
               <User className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="max-w-[140px] truncate">{actorLabel}</span>
+              <span className="hidden max-w-[140px] truncate sm:inline">{actorLabel}</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">

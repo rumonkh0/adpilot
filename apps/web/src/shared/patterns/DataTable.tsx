@@ -156,9 +156,9 @@ export function DataTable<TData extends RowData>({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-1 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           {onSearchChange && (
-            <div className="relative w-full max-w-xs">
+            <div className="relative w-full sm:max-w-xs">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 data-table-search="true"
@@ -182,7 +182,7 @@ export function DataTable<TData extends RowData>({
             title="Toggle row density"
           >
             <Rows3 className="h-3.5 w-3.5" />
-            <span>{compact ? 'Compact' : 'Comfortable'}</span>
+            <span className="hidden sm:inline">{compact ? 'Compact' : 'Comfortable'}</span>
           </Button>
 
           <DropdownMenu>
