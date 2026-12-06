@@ -1,4 +1,5 @@
 import React from 'react';
+import { reportDevClientError } from '@/core/api/dev-error-reporter';
 import { Button } from '@/shared/ui';
 
 interface ErrorBoundaryState {
@@ -16,6 +17,15 @@ export class ErrorBoundary extends React.Component<
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { error };
+  }
+
+  override componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    reportDevClientError({
+      source: 'ErrorBoundary',
+      message: error.message || 'Unhandled React render error',
+      details: info.componentStack,
+      stack: error.stack,
+    });
   }
 
   override render(): React.ReactNode {

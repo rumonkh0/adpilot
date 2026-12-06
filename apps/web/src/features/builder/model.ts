@@ -25,7 +25,6 @@ export const CreativeItemSchema = z.object({
   thumbnailUrl: z.string().nullable(),
   assets: z.unknown().nullable(),
   createdAt: z.string(),
-  updatedAt: z.string(),
 });
 
 export const CreativesListResponseSchema = z.object({

@@ -1,6 +1,7 @@
 import { ApiErrorResponseSchema, AuthTokenResponseSchema } from '@adpilot/shared';
 import { z } from 'zod';
 import { APP_ENV } from '../config/env';
+import { reportDevClientError } from './dev-error-reporter';
 import { ApiError } from './errors';
 import { tokenStore } from './token-store';
 
@@ -172,10 +173,19 @@ class FetchApiClient implements ApiClient {
         cache: 'no-store',
       });
     } catch (err) {
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      const message = err instanceof Error ? err.message : 'Network request failed';
+      if (!isAbort) {
+        reportDevClientError({
+          source: 'apiClient.network',
+          message: `${options.method} ${options.path}: ${message}`,
+          requestId,
+        });
+      }
       throw new ApiError({
         status: 0,
         code: 'NETWORK_ERROR',
-        message: err instanceof Error ? err.message : 'Network request failed',
+        message,
         requestId,
       });
     }
@@ -230,7 +240,17 @@ class FetchApiClient implements ApiClient {
 
     const validated = options.schema.safeParse(rawBody);
     if (!validated.success) {
+      const issues = validated.error.issues.map((i) => ({
+        path: i.path.join('.'),
+        message: i.message,
+      }));
       console.error(`Contract mismatch on ${options.method} ${options.path}`, validated.error.issues);
+      reportDevClientError({
+        source: 'apiClient.contract',
+        message: `CONTRACT_MISMATCH on ${options.method} ${options.path}`,
+        requestId: responseRequestId,
+        details: issues.slice(0, 10),
+      });
       throw new ApiError({
         status: response.status,
         code: 'CONTRACT_MISMATCH',
