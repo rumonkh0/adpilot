@@ -1608,7 +1608,7 @@ export class MetaAdapter implements PlatformAdapter {
       event_name: ev.eventName,
       event_time: Math.floor(new Date(ev.eventTimeIso).getTime() / 1000),
       event_id: ev.eventId,
-      action_source: 'website',
+      action_source: ev.eventSourceUrl && ev.clientUserAgent ? 'website' : 'system_generated',
       ...(ev.eventSourceUrl ? { event_source_url: ev.eventSourceUrl } : {}),
       user_data: {
         ...(ev.sha256Email ? { em: [ev.sha256Email] } : {}),
@@ -1632,7 +1632,7 @@ export class MetaAdapter implements PlatformAdapter {
       { data },
     );
 
-    return { received: res.events_received ?? data.length };
+    return { received: res.events_received ?? 0 };
   }
 
   async searchTargetingOptions(input: TargetingSearchInput): Promise<TargetingOptionDomain[]> {

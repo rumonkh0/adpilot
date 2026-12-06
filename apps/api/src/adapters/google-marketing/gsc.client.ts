@@ -140,7 +140,7 @@ export class SearchConsoleClient {
     const targetSite = siteUrlOverride ?? this.credentials.siteUrl;
     const yesterday = addDaysUtc(formatIsoDateUtc(new Date()), -1);
     try {
-      await this.fetchSearchAnalytics(yesterday, yesterday, targetSite, 1);
+      await this.fetchSearchAnalytics(yesterday, yesterday, targetSite, 1, 1);
       return {
         ok: true,
         status: 'HEALTHY',
@@ -179,12 +179,12 @@ export class SearchConsoleClient {
     to: string,
     siteUrlOverride?: string,
     maxPages = 4,
+    rowLimit = 25_000,
   ): Promise<SeoKeywordInputRow[]> {
     const targetSite = siteUrlOverride ?? this.credentials.siteUrl;
     const encodedSite = encodeURIComponent(targetSite);
     const url = `${GSC_API_BASE}/sites/${encodedSite}/searchAnalytics/query`;
 
-    const rowLimit = 25_000;
     const allRows: SeoKeywordInputRow[] = [];
 
     for (let page = 0; page < maxPages; page += 1) {

@@ -323,7 +323,45 @@ export class Phase2AnalyticsRepository {
     const dedup = new Map<string, Ga4TrafficInputRow>();
     for (const r of rows) {
       const k = `${r.propertyId}|${r.date}|${r.sessionSource}|${r.sessionMedium}|${r.sessionCampaignName}|${r.deviceCategory}`;
-      dedup.set(k, r);
+      const existing = dedup.get(k);
+      if (existing) {
+        const totalSessions = existing.sessions + r.sessions;
+        const weightedBounce =
+          totalSessions > 0
+            ? Number(
+                (
+                  (existing.bounceRate * existing.sessions + r.bounceRate * r.sessions) /
+                  totalSessions
+                ).toFixed(4),
+              )
+            : existing.bounceRate;
+        const weightedDuration =
+          totalSessions > 0
+            ? Number(
+                (
+                  (existing.avgSessionDurationSec * existing.sessions +
+                    r.avgSessionDurationSec * r.sessions) /
+                  totalSessions
+                ).toFixed(2),
+              )
+            : existing.avgSessionDurationSec;
+        dedup.set(k, {
+          ...existing,
+          sessions: totalSessions,
+          totalUsers: existing.totalUsers + r.totalUsers,
+          newUsers: existing.newUsers + r.newUsers,
+          engagedSessions: existing.engagedSessions + r.engagedSessions,
+          bounceRate: weightedBounce,
+          avgSessionDurationSec: weightedDuration,
+          eventCount: existing.eventCount + r.eventCount,
+          conversions: Number((existing.conversions + r.conversions).toFixed(4)),
+          purchaseRevenueMicros: (
+            parseMicros(existing.purchaseRevenueMicros) + parseMicros(r.purchaseRevenueMicros)
+          ).toString(),
+        });
+      } else {
+        dedup.set(k, r);
+      }
     }
     const uniqueRows = Array.from(dedup.values());
     let total = 0;

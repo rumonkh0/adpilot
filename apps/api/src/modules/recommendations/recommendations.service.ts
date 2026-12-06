@@ -316,7 +316,7 @@ export class RecommendationsService {
         targetEntityType: 'LANDING_PAGE',
         targetEntityId: seg.landingPage,
         title: `Fix ${dropPct}% checkout drop-off on ${seg.landingPage} (${seg.device} / ${seg.source})`,
-        rationale: `${seg.checkouts} visitors started checkout on ${seg.device} from ${seg.source}, but only ${seg.purchases} completed purchase (${dropPct}% drop-off).`,
+        rationale: `${seg.checkouts} checkout events recorded on ${seg.device} from ${seg.source}, with ${seg.purchases} purchase events (${dropPct}% step drop-off).`,
         expectedImpact: 'Fixing mobile checkout UX/speed directly raises ROAS across all campaigns sending traffic here.',
         metrics: {
           source: seg.source,

@@ -1839,6 +1839,13 @@ export class GoogleAdapter implements PlatformAdapter {
 
   async generateKeywordIdeas(input: KeywordIdeasInput): Promise<KeywordIdeaDomain[]> {
     const cleanCustomer = stripGoogleCustomerId(input.accountExternalId);
+    const seedPayload =
+      input.seedKeywords.length > 0 && input.pageUrl
+        ? { keywordAndUrlSeed: { keywords: input.seedKeywords, url: input.pageUrl } }
+        : input.pageUrl
+          ? { urlSeed: { url: input.pageUrl } }
+          : { keywordSeed: { keywords: input.seedKeywords } };
+
     const res = await this.client.postCustomerAction<{
       results?: Array<{
         text?: string;
@@ -1853,8 +1860,7 @@ export class GoogleAdapter implements PlatformAdapter {
       customerId: cleanCustomer,
       language: `languageConstants/${input.languageId}`,
       geoTargetConstants: input.geoTargetIds.map((id) => `geoTargetConstants/${id}`),
-      keywordSeed: { keywords: input.seedKeywords },
-      ...(input.pageUrl ? { urlSeed: { url: input.pageUrl } } : {}),
+      ...seedPayload,
     });
 
     return (res.results ?? []).map((item) => {
