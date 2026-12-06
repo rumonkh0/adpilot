@@ -75,18 +75,19 @@ export interface DiminishingReturnsFit {
 export function fitDiminishingReturnsCurve(
   points: ReadonlyArray<{ spendUsd: number; revenueUsd: number }>,
 ): DiminishingReturnsFit {
-  const valid = points.filter((p) => p.spendUsd > 0 && p.revenueUsd > 0);
+  const spendPoints = points.filter((p) => p.spendUsd > 0);
+  const valid = spendPoints.filter((p) => p.revenueUsd > 0);
   if (valid.length < 3) {
-    const totalSpend = valid.reduce((s, p) => s + p.spendUsd, 0);
-    const totalRev = valid.reduce((s, p) => s + p.revenueUsd, 0);
-    const avgRoas = totalSpend > 0 ? totalRev / totalSpend : 1;
+    const totalSpend = spendPoints.reduce((s, p) => s + p.spendUsd, 0);
+    const totalRev = spendPoints.reduce((s, p) => s + p.revenueUsd, 0);
+    const avgRoas = totalSpend > 0 ? totalRev / totalSpend : 0;
     const beta = 0.75;
-    const avgDailySpend = valid.length > 0 ? totalSpend / valid.length : 50;
+    const avgDailySpend = spendPoints.length > 0 ? totalSpend / spendPoints.length : 50;
     const alpha = avgRoas * Math.pow(Math.max(1, avgDailySpend), 1 - beta);
     return {
       alpha,
       beta,
-      r2: 0.5,
+      r2: 0,
       predictRevenue: (spend) => (spend > 0 ? alpha * Math.pow(spend, beta) : 0),
       marginalRoasAt: (spend) => (spend > 0 ? alpha * beta * Math.pow(spend, beta - 1) : 0),
     };

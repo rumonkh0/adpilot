@@ -430,12 +430,23 @@ export class Phase2AnalyticsService {
       client.fetchFunnelSteps(body.from, body.to, propertyId),
     ]);
 
-    const [trafficRowsUpserted, landingPageRowsUpserted, funnelRowsUpserted] = await Promise.all([
-      this.repo.bulkUpsertGa4Traffic(trafficRows),
-      this.repo.bulkUpsertGa4LandingPages(lpRows),
-      this.repo.bulkUpsertFunnelSteps(funnelRows, propertyId.replace(/^properties\//, '')),
-    ]);
-    await this.repo.markMarketingIntegrationSynced('GA4');
+    const cleanPropId = propertyId.replace(/^properties\//, '');
+    const { trafficRowsUpserted, landingPageRowsUpserted, funnelRowsUpserted } =
+      await this.repo.syncAllGa4FactsAtomically({
+        trafficRows,
+        landingPageRows: lpRows,
+        funnelRows,
+        propertyId: cleanPropId,
+      });
+
+    const isPropertyOverride =
+      body.propertyId && cfg?.externalPropertyId
+        ? body.propertyId.replace(/^properties\//, '') !==
+          cfg.externalPropertyId.replace(/^properties\//, '')
+        : false;
+    if (!isPropertyOverride) {
+      await this.repo.markMarketingIntegrationSynced('GA4');
+    }
 
     await this.auditService.record({
       requestId: ctx.requestId,
@@ -968,7 +979,13 @@ export class Phase2AnalyticsService {
         paidKeywords,
       );
       const rowsUpserted = await this.repo.bulkUpsertSeoKeywords(demoRows, 'demo:gsc');
+      const isSiteOverride =
+      Boolean(body.siteUrl) &&
+      Boolean(cfg?.externalPropertyId) &&
+      body.siteUrl !== cfg?.externalPropertyId;
+    if (!isSiteOverride) {
       await this.repo.markMarketingIntegrationSynced('GSC');
+    }
 
       await this.auditService.record({
         requestId: ctx.requestId,
@@ -1009,7 +1026,13 @@ export class Phase2AnalyticsService {
       const rows = await client.fetchSearchAnalytics(day.from, day.to, siteUrl);
       rowsUpserted += await this.repo.bulkUpsertSeoKeywords(rows, siteUrl);
     }
-    await this.repo.markMarketingIntegrationSynced('GSC');
+    const isSiteOverride =
+      Boolean(body.siteUrl) &&
+      Boolean(cfg?.externalPropertyId) &&
+      body.siteUrl !== cfg?.externalPropertyId;
+    if (!isSiteOverride) {
+      await this.repo.markMarketingIntegrationSynced('GSC');
+    }
 
     await this.auditService.record({
       requestId: ctx.requestId,

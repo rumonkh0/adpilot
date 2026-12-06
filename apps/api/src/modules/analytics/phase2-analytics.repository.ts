@@ -50,7 +50,11 @@ export interface PaidKeywordOverlapInfo {
 export class Phase2AnalyticsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async bulkUpsertFunnelSteps(rows: readonly FunnelStepInputRow[], propertyId = ''): Promise<number> {
+  async bulkUpsertFunnelSteps(
+    rows: readonly FunnelStepInputRow[],
+    propertyId = '',
+    db: PrismaService | Prisma.TransactionClient = this.prisma,
+  ): Promise<number> {
     if (rows.length === 0) return 0;
 
     // Deduplicate in-memory on unique key (date, step, source, device, landingPage)
@@ -77,7 +81,7 @@ export class Phase2AnalyticsRepository {
         )`,
       );
 
-      await this.prisma.$executeRaw`
+      await db.$executeRaw`
         INSERT INTO "funnel_steps_daily"
           ("id", "propertyId", "date", "step", "stepOrder", "source", "device", "landingPage", "count")
         VALUES ${Prisma.join(values)}
@@ -310,7 +314,10 @@ export class Phase2AnalyticsRepository {
     return rows.map((r) => ({ name: r.name, platform: r.platform }));
   }
 
-  async bulkUpsertGa4Traffic(rows: readonly Ga4TrafficInputRow[]): Promise<number> {
+  async bulkUpsertGa4Traffic(
+    rows: readonly Ga4TrafficInputRow[],
+    db: PrismaService | Prisma.TransactionClient = this.prisma,
+  ): Promise<number> {
     if (rows.length === 0) return 0;
 
     const dedup = new Map<string, Ga4TrafficInputRow>();
@@ -346,7 +353,7 @@ export class Phase2AnalyticsRepository {
         )`,
       );
 
-      await this.prisma.$executeRaw`
+      await db.$executeRaw`
         INSERT INTO "ga4_traffic_daily" (
           "id", "propertyId", "date", "sessionSource", "sessionMedium", "sessionCampaignName",
           "defaultChannelGroup", "deviceCategory", "sessions", "totalUsers", "newUsers",
@@ -375,7 +382,10 @@ export class Phase2AnalyticsRepository {
     return total;
   }
 
-  async bulkUpsertGa4LandingPages(rows: readonly Ga4LandingPageInputRow[]): Promise<number> {
+  async bulkUpsertGa4LandingPages(
+    rows: readonly Ga4LandingPageInputRow[],
+    db: PrismaService | Prisma.TransactionClient = this.prisma,
+  ): Promise<number> {
     if (rows.length === 0) return 0;
 
     const dedup = new Map<string, Ga4LandingPageInputRow>();
@@ -407,7 +417,7 @@ export class Phase2AnalyticsRepository {
         )`,
       );
 
-      await this.prisma.$executeRaw`
+      await db.$executeRaw`
         INSERT INTO "ga4_landing_pages_daily" (
           "id", "propertyId", "date", "landingPage", "sessionSourceMedium", "deviceCategory",
           "sessions", "totalUsers", "engagedSessions", "bounceRate", "avgSessionDurationSec",
@@ -430,6 +440,31 @@ export class Phase2AnalyticsRepository {
     }
 
     return total;
+  }
+
+  async syncAllGa4FactsAtomically(params: {
+    trafficRows: readonly Ga4TrafficInputRow[];
+    landingPageRows: readonly Ga4LandingPageInputRow[];
+    funnelRows: readonly FunnelStepInputRow[];
+    propertyId: string;
+  }): Promise<{
+    trafficRowsUpserted: number;
+    landingPageRowsUpserted: number;
+    funnelRowsUpserted: number;
+  }> {
+    return this.prisma.$transaction(async (tx) => {
+      const trafficRowsUpserted = await this.bulkUpsertGa4Traffic(params.trafficRows, tx);
+      const landingPageRowsUpserted = await this.bulkUpsertGa4LandingPages(
+        params.landingPageRows,
+        tx,
+      );
+      const funnelRowsUpserted = await this.bulkUpsertFunnelSteps(
+        params.funnelRows,
+        params.propertyId,
+        tx,
+      );
+      return { trafficRowsUpserted, landingPageRowsUpserted, funnelRowsUpserted };
+    });
   }
 
   async queryGa4Traffic(

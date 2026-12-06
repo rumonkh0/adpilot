@@ -310,8 +310,8 @@ export class Ga4DataClient {
     payload: Record<string, unknown> & { dimensions: Array<{ name: string }> },
     maxPages: number,
   ): AsyncGenerator<Ga4RunReportResponse> {
+    let offset = 0;
     for (let page = 0; page < maxPages; page += 1) {
-      const offset = page * GA4_PAGE_SIZE;
       const result = await this.runReport(propertyId, {
         ...payload,
         limit: String(GA4_PAGE_SIZE),
@@ -320,10 +320,15 @@ export class Ga4DataClient {
       });
       const rows = result.rows?.length ?? 0;
       yield result;
-      if (result.rowCount !== undefined ? offset + rows >= result.rowCount : rows < GA4_PAGE_SIZE) {
+      offset += rows;
+      if (result.rowCount !== undefined ? offset >= result.rowCount : rows < GA4_PAGE_SIZE) {
         return;
       }
-      if (rows === 0) break;
+      if (rows === 0) {
+        throw new TransientError(
+          'GA4 returned an empty page before reaching the reported rowCount.',
+        );
+      }
     }
     throw new PlatformValidationError('GA4 report is incomplete. Retry with a smaller date range.');
   }

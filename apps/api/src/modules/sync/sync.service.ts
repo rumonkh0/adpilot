@@ -100,24 +100,27 @@ export class SyncService {
     job: SyncJobType,
     explicitFrom?: string,
     explicitTo?: string,
-  ): Promise<{ from: string; to: string }> {
+  ): Promise<{ from: string; to: string; priorCursorDate: string | null }> {
     const defaultTo = this.getDefaultEndDate(connection);
     const to = explicitTo ?? defaultTo;
+    const cursor =
+      typeof this.syncRepo.getSyncCursor === 'function'
+        ? await this.syncRepo.getSyncCursor(connection.id, job)
+        : null;
+    const priorCursorDate = cursor ? formatIsoDateUtc(cursor.lastSuccessfulDate) : null;
 
     if (explicitFrom) {
-      return { from: explicitFrom, to };
+      return { from: explicitFrom, to, priorCursorDate };
     }
 
-    const cursor = await this.syncRepo.getSyncCursor(connection.id, job);
-    if (cursor) {
-      const cursorDate = formatIsoDateUtc(cursor.lastSuccessfulDate);
-      const from = addDaysUtc(cursorDate, -this.envConfig.SYNC_INCREMENTAL_LOOKBACK_DAYS);
-      return { from: from <= to ? from : to, to };
+    if (priorCursorDate) {
+      const from = addDaysUtc(priorCursorDate, -this.envConfig.SYNC_INCREMENTAL_LOOKBACK_DAYS);
+      return { from: from <= to ? from : to, to, priorCursorDate };
     }
 
     // Initial backfill window: 365 days ending at `to`
     const from = addDaysUtc(to, -364);
-    return { from, to };
+    return { from, to, priorCursorDate: null };
   }
 
   async runSync(request: RunSyncRequest): Promise<RunSyncResponse> {
@@ -285,6 +288,17 @@ export class SyncService {
                 from: chunk.from,
                 to: chunk.to,
               });
+              const missingTermParents = searchTerms.some(
+                (r) => !maps.campaigns.has(r.campaignExternalId) || !maps.adGroups.has(r.adGroupExternalId),
+              );
+              if (missingTermParents && !structureRefreshed.has(acc.id)) {
+                structureRefreshed.add(acc.id);
+                const structure = await adapter.listStructure(acc.externalId);
+                maps = (await this.syncRepo.upsertAccountStructure(acc.id, structure)).maps;
+              }
+              unresolvedRows += searchTerms.filter(
+                (r) => !maps.campaigns.has(r.campaignExternalId) || !maps.adGroups.has(r.adGroupExternalId),
+              ).length;
               totalRowsUpserted += await this.syncRepo.bulkUpsertSearchTerms(maps, searchTerms);
 
               const auctionInsights = await adapter.fetchAuctionInsights({
@@ -292,6 +306,17 @@ export class SyncService {
                 from: chunk.from,
                 to: chunk.to,
               });
+              const missingAuctionParents = auctionInsights.some(
+                (r) => !maps.campaigns.has(r.campaignExternalId),
+              );
+              if (missingAuctionParents && !structureRefreshed.has(acc.id)) {
+                structureRefreshed.add(acc.id);
+                const structure = await adapter.listStructure(acc.externalId);
+                maps = (await this.syncRepo.upsertAccountStructure(acc.id, structure)).maps;
+              }
+              unresolvedRows += auctionInsights.filter(
+                (r) => !maps.campaigns.has(r.campaignExternalId),
+              ).length;
               totalRowsUpserted += await this.syncRepo.bulkUpsertAuctionInsights(
                 maps,
                 auctionInsights,
@@ -307,7 +332,12 @@ export class SyncService {
             { unresolvedRows },
           );
         }
-        await this.syncRepo.advanceSyncCursor(connection.id, job, dateRange.to);
+        const isContiguousWithCursor =
+          !dateRange.priorCursorDate ||
+          dateRange.from <= addDaysUtc(dateRange.priorCursorDate, 1);
+        if (isContiguousWithCursor) {
+          await this.syncRepo.advanceSyncCursor(connection.id, job, dateRange.to);
+        }
       }
 
       await this.syncRepo.finishSyncRun({

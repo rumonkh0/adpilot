@@ -223,7 +223,7 @@ export class PlatformOpsRepository {
   async findExistingEventDedupeKeys(dedupeKeys: readonly string[]): Promise<Set<string>> {
     if (dedupeKeys.length === 0) return new Set();
     const rows = await this.prisma.conversionEventLog.findMany({
-      where: { dedupeKey: { in: [...dedupeKeys] } },
+      where: { dedupeKey: { in: [...dedupeKeys] }, status: { not: 'FAILED' } },
       select: { dedupeKey: true },
     });
     return new Set(rows.map((r) => r.dedupeKey));
@@ -246,11 +246,22 @@ export class PlatformOpsRepository {
   ): Promise<ConversionEventLog[]> {
     const created: ConversionEventLog[] = [];
     for (const item of items) {
-      const row = await this.prisma.conversionEventLog.create({
-        data: {
+      const row = await this.prisma.conversionEventLog.upsert({
+        where: { dedupeKey: item.dedupeKey },
+        create: {
           trackerId: item.trackerId,
           platform: item.platform,
           dedupeKey: item.dedupeKey,
+          eventName: item.eventName,
+          eventTime: item.eventTime,
+          valueMicros: item.valueMicros,
+          currency: item.currency,
+          clickId: item.clickId ?? null,
+          orderId: item.orderId ?? null,
+          status: item.status,
+          rawResponse: item.rawResponse ?? Prisma.JsonNull,
+        },
+        update: {
           eventName: item.eventName,
           eventTime: item.eventTime,
           valueMicros: item.valueMicros,

@@ -2302,13 +2302,7 @@ export class AnalyticsService {
     );
     let asOfDate: string;
     if (latestInMonth) {
-      const latestIso = formatIsoDateUtc(latestInMonth);
-      asOfDate =
-        yearMonth === todayLocal.slice(0, 7) && todayLocal > latestIso
-          ? todayLocal <= monthEnd
-            ? todayLocal
-            : monthEnd
-          : latestIso;
+      asOfDate = formatIsoDateUtc(latestInMonth);
     } else if (yearMonth < todayLocal.slice(0, 7)) {
       asOfDate = monthEnd;
     } else if (yearMonth === todayLocal.slice(0, 7)) {

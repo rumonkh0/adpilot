@@ -165,6 +165,20 @@ export class SyncRepository {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey1}::int4, ${lockKey2}::int4)`;
 
+      await tx.syncRun.updateMany({
+        where: {
+          connectionId: params.connectionId,
+          job: params.job as SyncJob,
+          status: SyncStatus.RUNNING,
+          startedAt: { lt: staleThreshold },
+        },
+        data: {
+          status: SyncStatus.FAILED,
+          finishedAt: new Date(),
+          error: 'Abandoned run marked FAILED after stale timeout.',
+        },
+      });
+
       const running = await tx.syncRun.findFirst({
         where: {
           connectionId: params.connectionId,
