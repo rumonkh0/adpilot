@@ -140,7 +140,11 @@ export class SearchConsoleClient {
     const targetSite = siteUrlOverride ?? this.credentials.siteUrl;
     const yesterday = addDaysUtc(formatIsoDateUtc(new Date()), -1);
     try {
-      await this.fetchSearchAnalytics(yesterday, yesterday, targetSite, 1, 1);
+      await this.querySearchAnalytics(yesterday, yesterday, targetSite, {
+        maxPages: 1,
+        rowLimit: 1,
+        sample: true,
+      });
       return {
         ok: true,
         status: 'HEALTHY',
@@ -181,7 +185,18 @@ export class SearchConsoleClient {
     maxPages = 4,
     rowLimit = 25_000,
   ): Promise<SeoKeywordInputRow[]> {
-    const targetSite = siteUrlOverride ?? this.credentials.siteUrl;
+    return this.querySearchAnalytics(from, to, siteUrlOverride ?? this.credentials.siteUrl, {
+      maxPages,
+      rowLimit,
+    });
+  }
+
+  private async querySearchAnalytics(
+    from: string,
+    to: string,
+    targetSite: string,
+    { maxPages, rowLimit, sample = false }: { maxPages: number; rowLimit: number; sample?: boolean },
+  ): Promise<SeoKeywordInputRow[]> {
     const encodedSite = encodeURIComponent(targetSite);
     const url = `${GSC_API_BASE}/sites/${encodedSite}/searchAnalytics/query`;
 
@@ -195,7 +210,7 @@ export class SearchConsoleClient {
 
       try {
         const { result, retryCount } = await withRetry(async (attempt) => {
-        retries = attempt - 1;
+          retries = attempt - 1;
           await this.rateLimiter.acquire();
           return this.circuitBreaker.execute(async () => {
             const accessToken = await this.ensureAccessToken();
@@ -250,7 +265,7 @@ export class SearchConsoleClient {
           });
         }
 
-        if (batch.length < rowLimit) break;
+        if (sample || batch.length < rowLimit) break;
         if (page === maxPages - 1) {
           throw new PlatformValidationError('Search Console exceeded its page limit. Retry with a smaller date range.');
         }

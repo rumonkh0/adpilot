@@ -25,7 +25,7 @@ import {
   formatIsoDateUtc,
   splitDateChunks,
 } from '../../common/dates/date.utils';
-import { InvalidStateError, NotFoundError, NotSupportedError } from '../../common/errors/adpilot.error';
+import { InvalidStateError, NotFoundError, NotSupportedError, ValidationError } from '../../common/errors/adpilot.error';
 import { MetricRow } from '../../domain';
 import { ConnectionAdapterResolver } from '../connections/connection-adapter.resolver';
 import { AccountEntityIdMaps, resolveMetricEntityId, SyncRepository } from './sync.repository';
@@ -103,6 +103,9 @@ export class SyncService {
   ): Promise<{ from: string; to: string; priorCursorDate: string | null }> {
     const defaultTo = this.getDefaultEndDate(connection);
     const to = explicitTo ?? defaultTo;
+    if (explicitFrom && explicitFrom > to) {
+      throw new ValidationError('The sync start date must be on or before the end date.');
+    }
     const cursor =
       typeof this.syncRepo.getSyncCursor === 'function'
         ? await this.syncRepo.getSyncCursor(connection.id, job)

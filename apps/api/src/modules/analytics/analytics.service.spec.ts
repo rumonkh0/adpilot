@@ -368,5 +368,19 @@ describe('AnalyticsService M4-3 Mid-Month Forecast & VAT Unit Tests', () => {
     expect(googleCh?.attributedOrders).toBe(0.33);
     expect(metaCh?.attributedRevenueMicros).toBe('200010000');
     expect(googleCh?.attributedRevenueMicros).toBe('99990000');
+
+    const scoped = await service.getAttribution({
+      model: 'LINEAR',
+      platform: 'GOOGLE',
+      from: '2026-09-01',
+      to: '2026-09-10',
+      compareTo: 'none',
+    });
+    expect(scoped.channels.map((channel) => channel.platform)).toEqual(['GOOGLE']);
+    expect(scoped.topPaths).toEqual([{
+      path: ['google_ads (CLICK)'],
+      orders: 1,
+      revenueMicros: '150000000',
+    }]);
   });
 });

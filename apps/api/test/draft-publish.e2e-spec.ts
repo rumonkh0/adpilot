@@ -541,6 +541,66 @@ describe('Draft Publish Characterization (e2e)', () => {
         where: { campaignId: targetCampaign!.id, text: `free ${runPrefix}` },
       });
       expect(savedNeg).not.toBeNull();
+
+      const targetKeyword = await prisma.keyword.findFirstOrThrow({
+        where: { adGroup: { campaignId: targetCampaign!.id }, status: 'ACTIVE' },
+      });
+      const sameTextKeyword = await prisma.keyword.create({
+        data: {
+          adGroupId: targetKeyword.adGroupId,
+          externalId: `duplicate-${runPrefix}`,
+          text: targetKeyword.text,
+          matchType: targetKeyword.matchType,
+          status: 'ACTIVE',
+        },
+      });
+      const createKeywordDraft = async (keywordId?: string) => {
+        const created = await request(app.getHttpServer())
+          .post('/api/v1/drafts')
+          .set('Authorization', authHeader)
+          .send({
+            accountId: googleAccountId,
+            kind: 'STATUS_CHANGE',
+            payload: {
+              campaignId: targetCampaign!.id,
+              keywordId,
+              keywordText: targetKeyword.text,
+              status: 'PAUSED',
+            },
+          })
+          .expect(201);
+        const draft = DraftSummarySchema.parse(created.body);
+        createdDraftIds.push(draft.id);
+        const validated = await request(app.getHttpServer())
+          .post(`/api/v1/drafts/${draft.id}/validate`)
+          .set('Authorization', authHeader)
+          .expect(200);
+        const approved = await request(app.getHttpServer())
+          .post(`/api/v1/drafts/${draft.id}/approve`)
+          .set('Authorization', authHeader)
+          .send({ version: DraftValidateResponseSchema.parse(validated.body).version })
+          .expect(200);
+        return DraftDetailSchema.parse(approved.body);
+      };
+
+      const ambiguous = await createKeywordDraft();
+      await request(app.getHttpServer())
+        .post(`/api/v1/drafts/${ambiguous.id}/publish`)
+        .set('Authorization', authHeader)
+        .send({ version: ambiguous.version })
+        .expect(404);
+      const exact = await createKeywordDraft(targetKeyword.id);
+      const published = await request(app.getHttpServer())
+        .post(`/api/v1/drafts/${exact.id}/publish`)
+        .set('Authorization', authHeader)
+        .send({ version: exact.version })
+        .expect(200);
+      expect(PublishDraftResponseSchema.parse(published.body).entityId).toBe(targetKeyword.id);
+      expect(await prisma.keyword.findUnique({ where: { id: sameTextKeyword.id } }))
+        .toMatchObject({ status: 'ACTIVE' });
+      expect(await prisma.auditLog.findFirst({
+        where: { draftId: exact.id, action: 'draft.publish', outcome: 'SUCCESS' },
+      })).toMatchObject({ entityId: targetKeyword.id });
     } finally {
       await prisma.guardrailPolicy.deleteMany({ where: { id: accPolicy.id } });
       await prisma.campaign.update({

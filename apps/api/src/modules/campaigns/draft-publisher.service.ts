@@ -698,14 +698,19 @@ export class DraftPublisherService {
     const targetStatus: EntityStatus =
       rawStatus === 'ACTIVE' || rawStatus === 'REMOVED' ? rawStatus : 'PAUSED';
 
-    // Case 2: Pause/update keyword by campaignId + keywordText (e.g. SEO cannibalization draft)
-    if (typeof payload['keywordText'] === 'string' && typeof payload['campaignId'] === 'string') {
+    const keywordTarget = typeof payload['keywordId'] === 'string'
+      ? { id: payload['keywordId'] }
+      : typeof payload['keywordText'] === 'string'
+        ? { text: payload['keywordText'] }
+        : null;
+    if (keywordTarget) {
       const campaignId = payload['campaignId'];
-      const keyword = await this.repo.findKeywordInCampaignByText(campaignId, payload['keywordText']);
+      if (typeof campaignId !== 'string') {
+        throw new ValidationError('A keyword status change requires its campaign ID.');
+      }
+      const keyword = await this.repo.findKeywordInCampaign(campaignId, draft.accountId, keywordTarget);
       if (!keyword) {
-        throw new NotFoundError(
-          `Keyword "${payload['keywordText']}" was not found on campaign ${campaignId}.`,
-        );
+        throw new NotFoundError('No unique keyword matched this campaign and account.');
       }
 
       await adapter.setStatus(

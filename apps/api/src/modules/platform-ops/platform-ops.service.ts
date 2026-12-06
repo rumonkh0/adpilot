@@ -645,6 +645,7 @@ export class PlatformOpsService {
         const failedByIndex = new Map<number, string>(
           (failedIndices ?? []).map((f) => [f.index, f.message]),
         );
+        const acceptedIndicesKnown = received === freshEvents.length - failedByIndex.size;
 
         await this.repo.createConversionEventLogs(
           freshEvents.map((ev, idx) => {
@@ -659,8 +660,10 @@ export class PlatformOpsService {
               currency: ev.currency,
               clickId: ev.gclid ?? ev.fbclid ?? null,
               orderId: ev.orderId ?? null,
-              status: failureMessage ? 'FAILED' : 'SENT',
-              rawResponse: failureMessage ? { error: failureMessage } : null,
+              status: failureMessage ? 'FAILED' : acceptedIndicesKnown ? 'SENT' : 'UNKNOWN',
+              rawResponse: failureMessage
+                ? { error: failureMessage }
+                : acceptedIndicesKnown ? null : { received, submitted: freshEvents.length },
             };
           }),
         );

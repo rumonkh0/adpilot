@@ -495,19 +495,24 @@ export class CampaignsRepository {
     });
   }
 
-  async findKeywordInCampaignByText(
+  async findKeywordInCampaign(
     campaignId: string,
-    text: string,
+    accountId: string,
+    target: { id: string } | { text: string },
   ): Promise<(Keyword & { adGroup: { externalId: string } }) | null> {
-    return this.prisma.keyword.findFirst({
+    const matches = await this.prisma.keyword.findMany({
       where: {
-        adGroup: { campaignId },
-        text: { equals: text, mode: 'insensitive' },
+        adGroup: { campaignId, campaign: { accountId } },
+        ...('id' in target ? { id: target.id } : {
+          text: { equals: target.text, mode: 'insensitive' },
+        }),
       },
       include: {
         adGroup: { select: { externalId: true } },
       },
+      take: 2,
     });
+    return matches.length === 1 ? matches[0]! : null;
   }
 
   async updateKeywordStatus(id: string, status: EntityStatus): Promise<Keyword> {

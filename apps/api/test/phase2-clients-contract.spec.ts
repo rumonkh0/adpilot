@@ -136,12 +136,14 @@ describe('Official GA4 Data API v1beta & Google Search Console API v3 Contract T
 
   it('SearchConsoleClient queries official webmasters/v3 searchAnalytics/query and normalizes organic rows', async () => {
     let capturedUrl = '';
+    let capturedRowLimit: unknown;
     const fakeHttp: PlatformHttpClient = {
       async request(req) {
         if (req.url.includes('oauth2.googleapis.com/token')) {
           return jsonResp({ access_token: 'gsc-access-tok', expires_in: 3600 });
         }
         capturedUrl = req.url;
+        capturedRowLimit = (JSON.parse(String(req.body)) as Record<string, unknown>)['rowLimit'];
         return jsonResp({
           rows: [
             {
@@ -196,9 +198,12 @@ describe('Official GA4 Data API v1beta & Google Search Console API v3 Contract T
       AuthError,
     );
 
+    await expect(client.fetchSearchAnalytics('2026-11-30', '2026-11-30', undefined, 1, 1))
+      .rejects.toThrow('Search Console exceeded its page limit');
     const gscCheckOk = await client.checkConnection();
     expect(gscCheckOk.ok).toBe(true);
     expect(gscCheckOk.status).toBe('HEALTHY');
+    expect(capturedRowLimit).toBe(1);
   });
 
   it('Ga4DataClient supports checkConnection, fetchTrafficAcquisition, and fetchLandingPages with BigInt micros revenue', async () => {

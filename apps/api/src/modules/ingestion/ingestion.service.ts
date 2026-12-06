@@ -159,39 +159,32 @@ export class IngestionService {
     fallbackName?: string | null,
   ): string | null {
     const ext = externalId?.trim();
-    if (ext) {
-      if (campaignId && maps.byCampaignExternalId) {
-        const hit = maps.byCampaignExternalId.get(`${campaignId}:${ext}`);
-        if (hit !== undefined) return hit;
-      }
-      if (platform) {
-        const hit = maps.byPlatformExternalId.get(`${platform}:${ext}`);
-        if (hit !== undefined) return hit;
-      } else if (!campaignId) {
-        const hit = maps.byExternalIdUnscoped.get(ext);
-        if (hit !== undefined) return hit;
-      }
-    }
     const name = fallbackName?.trim();
+    if (campaignId) {
+      const byId = ext ? maps.byCampaignExternalId?.get(`${campaignId}:${ext}`) : undefined;
+      if (byId !== undefined) return byId;
+      if (!name) return null;
+      const byFallbackId = maps.byCampaignExternalId?.get(`${campaignId}:${name}`);
+      if (byFallbackId !== undefined) return byFallbackId;
+      return maps.byCampaignNameLower?.get(`${campaignId}:${name.toLowerCase()}`) ?? null;
+    }
+
+    if (ext) {
+      const hit = platform
+        ? maps.byPlatformExternalId.get(`${platform}:${ext}`)
+        : maps.byExternalIdUnscoped.get(ext);
+      if (hit !== undefined) return hit;
+    }
     if (name) {
       const nameLower = name.toLowerCase();
-      if (campaignId && maps.byCampaignExternalId && maps.byCampaignNameLower) {
-        const byExt = maps.byCampaignExternalId.get(`${campaignId}:${name}`);
-        if (byExt !== undefined) return byExt;
-        const byName = maps.byCampaignNameLower.get(`${campaignId}:${nameLower}`);
-        if (byName !== undefined) return byName;
-      }
-      if (platform) {
-        const byExt = maps.byPlatformExternalId.get(`${platform}:${name}`);
-        if (byExt !== undefined) return byExt;
-        const byName = maps.byPlatformNameLower.get(`${platform}:${nameLower}`);
-        if (byName !== undefined) return byName;
-      } else if (!campaignId) {
-        const byExt = maps.byExternalIdUnscoped.get(name);
-        if (byExt !== undefined) return byExt;
-        const byName = maps.byNameLowerUnscoped.get(nameLower);
-        if (byName !== undefined) return byName;
-      }
+      const byId = platform
+        ? maps.byPlatformExternalId.get(`${platform}:${name}`)
+        : maps.byExternalIdUnscoped.get(name);
+      if (byId !== undefined) return byId;
+      const byName = platform
+        ? maps.byPlatformNameLower.get(`${platform}:${nameLower}`)
+        : maps.byNameLowerUnscoped.get(nameLower);
+      return byName ?? null;
     }
     return null;
   }

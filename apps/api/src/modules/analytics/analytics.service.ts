@@ -2021,6 +2021,7 @@ export class AnalyticsService {
     const channelAgg = new Map<
       string,
       {
+        channel: string;
         platform: Platform | null;
         orders: number;
         revenueMicros: bigint;
@@ -2035,17 +2036,6 @@ export class AnalyticsService {
 
       const fxOrderRevenue = toWorkspace(order.revenueMicros, order.currency);
       const fxOrderProfit = toWorkspace(order.grossProfitMicros, order.currency);
-
-      const pathArr = tps.map((tp) => `${tp.channel} (${tp.touchType})`);
-      const pathKey = pathArr.join(' -> ');
-      const existingPath = pathAgg.get(pathKey) ?? {
-        path: pathArr,
-        orders: 0,
-        revenueMicros: 0n,
-      };
-      existingPath.orders += 1;
-      existingPath.revenueMicros += fxOrderRevenue;
-      pathAgg.set(pathKey, existingPath);
 
       let weights: number[];
       if (query.model === 'FIRST_TOUCH') {
@@ -2066,32 +2056,53 @@ export class AnalyticsService {
         weights = tps.map(() => 1 / tps.length);
       }
 
+      const scopedPath: string[] = [];
+      let scopedRevenueMicros = 0n;
+      let creditedWeight = 0;
       for (let i = 0; i < tps.length; i += 1) {
         const tp = tps[i]!;
         if (!isScopedTouchpoint(tp)) continue;
+        scopedPath.push(`${tp.channel} (${tp.touchType})`);
         const w = weights[i] ?? 0;
         if (w <= 0) continue;
 
-        const cur = channelAgg.get(tp.channel) ?? {
+        const channelKey = JSON.stringify([tp.platform, tp.channel]);
+        const cur = channelAgg.get(channelKey) ?? {
+          channel: tp.channel,
           platform: tp.platform,
           orders: 0,
           revenueMicros: 0n,
           grossProfitMicros: 0n,
         };
         const weightBasis = BigInt(Math.round(w * 10_000));
+        const creditedRevenue = (fxOrderRevenue * weightBasis) / 10_000n;
         cur.orders += w;
-        cur.revenueMicros += (fxOrderRevenue * weightBasis) / 10_000n;
+        cur.revenueMicros += creditedRevenue;
         cur.grossProfitMicros += (fxOrderProfit * weightBasis) / 10_000n;
-        channelAgg.set(tp.channel, cur);
+        channelAgg.set(channelKey, cur);
+        scopedRevenueMicros += creditedRevenue;
+        creditedWeight += w;
+      }
+
+      if (!hasTouchScope || creditedWeight > 0) {
+        const pathKey = JSON.stringify(scopedPath);
+        const path = pathAgg.get(pathKey) ?? {
+          path: scopedPath,
+          orders: 0,
+          revenueMicros: 0n,
+        };
+        path.orders += 1;
+        path.revenueMicros += hasTouchScope ? scopedRevenueMicros : fxOrderRevenue;
+        pathAgg.set(pathKey, path);
       }
     }
 
-    const channels = Array.from(channelAgg.entries())
-      .map(([channel, agg]) => {
+    const channels = Array.from(channelAgg.values())
+      .map((agg) => {
         const spend = agg.platform ? (spendByPlatform.get(agg.platform) ?? 0n) : 0n;
         const grossMarginPct = computeMarginPct(agg.grossProfitMicros, agg.revenueMicros);
         return {
-          channel,
+          channel: agg.channel,
           platform: agg.platform,
           attributedOrders: roundTo(agg.orders, 2),
           attributedRevenueMicros: agg.revenueMicros.toString(),

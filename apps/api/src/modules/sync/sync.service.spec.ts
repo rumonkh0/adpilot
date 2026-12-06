@@ -102,5 +102,13 @@ describe('SyncService multi-level & multi-breakdown orchestration', () => {
       'DAY_OF_WEEK',
       'HOUR_X_DAY',
     ]);
+
+    jest.mocked(syncRepo.startSyncRun).mockClear();
+    await expect(svc.runSync({
+      connectionId: 'conn-g',
+      jobs: ['METRICS_DAILY'],
+      from: '2099-01-01',
+    })).rejects.toThrow('The sync start date must be on or before the end date.');
+    expect(syncRepo.startSyncRun).not.toHaveBeenCalled();
   });
 });

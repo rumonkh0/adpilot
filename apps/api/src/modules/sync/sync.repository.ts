@@ -466,9 +466,10 @@ export class SyncRepository {
           creativeId,
           name: ad.name,
           status: ad.status,
-          qualityRanking: ad.qualityRanking ?? null,
-          engagementRanking: ad.engagementRanking ?? null,
-          conversionRanking: ad.conversionRanking ?? null,
+          // Structure reports can omit fields owned by the separate quality sync.
+          qualityRanking: ad.qualityRanking ?? undefined,
+          engagementRanking: ad.engagementRanking ?? undefined,
+          conversionRanking: ad.conversionRanking ?? undefined,
           disapprovalReason: ad.disapprovalReason ?? null,
         },
         create: {
