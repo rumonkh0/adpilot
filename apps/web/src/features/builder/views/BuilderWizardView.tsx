@@ -29,13 +29,14 @@ const STEPS: WizardStepMeta[] = [
   { id: 5, label: 'Review', description: 'Save draft' },
 ];
 
-export function BuilderWizardView({ draftId }: { draftId?: string }): React.ReactElement {
+export function BuilderWizardView({ draftId, copyFrom }: { draftId?: string; copyFrom?: string }): React.ReactElement {
   const isEditing = Boolean(draftId);
+  const sourceId = draftId ?? copyFrom;
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const accountsQuery = useAdAccounts();
-  const draftQuery = useBuilderDraft(draftId);
+  const draftQuery = useBuilderDraft(sourceId);
   const createDraft = useCreateDraftMutation();
   const updateDraft = useUpdateDraftMutation(draftId ?? '');
 
@@ -47,7 +48,7 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
   useEffect(() => {
     if (state !== null || accounts.length === 0) return;
 
-    if (isEditing) {
+    if (sourceId) {
       if (!draftQuery.data) return;
       const matchedAccount = accounts.find((a) => a.id === draftQuery.data.accountId);
       setState(
@@ -72,7 +73,7 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
         kind: reqKind,
       }),
     );
-  }, [accounts, draftQuery.data, isEditing, searchParams, state]);
+  }, [accounts, draftQuery.data, searchParams, sourceId, state]);
 
   const validation = useMemo(
     () =>
@@ -87,11 +88,11 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
     [state],
   );
 
-  if (accountsQuery.isLoading || (isEditing && draftQuery.isLoading) || state === null) {
+  if (accountsQuery.isLoading || (sourceId && draftQuery.isLoading) || state === null) {
     if (accountsQuery.isError) {
       return <ErrorState error={accountsQuery.error} onRetry={() => void accountsQuery.refetch()} />;
     }
-    if (isEditing && draftQuery.isError) {
+    if (sourceId && draftQuery.isError) {
       return <ErrorState error={draftQuery.error} onRetry={() => void draftQuery.refetch()} />;
     }
     if (!accountsQuery.isLoading && accounts.length === 0) {
@@ -175,12 +176,18 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
             <span>Back to Ad Builder</span>
           </Link>
           <h1 className="text-2xl font-semibold tracking-tight">
-            {isEditing ? 'Edit Campaign Draft' : 'New Ad Draft Wizard'}
+            {isEditing ? 'Edit Draft' : copyFrom ? 'Edit as New Draft' : 'New Ad Draft Wizard'}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Configure multi-ad-group/ad-set structures, targeting, and creative previews before
-            running platform validation &amp; guardrails.
+            {copyFrom
+              ? 'Saving creates a fresh draft for validation and approval. Review any paused objects created by the previous publish attempt before publishing this copy.'
+              : 'Configure ad groups, targeting, and creatives before validation and approval.'}
           </p>
+          {copyFrom && (
+            <Link className="text-sm text-primary hover:underline" to={`/approvals/drafts/${copyFrom}`}>
+              View original failed draft
+            </Link>
+          )}
         </div>
       </div>
 
@@ -195,7 +202,7 @@ export function BuilderWizardView({ draftId }: { draftId?: string }): React.Reac
         <StepFoundation
           state={state}
           accounts={accounts}
-          isEditing={isEditing}
+          isEditing={Boolean(sourceId)}
           onChange={setState}
         />
       )}

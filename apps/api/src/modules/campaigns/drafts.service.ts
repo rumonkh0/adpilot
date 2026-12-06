@@ -29,6 +29,12 @@ import {
 import { evaluateDraftBudgetGuardrail } from './draft-budget-guardrail';
 
 function mapDraftSummary(d: Draft): DraftSummary {
+  const legacyPartialCampaignId = !d.externalRef && d.platform === 'META' &&
+    d.kind === 'CAMPAIGN' && d.status === 'FAILED'
+    ? d.errorMessage?.match(
+        /^Check the provider for partially created or updated resources before creating a replacement\. Meta created paused campaign (\d+) before a child operation failed\./,
+      )?.[1]
+    : undefined;
   return {
     id: d.id,
     accountId: d.accountId,
@@ -36,7 +42,7 @@ function mapDraftSummary(d: Draft): DraftSummary {
     kind: d.kind,
     status: d.status,
     version: d.version,
-    externalRef: d.externalRef,
+    externalRef: d.externalRef ?? legacyPartialCampaignId ?? null,
     createdBy: d.createdBy,
     createdByUserId: d.createdByUserId,
     approvedBy: d.approvedBy,

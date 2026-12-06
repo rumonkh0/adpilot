@@ -13,8 +13,10 @@ import {
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
+import { AdapterFactory } from '../src/adapters/adapter.factory';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { PlatformValidationError } from '../src/common/errors/adpilot.error';
 import { SyncService } from '../src/modules/sync/sync.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -214,6 +216,84 @@ describe('Draft Publish Characterization (e2e)', () => {
       .send({ version: validated.version })
       .expect(409);
     expect(ApiErrorResponseSchema.parse(validatedPubRes.body).code).toBe('INVALID_STATE');
+  });
+
+  it('records an existing paused Meta campaign after a child fails and rejects republishing that draft', async () => {
+    const created = DraftSummarySchema.parse((await request(app.getHttpServer())
+      .post('/api/v1/drafts')
+      .set('Authorization', authHeader)
+      .send({
+        accountId: metaAccountId,
+        kind: 'CAMPAIGN',
+        payload: {
+          name: `Partial Meta ${runPrefix}`,
+          platform: 'META',
+          objective: 'OUTCOME_TRAFFIC',
+          currency: 'USD',
+          dailyBudgetMicros: '30000000',
+        },
+      })
+      .expect(201)).body);
+    createdDraftIds.push(created.id);
+    const path = `/api/v1/drafts/${created.id}`;
+    const validated = DraftValidateResponseSchema.parse((await request(app.getHttpServer())
+      .post(`${path}/validate`)
+      .set('Authorization', authHeader)
+      .expect(200)).body);
+    const approved = DraftDetailSchema.parse((await request(app.getHttpServer())
+      .post(`${path}/approve`)
+      .set('Authorization', authHeader)
+      .send({ version: validated.version })
+      .expect(200)).body);
+
+    const externalRef = '1234567890';
+    const failure = `Meta created paused campaign ${externalRef} before a child operation failed. Invalid ad set.`;
+    const adapter = app.get(AdapterFactory).getAdapter('META', 'DEMO');
+    const publish = jest.spyOn(adapter, 'publishCampaignTree').mockRejectedValueOnce(
+      new PlatformValidationError(failure, { campaignExternalId: externalRef }),
+    );
+    try {
+      await request(app.getHttpServer())
+        .post(`${path}/publish`)
+        .set('Authorization', authHeader)
+        .send({ version: approved.version })
+        .expect(422);
+
+      const failed = DraftDetailSchema.parse((await request(app.getHttpServer())
+        .get(path)
+        .set('Authorization', authHeader)
+        .expect(200)).body);
+      expect(failed).toMatchObject({ status: 'FAILED', externalRef, publishedAt: null });
+      const stored = await prisma.draft.findUniqueOrThrow({ where: { id: created.id } });
+      expect(stored.externalRef).toBe(externalRef);
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { draftId: created.id, action: 'draft.publish', outcome: 'FAILED' },
+      });
+      expect(audit.after).toMatchObject({ externalRef, platformStatusAtCreation: 'PAUSED' });
+
+      await request(app.getHttpServer())
+        .post(`${path}/publish`)
+        .set('Authorization', authHeader)
+        .send({ version: failed.version })
+        .expect(409);
+      expect(publish).toHaveBeenCalledTimes(1);
+
+      // Older failed drafts only stored the campaign ID in the failure message.
+      await prisma.draft.update({
+        where: { id: created.id },
+        data: {
+          externalRef: null,
+          errorMessage: `Check the provider for partially created or updated resources before creating a replacement. ${failure}`,
+        },
+      });
+      const legacy = DraftDetailSchema.parse((await request(app.getHttpServer())
+        .get(path)
+        .set('Authorization', authHeader)
+        .expect(200)).body);
+      expect(legacy).toMatchObject({ status: 'FAILED', externalRef });
+    } finally {
+      publish.mockRestore();
+    }
   });
 
   it('enforces publish-time budget re-check, PAUSED-first hierarchy, and idempotent republish', async () => {

@@ -734,6 +734,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
 
     it('normalizes structure, minor-unit budgets, async insights polling, decimal spend -> BigInt micros, and video funnel', async () => {
       let pollCount = 0;
+      let reportReads = 0;
       let lastInsightsBody: Record<string, unknown> = {};
       const fakeHttp: PlatformHttpClient = {
         async request(req) {
@@ -742,6 +743,11 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
             return jsonResp({ report_run_id: 'run_555' });
           }
           if (req.url.includes('/run_555/insights')) {
+            expect(pollCount).toBeGreaterThanOrEqual(2);
+            reportReads += 1;
+            if (reportReads === 1) {
+              return jsonResp({ error: { code: 2637, message: 'The adreport job is not completed yet' } }, 400);
+            }
             const isPlacement = Boolean(lastInsightsBody['breakdowns']);
             return jsonResp(
               isPlacement
@@ -750,11 +756,12 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
             );
           }
           if (req.url.includes('/run_555')) {
+            expect(new URL(req.url).searchParams.get('fields')).toBe('async_status,async_percent_completion');
             pollCount += 1;
             return jsonResp({
               id: 'run_555',
-              async_status: pollCount === 1 ? 'Job Running' : 'Job Completed',
-              async_percent_completion: pollCount === 1 ? 50 : 100,
+              async_status: 'Job Completed',
+              async_percent_completion: pollCount === 1 ? 95 : 100,
             });
           }
           if (req.url.includes('/campaigns')) return jsonResp(metaFixtures.campaigns);
@@ -787,7 +794,8 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         to: '2026-11-28',
         level: 'AD',
       });
-      expect(pollCount).toBe(2); // Polled Job Running -> Job Completed
+      expect(pollCount).toBe(2); // Both status and completion percentage must be ready.
+      expect(reportReads).toBe(2); // A 2637 retry fetches the same report without resubmitting it.
       expect(metrics).toHaveLength(1);
       // "42.75" -> 42_750_000n micros (zero float!)
       expect(metrics[0]?.costMicros).toBe(42_750_000n);
@@ -804,6 +812,162 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       // Google-only features throw NotSupportedError
       await expect(adapter.fetchSearchTerms()).rejects.toThrow(NotSupportedError);
       await expect(adapter.fetchAuctionInsights()).rejects.toThrow(NotSupportedError);
+    });
+
+    it('preserves Meta publish diagnostics and never retries a campaign create', async () => {
+      const request = jest.fn(async () => jsonResp({
+        error: {
+          message: 'An unknown error has occurred.',
+          code: 1,
+          error_subcode: 1443051,
+          error_user_title: 'Campaign publish failed',
+          error_user_msg: `Review the ad account settings. ${credentials.systemUserToken}`,
+          fbtrace_id: 'MetaTrace123',
+        },
+      }, 500));
+      const adapter = new MetaAdapter({ credentials, mode: 'SANDBOX', httpClient: { request } });
+
+      await expect(adapter.publishCampaignTree({
+        platform: 'META',
+        accountExternalId: credentials.adAccountId,
+        kind: 'CAMPAIGN',
+        payload: { name: 'Paused campaign', objective: 'OUTCOME_TRAFFIC', currency: 'USD' },
+      })).rejects.toMatchObject({
+        httpStatus: 502,
+        message: 'Meta upstream transient error (code 1): An unknown error has occurred. — Campaign publish failed — Review the ad account settings. [redacted]',
+        details: { metaErrorCode: 1, metaSubcode: 1443051, metaTraceId: 'MetaTrace123' },
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('publishes an uploaded Meta image using its hash when the asset also has a URL', async () => {
+      const request = jest.fn(async (req: PlatformHttpRequest) => {
+        expect(parseJsonBody(req.body)['object_story_spec']).toEqual({
+          page_id: '12345',
+          link_data: {
+            link: 'https://example.com/',
+            message: '',
+            name: 'Sandbox image',
+            image_hash: 'uploaded_image_hash',
+          },
+        });
+        return jsonResp({ id: 'meta_creative_id' });
+      });
+      const adapter = new MetaAdapter({ credentials, mode: 'SANDBOX', httpClient: { request } });
+      await expect(adapter.publishCreative({
+        accountExternalId: credentials.adAccountId,
+        type: 'IMAGE',
+        name: 'Sandbox image',
+        headline: null,
+        body: null,
+        callToAction: null,
+        landingUrl: 'https://example.com/',
+        mediaExternalId: 'uploaded_image_hash',
+        mediaUrl: 'https://example.com/banner.png',
+        pageId: '12345',
+      })).resolves.toMatchObject({ externalId: 'meta_creative_id' });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects invalid Special Ad Category targeting before contacting Meta and declares the audience countries', async () => {
+      const request = jest.fn(async (req: PlatformHttpRequest) => {
+        const path = new URL(req.url).pathname;
+        return jsonResp({ id: path.endsWith('/campaigns') ? 'campaign_1' : 'ad_set_1' });
+      });
+      const adapter = new MetaAdapter({ credentials, mode: 'SANDBOX', httpClient: { request } });
+      const draft = {
+        platform: 'META',
+        accountExternalId: credentials.adAccountId,
+        kind: 'CAMPAIGN',
+        payload: {
+          name: 'Employment campaign',
+          objective: 'OUTCOME_SALES',
+          currency: 'BDT',
+          dailyBudgetMicros: '200000000',
+          specialAdCategories: ['EMPLOYMENT'],
+          adSets: [{ name: 'Employment ad set', pixelId: '12345', audience: { geo: ['BD'], ageMin: 20, ageMax: 45 } }],
+        },
+      } as const;
+
+      const validation = await adapter.validateDraft(draft);
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.map((issue) => issue.code)).toEqual(['META_SPECIAL_AD_CATEGORY_AGE']);
+      await expect(adapter.publishCampaignTree(draft)).rejects.toBeInstanceOf(PlatformValidationError);
+      expect(request).not.toHaveBeenCalled();
+
+      const corrected = {
+        ...draft,
+        payload: {
+          ...draft.payload,
+          adSets: [{ ...draft.payload.adSets[0], audience: { geo: ['BD'], ageMin: 18, ageMax: 65 } }],
+        },
+      };
+      const mismatched = await adapter.validateDraft({
+        ...corrected,
+        payload: { ...corrected.payload, specialAdCategoryCountries: ['US'] },
+      });
+      expect(mismatched.errors.map((issue) => issue.code)).toEqual(['META_SPECIAL_AD_CATEGORY_COUNTRY_MISMATCH']);
+      expect(request).not.toHaveBeenCalled();
+
+      expect((await adapter.validateDraft(corrected)).valid).toBe(true);
+      await adapter.publishCampaignTree(corrected);
+      expect(request.mock.calls.map(([req]) => parseJsonBody(req.body))).toEqual([
+        expect.objectContaining({ special_ad_category_country: ['BD'], status: 'PAUSED', execution_options: ['validate_only'] }),
+        expect.objectContaining({ special_ad_category_country: ['BD'], status: 'PAUSED' }),
+        expect.objectContaining({ status: 'PAUSED', targeting: {
+          geo_locations: { countries: ['BD'] }, age_min: 18, age_max: 65,
+          targeting_automation: { advantage_audience: 0 },
+        } }),
+      ]);
+    });
+
+    it('requires a promoted object for offsite conversions before publishing a campaign or standalone ad set', async () => {
+      const request = jest.fn(async (req: PlatformHttpRequest) => jsonResp({
+        id: new URL(req.url).pathname.endsWith('/campaigns') ? 'campaign_1' : 'ad_set_1',
+      }));
+      const adapter = new MetaAdapter({ credentials, mode: 'SANDBOX', httpClient: { request } });
+      const set = { name: 'Sales ad set', optimizationGoal: 'OFFSITE_CONVERSIONS', pixelId: '  ' };
+      const campaign = {
+        accountExternalId: credentials.adAccountId,
+        platform: 'META',
+        kind: 'CAMPAIGN',
+        payload: { name: 'Sales', objective: 'OUTCOME_SALES', adSets: [set] },
+      } as const;
+      const standalone = {
+        accountExternalId: credentials.adAccountId,
+        platform: 'META',
+        kind: 'AD_GROUP',
+        payload: { ...set, campaignExternalId: 'campaign_1' },
+      } as const;
+
+      expect((await adapter.validateDraft(campaign)).errors).toMatchObject([
+        { code: 'META_PROMOTED_OBJECT_REQUIRED', path: 'adSets[0].pixelId' },
+      ]);
+      expect((await adapter.validateDraft(standalone)).errors).toMatchObject([
+        { code: 'META_PROMOTED_OBJECT_REQUIRED', path: 'pixelId' },
+      ]);
+      await expect(adapter.publishCampaignTree(campaign)).rejects.toBeInstanceOf(PlatformValidationError);
+      await expect(adapter.createAdGroup(standalone)).rejects.toBeInstanceOf(PlatformValidationError);
+      expect(request).not.toHaveBeenCalled();
+
+      await adapter.createAdGroup({
+        ...standalone,
+        payload: { ...standalone.payload, pixelId: '12345', conversionEvent: 'PURCHASE' },
+      });
+      await adapter.createAdGroup({
+        ...standalone,
+        payload: {
+          ...standalone.payload,
+          productSetId: '45678',
+          audience: { geo: ['BD'], targeting_automation: { advantage_audience: 1 } },
+        },
+      });
+      expect(request.mock.calls.map(([req]) => parseJsonBody(req.body))).toEqual([
+        expect.objectContaining({ status: 'PAUSED', promoted_object: { pixel_id: '12345', custom_event_type: 'PURCHASE' },
+          targeting: expect.objectContaining({ targeting_automation: { advantage_audience: 0 } }) }),
+        expect.objectContaining({ status: 'PAUSED', promoted_object: { product_set_id: '45678' },
+          targeting: expect.objectContaining({ targeting_automation: { advantage_audience: 1 } }) }),
+      ]);
     });
 
     it('ALWAYS creates Meta campaigns PAUSED with minor-unit budgets and reports missing scopes in checkConnection', async () => {
@@ -998,7 +1162,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           if (req.method === 'GET' && req.url.includes('/client_product_catalogs')) {
             return jsonResp({ data: [] });
           }
-          if (req.method === 'POST' && req.url.includes('/ad_studies')) {
+          if (req.method === 'POST' && new URL(req.url).pathname === '/v26.0/biz_1/ad_studies') {
             return jsonResp({ id: 'study_1' });
           }
           return jsonResp({});
@@ -1023,6 +1187,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           adSets: [
             {
               name: 'Dayparted Set',
+              pixelId: '12345',
               adSchedule: [{ dayOfWeek: 'MON', startHour: 9, endHour: 17 }],
             },
           ],
@@ -1045,6 +1210,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           adSets: [
             {
               name: 'Broad EU & BD',
+              pixelId: '12345',
               lifetimeBudgetMicros: '250000000', // Should be omitted on AdSet because Campaign CBO is set!
               adSchedule: [{ dayOfWeek: 'FRI', startHour: 10, endHour: 22 }],
               dsaBeneficiary: 'Global Brand Ltd',
@@ -1077,6 +1243,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(cmpCall?.url).toContain('https://graph.facebook.com/v26.0/');
       expect(cmpCall?.body?.['status']).toBe('PAUSED');
       expect(cmpCall?.body?.['lifetime_budget']).toBe('25000'); // $250.00 = 25000 cents
+      expect(cmpCall?.body?.['is_adset_budget_sharing_enabled']).toBeUndefined();
       expect(cmpCall?.body?.['smart_promotion_type']).toBeUndefined();
 
       const setBody = sentCalls.find((c) => c.url.includes('/adsets'))?.body;
@@ -1233,6 +1400,12 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
         trafficSplitPct: 50,
       });
       expect(study.externalId).toBe('study_1');
+      expect(study.accountExternalId).toBe('act_9876543210');
+      expect(sentCalls.at(-2)?.url).toContain('/act_9876543210?fields=business');
+      expect(sentCalls.at(-1)?.body?.['cells']).toEqual([
+        { name: 'Control', treatment_percentage: 50, campaigns: ['c1'] },
+        { name: 'Treatment', treatment_percentage: 50, campaigns: ['c2'] },
+      ]);
 
       // Phase B.3: Meta campaign bidding & ad set bid_amount updates
       await adapter.updateCampaignBidding(
@@ -1367,7 +1540,7 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
                 ],
               });
             }
-            return jsonResp({ id: 'run_bd_1', async_status: 'Job Completed' });
+            return jsonResp({ id: 'run_bd_1', async_status: 'Job Completed', async_percent_completion: 100 });
           },
         },
         pollSleep: async () => undefined,
@@ -2166,11 +2339,16 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       expect(multiGoogle.adGroups[0]?.ads).toHaveLength(2);
       expect(multiGoogle.adGroups[1]?.ads).toHaveLength(1);
 
+      const campaignPayloads: Array<Record<string, unknown>> = [];
       const adSetPayloads: Array<Record<string, unknown>> = [];
       let metaIdSeq = 0;
       const metaHttp: PlatformHttpClient = {
         async request(req) {
           const body = parseJsonBody(req.body);
+          if (req.url.includes('/campaigns')) {
+            campaignPayloads.push(body);
+            if (body['execution_options']) return jsonResp({ success: true });
+          }
           if (req.url.includes('/adsets')) {
             adSetPayloads.push(body);
           }
@@ -2187,12 +2365,12 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
           adAccountId: 'act_9876543210',
         },
         mode: 'SANDBOX',
-        apiVersion: 'v22.0',
+        apiVersion: 'v26.0',
         httpClient: metaHttp,
         retryOptions: { sleep: async () => undefined },
       });
 
-      const multiMeta = await metaAdapter.publishCampaignTree({
+      const metaDraft = {
         accountExternalId: 'act_9876543210',
         platform: 'META',
         kind: 'CAMPAIGN',
@@ -2258,7 +2436,14 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
             },
           ],
         },
-      });
+      } as const;
+      expect((await metaAdapter.validateDraft(metaDraft)).valid).toBe(true);
+      const multiMeta = await metaAdapter.publishCampaignTree(metaDraft);
+      expect(campaignPayloads).toEqual([
+        expect.objectContaining({ status: 'PAUSED', is_adset_budget_sharing_enabled: false, execution_options: ['validate_only'] }),
+        expect.objectContaining({ status: 'PAUSED', is_adset_budget_sharing_enabled: false }),
+      ]);
+      expect(campaignPayloads[1]?.['execution_options']).toBeUndefined();
       expect(multiMeta.adGroups).toHaveLength(2);
       expect(multiMeta.adGroups[0]?.ads).toHaveLength(2);
       expect(multiMeta.adGroups[1]?.ads).toHaveLength(1);

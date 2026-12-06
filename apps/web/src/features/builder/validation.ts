@@ -478,9 +478,9 @@ export function validateBuilderState(state: BuilderState): BuilderValidationRepo
         ) {
           issues.push({
             step: 3,
-            severity: 'warning',
-            code: 'META_PIXEL_RECOMMENDED',
-            message: `${label}: OFFSITE_CONVERSIONS requires a Meta Pixel ID on live accounts (configured in Step 1).`,
+            severity: 'error',
+            code: 'META_PROMOTED_OBJECT_REQUIRED',
+            message: `${label}: Select a Meta Pixel and conversion event in Foundation, or enter the ad set’s product set ID for catalog ads.`,
           });
         }
       });

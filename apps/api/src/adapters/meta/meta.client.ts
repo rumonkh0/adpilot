@@ -149,32 +149,58 @@ export class MetaAdsClient {
     };
   }
 
-  private mapError(response: PlatformHttpResponse): never {
+  private mapError(response: PlatformHttpResponse, isInsightsRead = false): never {
     let message = `Meta Marketing API error (HTTP ${response.status})`;
     let code = 0;
     let subcode = 0;
+    let userMessage: string | undefined;
+    let userTitle: string | undefined;
+    let traceId: string | undefined;
 
     try {
       const parsed = JSON.parse(response.bodyText) as {
-        error?: { message?: string; code?: number; error_subcode?: number };
+        error?: {
+          message?: string;
+          code?: number;
+          error_subcode?: number;
+          error_user_msg?: string;
+          error_user_title?: string;
+          fbtrace_id?: string;
+        };
       };
-      if (parsed.error?.message) message = parsed.error.message;
+      if (typeof parsed.error?.message === 'string') message = parsed.error.message;
       if (typeof parsed.error?.code === 'number') code = parsed.error.code;
       if (typeof parsed.error?.error_subcode === 'number') subcode = parsed.error.error_subcode;
+      userMessage = typeof parsed.error?.error_user_msg === 'string' ? parsed.error.error_user_msg : undefined;
+      userTitle = typeof parsed.error?.error_user_title === 'string' ? parsed.error.error_user_title : undefined;
+      traceId = typeof parsed.error?.fbtrace_id === 'string' ? parsed.error.fbtrace_id : undefined;
     } catch {
       // Keep default message
     }
+
+    message = [...new Set([message, userTitle, userMessage].filter(Boolean))].join(' — ');
+    for (const secret of [
+      this.credentials.systemUserToken,
+      this.credentials.appSecret,
+      this.appSecretProof,
+    ]) {
+      if (!secret) continue;
+      message = message.replaceAll(secret, '[redacted]');
+      if (traceId?.includes(secret)) traceId = undefined;
+    }
+    const details = {
+      platform: 'META',
+      metaErrorCode: code,
+      metaSubcode: subcode,
+      ...(traceId && /^[a-zA-Z0-9_-]{1,100}$/.test(traceId) ? { metaTraceId: traceId } : {}),
+    };
 
     if (response.status === 401 || code === 190) {
       throw new AuthError(`Meta authentication failed (code ${code}): ${message}`);
     }
 
     if (response.status === 403 || code === 10 || code === 200 || code === 294) {
-      throw new PermissionError(`Meta permission denied (code ${code}): ${message}`, {
-        platform: 'META',
-        metaErrorCode: code,
-        metaSubcode: subcode,
-      });
+      throw new PermissionError(`Meta permission denied (code ${code}): ${message}`, details);
     }
 
     if (
@@ -188,21 +214,16 @@ export class MetaAdsClient {
       const retryAfterSec = Number(response.headers['retry-after'] ?? '3');
       const retryAfterMs = Number.isFinite(retryAfterSec) ? retryAfterSec * 1000 : 3000;
       throw new RateLimitError(`Meta rate limit reached (code ${code}): ${message}`, {
-        platform: 'META',
-        metaErrorCode: code,
+        ...details,
         retryAfterMs,
       });
     }
 
-    if (response.status >= 500 || code === 1 || code === 2) {
-      throw new TransientError(`Meta upstream transient error (code ${code}): ${message}`);
+    if (response.status >= 500 || code === 1 || code === 2 || (isInsightsRead && code === 2637)) {
+      throw new TransientError(`Meta upstream transient error (code ${code}): ${message}`, details);
     }
 
-    throw new PlatformValidationError(`Meta rejected request (code ${code}): ${message}`, {
-      platform: 'META',
-      metaErrorCode: code,
-      metaSubcode: subcode,
-    });
+    throw new PlatformValidationError(`Meta rejected request (code ${code}): ${message}`, details);
   }
 
   async requestJson<T>(
@@ -248,7 +269,7 @@ export class MetaAdsClient {
           lastStatus = response.status;
 
           if (response.status >= 400) {
-            this.mapError(response);
+            this.mapError(response, method === 'GET' && urlObj.pathname.endsWith('/insights'));
           }
 
           return response.bodyText.length > 0 ? (JSON.parse(response.bodyText) as T) : ({} as T);
@@ -411,8 +432,10 @@ export class MetaAdsClient {
     }
 
     for (let poll = 0; poll < maxPolls; poll += 1) {
-      const status = await this.requestJson<MetaAsyncReportStatus>('GET', `/${reportRunId}`);
-      if (status.async_status === 'Job Completed') {
+      const status = await this.requestJson<MetaAsyncReportStatus>('GET', `/${reportRunId}`, {
+        fields: 'async_status,async_percent_completion',
+      });
+      if (status.async_status === 'Job Completed' && status.async_percent_completion === 100) {
         return this.paginateAll<MetaInsightRowRaw>(`/${reportRunId}/insights`, { limit: '500' });
       }
       if (status.async_status === 'Job Failed' || status.async_status === 'Job Skipped') {

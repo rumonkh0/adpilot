@@ -7,6 +7,7 @@ import {
   Platform,
 } from '@adpilot/shared';
 import {
+  AdPilotError,
   AuthError,
   NotSupportedError,
   PermissionError,
@@ -86,6 +87,10 @@ const EU_DSA_COUNTRIES = new Set([
   'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE',
 ]);
 
+const META_CATEGORIES_WITH_RESTRICTED_AGES = new Set([
+  'HOUSING', 'EMPLOYMENT', 'CREDIT', 'FINANCIAL_PRODUCTS_SERVICES',
+]);
+
 const META_DAY_INDEX: Record<AdScheduleWindowDomain['dayOfWeek'], number> = {
   SUN: 0,
   MON: 1,
@@ -144,6 +149,22 @@ function extractTargetedCountries(targeting: Record<string, unknown>): string[] 
     return (targeting['geo'] as unknown[]).map((c) => String(c).toUpperCase());
   }
   return [];
+}
+
+function metaAdSetOptimizationGoal(adSet: Record<string, unknown>): string {
+  return String(adSet['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS');
+}
+
+function buildMetaPromotedObject(adSet: Record<string, unknown>): Record<string, string> | undefined {
+  const pixelId = typeof adSet['pixelId'] === 'string' ? adSet['pixelId'].trim() : '';
+  const productSetId = typeof adSet['productSetId'] === 'string' ? adSet['productSetId'].trim() : '';
+  if (pixelId) {
+    return {
+      pixel_id: pixelId,
+      custom_event_type: String(adSet['conversionEvent'] ?? '').trim() || 'PURCHASE',
+    };
+  }
+  return productSetId ? { product_set_id: productSetId } : undefined;
 }
 
 const META_PLACEMENT_MAP: Readonly<
@@ -572,6 +593,10 @@ export class MetaAdapter implements PlatformAdapter {
         message: 'Special Ad Categories restrict age, gender, and ZIP code targeting on Meta.',
       });
     }
+    if (draft.kind === 'CAMPAIGN') {
+      errors.push(...this.resolveSpecialAdCategoryTargeting(payload).issues);
+    }
+    errors.push(...this.validatePromotedObjects(draft));
 
     const hasCampaignDaily =
       payload['dailyBudgetMicros'] !== undefined && payload['dailyBudgetMicros'] !== null;
@@ -620,13 +645,7 @@ export class MetaAdapter implements PlatformAdapter {
         }
       }
 
-      const rawTargetingInput =
-        typeof s['audience'] === 'object' && s['audience'] !== null
-          ? (s['audience'] as Record<string, unknown>)
-          : typeof s['targeting'] === 'object' && s['targeting'] !== null
-            ? (s['targeting'] as Record<string, unknown>)
-            : {};
-      const targeting = buildMetaTargetingSpec(rawTargetingInput, s['placements']);
+      const targeting = this.buildDraftAdSetTargeting(s);
       const countries = extractTargetedCountries(targeting);
       const targetsEu = countries.some((c) => EU_DSA_COUNTRIES.has(c));
       const hasDsa =
@@ -657,21 +676,6 @@ export class MetaAdapter implements PlatformAdapter {
           }
         }
       });
-
-      const optGoal = String(s['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS');
-      const objective = String(payload['objective'] ?? 'OUTCOME_SALES');
-      if (
-        (objective === 'OUTCOME_SALES' || optGoal === 'OFFSITE_CONVERSIONS') &&
-        !s['pixelId'] &&
-        !s['productSetId']
-      ) {
-        warnings.push({
-          path: `adSets[${idx}].pixelId`,
-          code: 'META_PIXEL_RECOMMENDED',
-          message:
-            'Conversion optimization (OFFSITE_CONVERSIONS) requires a Meta Pixel ID (pixelId) on live accounts.',
-        });
-      }
     });
 
     if (draft.kind === 'CAMPAIGN' && errors.length === 0) {
@@ -698,6 +702,101 @@ export class MetaAdapter implements PlatformAdapter {
       : [];
   }
 
+  private validatePromotedObjects(draft: DraftPayload): ValidationIssue[] {
+    const adSets = draft.kind === 'AD_GROUP'
+      ? [draft.payload]
+      : draft.kind === 'CAMPAIGN' ? this.getDraftAdSets(draft.payload) : [];
+    const issues: ValidationIssue[] = [];
+    adSets.forEach((set, index) => {
+      if (metaAdSetOptimizationGoal(set) === 'OFFSITE_CONVERSIONS' && !buildMetaPromotedObject(set)) {
+        issues.push({
+          path: draft.kind === 'AD_GROUP' ? 'pixelId' : `adSets[${index}].pixelId`,
+          code: 'META_PROMOTED_OBJECT_REQUIRED',
+          message: 'For offsite conversions, select a Meta Pixel and conversion event, or select a product set for catalog ads.',
+        });
+      }
+    });
+    return issues;
+  }
+
+  private buildDraftAdSetTargeting(
+    set: Record<string, unknown>,
+    advantageAudience = false,
+  ): Record<string, unknown> {
+    const audience = set['audience'];
+    const nativeTargeting = set['targeting'];
+    const targeting = typeof audience === 'object' && audience !== null
+      ? audience as Record<string, unknown>
+      : typeof nativeTargeting === 'object' && nativeTargeting !== null
+        ? nativeTargeting as Record<string, unknown>
+        : null;
+    const spec = buildMetaTargetingSpec(targeting, set['placements']);
+    if (this.client.getApiVersionMajor() < 26) return spec;
+
+    const automation = targeting?.['targeting_automation'];
+    return {
+      ...spec,
+      targeting_automation: {
+        advantage_audience: advantageAudience ? 1 : 0,
+        ...(typeof automation === 'object' && automation !== null ? automation : {}),
+      },
+    };
+  }
+
+  private resolveSpecialAdCategoryTargeting(payload: Record<string, unknown>): {
+    countries: string[];
+    issues: ValidationIssue[];
+  } {
+    const categories = payload['specialAdCategories'];
+    if (!Array.isArray(categories) || !categories.some((category) => category !== 'NONE')) {
+      return { countries: [], issues: [] };
+    }
+
+    const adSetTargeting = this.getDraftAdSets(payload).map((set) => this.buildDraftAdSetTargeting(set));
+    const declared = payload['specialAdCategoryCountries'];
+    const issues: ValidationIssue[] = [];
+    if (declared !== undefined && (!Array.isArray(declared) || declared.some(
+      (country) => typeof country !== 'string' || !/^[a-z]{2}$/i.test(country.trim()),
+    ))) {
+      issues.push({
+        path: 'specialAdCategoryCountries',
+        code: 'META_SPECIAL_AD_CATEGORY_COUNTRIES_INVALID',
+        message: 'Enter two-letter country codes for the campaign’s Special Ad Categories.',
+      });
+      return { countries: [], issues };
+    }
+
+    const inferred = adSetTargeting.flatMap(extractTargetedCountries);
+    const countries = [...new Set(declared?.map((country) => String(country).trim().toUpperCase()) ?? inferred)];
+    if (adSetTargeting.length > 0 && countries.length === 0) {
+      issues.push({
+        path: 'specialAdCategoryCountries',
+        code: 'META_SPECIAL_AD_CATEGORY_COUNTRIES_REQUIRED',
+        message: 'Select the audience countries or explicitly declare the campaign’s Special Ad Category countries.',
+      });
+    }
+
+    const ageRestricted = categories.some((category) => META_CATEGORIES_WITH_RESTRICTED_AGES.has(String(category)));
+    adSetTargeting.forEach((targeting, idx) => {
+      const outside = extractTargetedCountries(targeting).filter((country) => !countries.includes(country));
+      if (countries.length > 0 && outside.length > 0) {
+        issues.push({
+          path: `adSets[${idx}].audience.geo`,
+          code: 'META_SPECIAL_AD_CATEGORY_COUNTRY_MISMATCH',
+          message: `Audience countries ${outside.join(', ')} are outside the campaign’s Special Ad Category countries (${countries.join(', ')}).`,
+        });
+      }
+      if (ageRestricted && (Number(targeting['age_min'] ?? 18) !== 18 || Number(targeting['age_max'] ?? 65) !== 65)) {
+        issues.push({
+          path: `adSets[${idx}].audience`,
+          code: 'META_SPECIAL_AD_CATEGORY_AGE',
+          message: 'Set the ad set’s audience age range to 18–65+ for this Special Ad Category.',
+        });
+      }
+    });
+    return { countries, issues };
+  }
+
   private getAdSetBidStrategy(set: Record<string, unknown>): string {
     if (typeof set['bidStrategy'] === 'string') return set['bidStrategy'];
     return parseMicros(String(set['bidAmountMicros'] ?? '0')) > 0n
@@ -706,6 +805,12 @@ export class MetaAdapter implements PlatformAdapter {
   }
 
   private buildCampaignBody(payload: Record<string, unknown>, currency: string): Record<string, unknown> {
+    const specialAdTargeting = this.resolveSpecialAdCategoryTargeting(payload);
+    if (specialAdTargeting.issues.length > 0) {
+      throw new PlatformValidationError('Correct Special Ad Category targeting before publishing.', {
+        errors: specialAdTargeting.issues,
+      });
+    }
     const dailyBudgetMicros =
       payload['dailyBudgetMicros'] !== undefined && payload['dailyBudgetMicros'] !== null
         ? parseMicros(String(payload['dailyBudgetMicros']))
@@ -721,12 +826,18 @@ export class MetaAdapter implements PlatformAdapter {
       special_ad_categories: Array.isArray(payload['specialAdCategories'])
         ? payload['specialAdCategories']
         : [],
+      ...(specialAdTargeting.countries.length > 0
+        ? { special_ad_category_country: specialAdTargeting.countries }
+        : {}),
     };
 
     if (lifetimeBudgetMicros > 0n) {
       campaignBody['lifetime_budget'] = microsToMetaMinorUnits(lifetimeBudgetMicros, currency);
     } else if (dailyBudgetMicros > 0n) {
       campaignBody['daily_budget'] = microsToMetaMinorUnits(dailyBudgetMicros, currency);
+    } else if (this.client.getApiVersionMajor() >= 24) {
+      // Meta requires an explicit choice for ad-set budgets. Preserve independent budgets.
+      campaignBody['is_adset_budget_sharing_enabled'] = false;
     }
 
     if (dailyBudgetMicros > 0n || lifetimeBudgetMicros > 0n) {
@@ -779,6 +890,9 @@ export class MetaAdapter implements PlatformAdapter {
    * -> AdCreatives (IMAGE / VIDEO / CAROUSEL child_attachments / DYNAMIC_CATALOG template_data) -> Ads (PAUSED).
    */
   async publishCampaignTree(draft: DraftPayload): Promise<PublishedCampaignTree> {
+    const errors = this.validatePromotedObjects(draft);
+    if (errors[0]) throw new PlatformValidationError(errors[0].message, { errors });
+
     const actId = ensureMetaActPrefix(draft.accountExternalId);
     const payload = draft.payload;
     const currency = typeof payload['currency'] === 'string' ? payload['currency'] : 'USD';
@@ -811,6 +925,7 @@ export class MetaAdapter implements PlatformAdapter {
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       throw new PlatformValidationError(`Meta created paused campaign ${campaignExternalId} before a child operation failed. ${reason}`, {
+        ...(error instanceof AdPilotError ? error.details : undefined),
         campaignExternalId,
       });
     }
@@ -841,13 +956,7 @@ export class MetaAdapter implements PlatformAdapter {
           ? parseMicros(s['bidAmountMicros'])
           : null;
 
-      const rawTargetingInput =
-        typeof s['audience'] === 'object' && s['audience'] !== null
-          ? (s['audience'] as Record<string, unknown>)
-          : typeof s['targeting'] === 'object' && s['targeting'] !== null
-            ? (s['targeting'] as Record<string, unknown>)
-            : {};
-      const targeting = buildMetaTargetingSpec(rawTargetingInput, s['placements']);
+      const targeting = this.buildDraftAdSetTargeting(s, payload['advantagePlusShopping'] === true);
 
       const schedule = Array.isArray(s['adSchedule'])
         ? (s['adSchedule'] as AdScheduleWindowDomain[])
@@ -858,7 +967,7 @@ export class MetaAdapter implements PlatformAdapter {
         campaign_id: campaignExternalId,
         status: 'PAUSED',
         billing_event: String(s['billingEvent'] ?? 'IMPRESSIONS'),
-        optimization_goal: String(s['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS'),
+        optimization_goal: metaAdSetOptimizationGoal(s),
         ...(!hasCampaignBudget ? { bid_strategy: this.getAdSetBidStrategy(s) } : {}),
         targeting,
       };
@@ -920,14 +1029,8 @@ export class MetaAdapter implements PlatformAdapter {
         adSetBody['dsa_payor'] = dsaPayor;
       }
 
-      if (typeof s['pixelId'] === 'string' && s['pixelId'].length > 0) {
-        adSetBody['promoted_object'] = {
-          pixel_id: s['pixelId'],
-          custom_event_type: String(s['conversionEvent'] ?? 'PURCHASE'),
-        };
-      } else if (typeof s['productSetId'] === 'string' && s['productSetId'].length > 0) {
-        adSetBody['promoted_object'] = { product_set_id: s['productSetId'] };
-      }
+      const promotedObject = buildMetaPromotedObject(s);
+      if (promotedObject) adSetBody['promoted_object'] = promotedObject;
 
       const createdAdSet = await this.client.requestJson<{ id: string }>(
         'POST',
@@ -1042,8 +1145,12 @@ export class MetaAdapter implements PlatformAdapter {
   }
 
   async createAdGroup(draft: DraftPayload): Promise<ExternalRef> {
+    const errors = this.validatePromotedObjects(draft);
+    if (errors[0]) throw new PlatformValidationError(errors[0].message, { errors });
+
     const actId = ensureMetaActPrefix(draft.accountExternalId);
     const payload = draft.payload;
+    const promotedObject = buildMetaPromotedObject(payload);
     const currency = typeof payload['currency'] === 'string' ? payload['currency'] : 'USD';
     const budgetMicros = payload['dailyBudgetMicros']
       ? parseMicros(String(payload['dailyBudgetMicros']))
@@ -1071,7 +1178,8 @@ export class MetaAdapter implements PlatformAdapter {
         campaign_id: String(payload['campaignExternalId'] ?? ''),
         status: 'PAUSED',
         billing_event: String(payload['billingEvent'] ?? 'IMPRESSIONS'),
-        optimization_goal: String(payload['optimizationGoal'] ?? 'OFFSITE_CONVERSIONS'),
+        optimization_goal: metaAdSetOptimizationGoal(payload),
+        ...(promotedObject ? { promoted_object: promotedObject } : {}),
         bid_strategy: bidStrategy,
         ...(lifetimeMicros > 0n
           ? { lifetime_budget: microsToMetaMinorUnits(lifetimeMicros, currency) }
@@ -1083,10 +1191,7 @@ export class MetaAdapter implements PlatformAdapter {
           ? { dsa_beneficiary: payload['dsaBeneficiary'] }
           : {}),
         ...(typeof payload['dsaPayor'] === 'string' ? { dsa_payor: payload['dsaPayor'] } : {}),
-        targeting: buildMetaTargetingSpec(
-          (payload['audience'] ?? payload['targeting'] ?? {}) as Record<string, unknown>,
-          payload['placements'],
-        ),
+        targeting: this.buildDraftAdSetTargeting(payload),
       },
     );
 
@@ -1372,14 +1477,18 @@ export class MetaAdapter implements PlatformAdapter {
           : {}),
       };
     } else {
-      objectStorySpec['link_data'] = {
+      const linkData: Record<string, unknown> = {
         link: input.landingUrl ?? 'https://example.com',
         message: input.body ?? '',
         name: input.headline ?? input.name,
-        ...(input.mediaExternalId ? { image_hash: input.mediaExternalId } : {}),
-        ...(input.mediaUrl ? { picture: input.mediaUrl } : {}),
         ...(input.callToAction ? { call_to_action: { type: input.callToAction } } : {}),
       };
+      if (input.mediaExternalId) {
+        linkData['image_hash'] = input.mediaExternalId;
+      } else if (input.mediaUrl) {
+        linkData['picture'] = input.mediaUrl;
+      }
+      objectStorySpec['link_data'] = linkData;
     }
 
     const created = await this.client.requestJson<{ id: string }>(
@@ -1769,14 +1878,18 @@ export class MetaAdapter implements PlatformAdapter {
     }));
   }
 
-  async listProductCatalogs(accountExternalId: string): Promise<ProductCatalogDomain[]> {
-    const actId = ensureMetaActPrefix(accountExternalId);
+  private async getOwningBusinessId(actId: string): Promise<string | undefined> {
     const accountInfo = await this.client.requestJson<{ business?: { id?: string } }>(
       'GET',
       `/${actId}`,
       { fields: 'business' },
     );
-    const businessId = accountInfo.business?.id;
+    return accountInfo.business?.id;
+  }
+
+  async listProductCatalogs(accountExternalId: string): Promise<ProductCatalogDomain[]> {
+    const actId = ensureMetaActPrefix(accountExternalId);
+    const businessId = await this.getOwningBusinessId(actId);
     if (!businessId) {
       return [];
     }
@@ -1818,6 +1931,12 @@ export class MetaAdapter implements PlatformAdapter {
 
   async createExperiment(input: CreateExperimentInput): Promise<ExternalRef> {
     const actId = ensureMetaActPrefix(input.accountExternalId);
+    const businessId = await this.getOwningBusinessId(actId);
+    if (!businessId) {
+      throw new PlatformValidationError('Meta split tests require an ad account owned by a Business Portfolio.', {
+        accountExternalId: actId,
+      });
+    }
     const startUnix = input.startDate
       ? Math.floor(new Date(`${input.startDate}T00:00:00Z`).getTime() / 1000)
       : Math.floor(Date.now() / 1000) + 86_400; // Future start = paused/scheduled state
@@ -1827,7 +1946,7 @@ export class MetaAdapter implements PlatformAdapter {
 
     const created = await this.client.requestJson<{ id: string }>(
       'POST',
-      `/${actId}/ad_studies`,
+      `/${businessId}/ad_studies`,
       undefined,
       {
         name: input.name,

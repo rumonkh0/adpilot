@@ -19,7 +19,7 @@ import {
   SelectValue,
 } from '@/shared/ui';
 import { fmtDateTime } from '@/shared/utils/format';
-import { DraftStatusSchema } from '../model';
+import { DraftStatusSchema, getPartialMetaCampaignId } from '../model';
 import { useDraftsList } from '../queries';
 
 const DRAFT_STATUSES = DraftStatusSchema.options;
@@ -64,7 +64,9 @@ export function DraftsTab(): React.ReactElement {
       {
         id: 'status',
         header: 'Pipeline Status',
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+        cell: ({ row }) => getPartialMetaCampaignId(row.original)
+          ? <StatusBadge status="PARTIAL" label="Partial publish" />
+          : <StatusBadge status={row.original.status} />,
       },
       {
         id: 'createdBy',

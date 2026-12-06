@@ -114,6 +114,12 @@ export function isDraftTerminalError(status: DraftStatus): boolean {
   return status === 'REJECTED' || status === 'FAILED';
 }
 
+export function getPartialMetaCampaignId(draft: DraftSummary): string | null {
+  return draft.status === 'FAILED' && draft.platform === 'META' && draft.kind === 'CAMPAIGN'
+    ? draft.externalRef
+    : null;
+}
+
 export function extractTargetCampaignId(draft: DraftDetail): string | null {
   const cid = draft.payload['campaignId'];
   return typeof cid === 'string' && cid.length > 0 ? cid : null;

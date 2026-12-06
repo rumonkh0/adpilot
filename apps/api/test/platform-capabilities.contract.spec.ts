@@ -55,7 +55,10 @@ function createMetaStubHttpClient(): PlatformHttpClient {
         return jsonResp({ data: [] });
       }
       if (req.url.includes('/run_cap_1')) {
-        return jsonResp({ id: 'run_cap_1', async_status: 'Job Completed' });
+        return jsonResp({ id: 'run_cap_1', async_status: 'Job Completed', async_percent_completion: 100 });
+      }
+      if (req.method === 'GET' && new URL(req.url).searchParams.get('fields') === 'business') {
+        return jsonResp({ business: { id: 'meta-business-123' } });
       }
       if (req.method === 'POST') {
         return jsonResp({ id: 'meta-999' });

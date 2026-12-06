@@ -35,6 +35,7 @@ import { ConfirmWriteDialog, GuardrailChecklist } from '@/shared/writes';
 import {
   DRAFT_PIPELINE_STEPS,
   extractTargetCampaignId,
+  getPartialMetaCampaignId,
   isDraftTerminalError,
   parseStoredGuardrail,
   parseStoredValidation,
@@ -179,6 +180,7 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
 
   const currentRank = STEP_RANK[draft.status];
   const terminalError = isDraftTerminalError(draft.status);
+  const partialCampaignId = getPartialMetaCampaignId(draft);
   const targetCampaignId = extractTargetCampaignId(draft);
   const campaignDisplayName =
     typeof draft.payload['name'] === 'string' && draft.payload['name'].length > 0
@@ -219,7 +221,9 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
               {draft.kind.replace(/_/g, ' ')} Draft
             </h1>
             <PlatformBadge platform={draft.platform} />
-            <StatusBadge status={draft.status} />
+            {partialCampaignId
+              ? <StatusBadge status="PARTIAL" label="Partial publish" />
+              : <StatusBadge status={draft.status} />}
             <Badge variant="outline" className="font-mono text-[11px]">
               v{draft.version}
             </Badge>
@@ -229,7 +233,7 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
             <span>Author: {draft.createdBy}</span>
             {draft.approvedBy && <span>Approved by: {draft.approvedBy}</span>}
             <span>Updated: {fmtDateTime(draft.updatedAt)}</span>
-            {draft.externalRef && (
+            {draft.externalRef && !partialCampaignId && (
               <span className="font-mono">externalRef: {draft.externalRef}</span>
             )}
           </div>
@@ -239,6 +243,11 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
           {canValidate && isPublishableKind && (
             <Button asChild variant="outline" size="sm">
               <Link to={`/builder/${draft.id}/edit`}>Edit in Builder</Link>
+            </Button>
+          )}
+          {draft.status === 'FAILED' && isPublishableKind && !isModificationDraft && (
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/builder/new?copyFrom=${draft.id}`}>Edit as New Draft</Link>
             </Button>
           )}
           {canValidate && (
@@ -332,7 +341,18 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
           })}
         </div>
 
-        {(draft.status === 'REJECTED' || draft.status === 'FAILED') && (
+        {partialCampaignId ? (
+          <div className="mt-4 space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs">
+            <p className="font-semibold">Campaign created paused in Meta · {partialCampaignId}</p>
+            <p>{draft.errorMessage?.replace(
+              /^(?:Check the provider for partially created or updated resources before creating a replacement\. )?Meta created paused campaign \d+ before a child operation failed\. /,
+              '',
+            ) || 'A later publish step failed.'}</p>
+            <p className="text-muted-foreground">
+              Review the existing campaign and its ad sets and ads in Meta before publishing a replacement.
+            </p>
+          </div>
+        ) : terminalError && (
           <div className="mt-4 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-500">
             <strong>{draft.status}:</strong>{' '}
             {draft.errorMessage ?? 'No additional error details recorded.'}
@@ -515,7 +535,7 @@ export function DraftDetailView({ draftId }: { draftId: string }): React.ReactEl
       />
 
       <ConfirmWriteDialog
-        open={publishOpen}
+        open={publishOpen && canPublish}
         onOpenChange={setPublishOpen}
         title={isModificationDraft ? 'Publish Campaign Changes' : 'Publish Draft (PAUSED)'}
         description={

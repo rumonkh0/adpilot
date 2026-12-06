@@ -671,6 +671,17 @@ export function StepTargetingDiscovery({
           </div>
         )}
 
+        {(state.metaCatalogId.trim() || activeSet.productSetId) && (
+          <div className="mt-3 max-w-sm space-y-1">
+            <Label htmlFor="adset-product-set">Ad Set Product Set ID</Label>
+            <Input
+              id="adset-product-set"
+              value={activeSet.productSetId}
+              onChange={(e) => updateActiveSet({ productSetId: e.target.value })}
+            />
+          </div>
+        )}
+
         <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-4">
           <div className="space-y-1.5">
             <Label htmlFor="meta-geo">Geo Countries (ISO codes)</Label>
@@ -732,6 +743,13 @@ export function StepTargetingDiscovery({
             />
           </div>
         </div>
+
+        {state.specialAdCategories.length > 0 && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            AdPilot declares the ad sets’ audience countries on the campaign. Use ages 18–65+ for
+            housing, employment, and financial Special Ad Categories.
+          </p>
+        )}
 
         {metaAudiences.length > 0 && (
           <div className="mt-4 space-y-2 border-t border-border pt-4">

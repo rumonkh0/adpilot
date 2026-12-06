@@ -10,6 +10,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { supportsCapability } from '../../adapters/platform-capabilities';
 import {
+  AdPilotError,
   InvalidStateError,
   NotFoundError,
   NotSupportedError,
@@ -66,6 +67,7 @@ export class DraftPublisherService {
     await this.assertPublishable(draft);
 
     let claimedVersion: number | undefined;
+    let partialCampaignExternalId: string | undefined;
 
     const mode = draft.account.connection.mode as DbMode;
     const payload = (draft.payload as Record<string, unknown>) ?? {};
@@ -129,11 +131,30 @@ export class DraftPublisherService {
       onFailure: async (err) => {
         if (claimedVersion === undefined) return;
         const msg = err instanceof Error ? err.message : String(err);
+        const campaignExternalId = err instanceof AdPilotError
+          ? err.details?.['campaignExternalId']
+          : undefined;
+        if (
+          draft.platform === 'META' && draft.kind === 'CAMPAIGN' &&
+          typeof campaignExternalId === 'string' && /^\d+$/.test(campaignExternalId)
+        ) {
+          partialCampaignExternalId = campaignExternalId;
+        }
         await this.repo.updateDraftWithVersion(draft.id, claimedVersion, {
           status: 'FAILED',
-          errorMessage: `Check the provider for partially created or updated resources before creating a replacement. ${msg}`,
+          externalRef: partialCampaignExternalId,
+          errorMessage: partialCampaignExternalId
+            ? msg
+            : `Check the provider for partially created or updated resources before creating a replacement. ${msg}`,
         });
       },
+      failedAfter: () => partialCampaignExternalId
+        ? {
+            draftStatus: 'FAILED',
+            externalRef: partialCampaignExternalId,
+            platformStatusAtCreation: 'PAUSED',
+          }
+        : undefined,
       execute: async () => {
         const claimed = await this.repo.updateDraftWithVersion(draft.id, body.version, {
           status: 'PUBLISHING',
