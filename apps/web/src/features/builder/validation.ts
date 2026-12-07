@@ -294,12 +294,13 @@ export function validateBuilderState(state: BuilderState): BuilderValidationRepo
         message: 'Google Shopping campaigns require a Merchant Center ID.',
       });
     }
-    if (!/^[A-Z]{2}$/.test(state.googleSalesCountry.trim().toUpperCase())) {
+    const feedLabel = state.googleFeedLabel.trim().toUpperCase();
+    if (feedLabel && !/^[A-Z0-9_-]{1,20}$/.test(feedLabel)) {
       issues.push({
         step: 1,
         severity: 'error',
-        code: 'SALES_COUNTRY_INVALID',
-        message: 'Enter a 2-letter ISO Sales Country code (e.g. BD, US).',
+        code: 'FEED_LABEL_INVALID',
+        message: 'Use up to 20 uppercase letters, numbers, hyphens, or underscores in the feed label.',
       });
     }
   }

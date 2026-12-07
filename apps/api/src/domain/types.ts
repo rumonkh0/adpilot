@@ -7,6 +7,7 @@ import {
   Money,
   OrderStatus,
   Platform,
+  WebsiteRemarketingRule,
 } from '@adpilot/shared';
 
 export type CreativeTypeDomain =
@@ -478,6 +479,7 @@ export interface CreateCustomAudienceInput {
   readonly kind: 'CUSTOM_LIST' | 'WEBSITE_REMARKETING';
   readonly description?: string;
   readonly retentionDays: number;
+  readonly rule?: WebsiteRemarketingRule;
 }
 
 export interface HashedAudienceMembersInput {

@@ -1,4 +1,4 @@
-import { createMoney } from '@adpilot/shared';
+import { createMoney, CreateCustomAudienceRequestSchema } from '@adpilot/shared';
 import { GoogleAdapter } from '../src/adapters/google/google.adapter';
 import { MetaAdapter, buildMetaTargetingSpec } from '../src/adapters/meta/meta.adapter';
 import {
@@ -6,6 +6,7 @@ import {
   NotSupportedError,
   PermissionError,
   PlatformValidationError,
+  ValidationError,
 } from '../src/common/errors/adpilot.error';
 import {
   ApiCallLogEntry,
@@ -71,6 +72,121 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       customerId: '123-456-7890',
       loginCustomerId: '999-000-1111',
     };
+
+    it('sends a v26 Shopping feed label only when configured, including legacy drafts', async () => {
+      const settings: unknown[] = [];
+      const adapter = new GoogleAdapter({
+        credentials,
+        mode: 'SANDBOX',
+        httpClient: {
+          async request(req) {
+            if (req.url.endsWith('/token')) return jsonResp(googleFixtures.oauthToken);
+            const body = parseJsonBody(req.body);
+            expect(body['validateOnly']).toBe(true);
+            settings.push(googleOperations(body, 'campaign')[0]?.create['shoppingSetting']);
+            return jsonResp({});
+          },
+        },
+      });
+      for (const feed of [{ feedLabel: 'LOCAL_FOOD' }, { salesCountry: 'bd' }, {}]) {
+        const report = await adapter.validateDraft({
+          accountExternalId: '1234567890', platform: 'GOOGLE', kind: 'CAMPAIGN',
+          payload: { name: 'Shopping', channelType: 'SHOPPING', merchantId: '450', dailyBudgetMicros: '5000000', ...feed },
+        });
+        expect(report.valid).toBe(true);
+      }
+      const standard = { merchantId: '450', campaignPriority: 0, enableLocal: false };
+      expect(settings).toEqual([
+        { ...standard, feedLabel: 'LOCAL_FOOD' },
+        { ...standard, feedLabel: 'BD' },
+        standard,
+      ]);
+    });
+
+    it('retains and validates a remarketing URL rule before sending the v26 user list', async () => {
+      const input = CreateCustomAudienceRequestSchema.parse({
+        accountId: 'ab1d2b91-c59b-4164-b83b-5b96d5cd9f9a',
+        name: 'Store Visitors',
+        kind: 'WEBSITE_REMARKETING',
+        retentionDays: 30,
+        rule: { ruleType: 'URL_CONTAINS', urlSubstring: ' store.example.com ' },
+      });
+      const accountExternalId = '1234567890';
+      const request = jest.fn(async (req: PlatformHttpRequest) => {
+        if (req.url.endsWith('/token')) return jsonResp(googleFixtures.oauthToken);
+        expect(req.url).toContain('/userLists:mutate');
+        expect(parseJsonBody(req.body)['operations']).toMatchObject([{
+          create: { ruleBasedUserList: { flexibleRuleUserList: {
+            inclusiveRuleOperator: 'AND',
+            inclusiveOperands: [{
+              lookbackWindowDays: '30',
+              rule: { ruleItemGroups: [{ ruleItems: [{
+                name: 'url__', stringRuleItem: { operator: 'CONTAINS', value: 'store.example.com' },
+              }] }] },
+            }],
+          } } },
+        }]);
+        return jsonResp({ results: [{ resourceName: 'customers/1234567890/userLists/601' }] });
+      });
+      const adapter = new GoogleAdapter({ credentials, mode: 'LIVE', httpClient: { request } });
+
+      await expect(adapter.createCustomAudience({ ...input, accountExternalId, rule: undefined }))
+        .rejects.toBeInstanceOf(ValidationError);
+      expect(request).not.toHaveBeenCalled();
+      await expect(adapter.createCustomAudience({ ...input, accountExternalId }))
+        .resolves.toMatchObject({ externalId: '601', kind: 'WEBSITE_REMARKETING' });
+    });
+
+    it('replaces and clears only Google ad schedule criteria, and reads the provider state back', async () => {
+      const name = 'customers/1234567890/campaignCriteria/902~71';
+      const row = (dayOfWeek: string, startHour: number, endHour: number) => ({
+        campaign: { id: '902' },
+        campaignCriterion: { resourceName: name, adSchedule: { dayOfWeek, startHour, endHour } },
+      });
+      let schedules = [row('MONDAY', 9, 17)];
+      const writes: unknown[] = [];
+      const adapter = new GoogleAdapter({
+        credentials,
+        mode: 'SANDBOX',
+        httpClient: {
+          async request(req) {
+            if (req.url.endsWith('/token')) return jsonResp(googleFixtures.oauthToken);
+            const body = parseJsonBody(req.body);
+            if (req.url.endsWith('/campaignCriteria:mutate')) {
+              const operations = body['operations'] as Array<{ remove?: string; create?: { adSchedule: { dayOfWeek: string; startHour: number; endHour: number } } }>;
+              writes.push(operations);
+              for (const operation of operations) {
+                if (operation.remove) schedules = schedules.filter((s) => s.campaignCriterion.resourceName !== operation.remove);
+                if (operation.create) {
+                  const w = operation.create.adSchedule;
+                  schedules.push(row(w.dayOfWeek, w.startHour, w.endHour));
+                }
+              }
+              return jsonResp({});
+            }
+            const query = String(body['query']);
+            if (query.includes("campaign_criterion.type = 'AD_SCHEDULE'")) return jsonResp([{ results: schedules }]);
+            if (query.includes(' FROM campaign')) return jsonResp([{ results: [{ campaign: { id: '902', status: 'PAUSED', name: 'Test' } }] }]);
+            return jsonResp([]);
+          },
+        },
+      });
+      const ref = { platform: 'GOOGLE', accountExternalId: '1234567890', entityType: 'CAMPAIGN', externalId: '902' } as const;
+      const replacement = [{ dayOfWeek: 'TUE', startHour: 10, endHour: 18 }] as const;
+      await adapter.updateSchedule(ref, replacement);
+      await adapter.updateSchedule(ref, replacement);
+      expect(writes).toEqual([[{ remove: name }, {
+        create: { campaign: 'customers/1234567890/campaigns/902', adSchedule: {
+          dayOfWeek: 'TUESDAY', startHour: 10, endHour: 18, startMinute: 'ZERO', endMinute: 'ZERO',
+        } },
+      }]]);
+      expect((await adapter.listStructure(ref.accountExternalId)).campaigns[0]?.adSchedule).toEqual(replacement);
+
+      await adapter.updateSchedule(ref, []);
+      expect(writes).toHaveLength(2);
+      expect(writes[1]).toEqual([{ remove: name }]);
+      expect((await adapter.listStructure(ref.accountExternalId)).campaigns[0]?.adSchedule).toEqual([]);
+    });
 
     it('normalizes accounts, structure, metrics (BigInt micros), breakdowns, search terms, and auction insights', async () => {
       const apiLogs: ApiCallLogEntry[] = [];
@@ -1688,7 +1804,8 @@ describe('Real Adapter Contract Tests against Fixtures (Zero Network)', () => {
       const structureGaqls = requests
         .filter((r) => r.url.includes('googleAds:searchStream'))
         .map((r) => String(r.body['query']));
-      expect(structureGaqls.some((q) => q.includes("status != 'REMOVED'"))).toBe(false);
+      const historyQueries = structureGaqls.filter((q) => !q.includes("campaign_criterion.type = 'AD_SCHEDULE'"));
+      expect(historyQueries.some((q) => q.includes("status != 'REMOVED'"))).toBe(false);
 
       // 2. fetchMetrics & fetchQuality emit matching composite IDs
       const adMetrics = await adapter.fetchMetrics({

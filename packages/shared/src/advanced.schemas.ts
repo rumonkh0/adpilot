@@ -98,12 +98,19 @@ export type PublishCreativeResponse = z.infer<typeof PublishCreativeResponseSche
 export const AudienceKindSchema = z.enum(['CUSTOM_LIST', 'WEBSITE_REMARKETING', 'LOOKALIKE']);
 export type AudienceKindType = z.infer<typeof AudienceKindSchema>;
 
+export const WebsiteRemarketingRuleSchema = z.object({
+  ruleType: z.literal('URL_CONTAINS'),
+  urlSubstring: z.string().trim().min(1).max(1000),
+});
+export type WebsiteRemarketingRule = z.infer<typeof WebsiteRemarketingRuleSchema>;
+
 export const CreateCustomAudienceRequestSchema = z.object({
   accountId: z.string().uuid(),
   name: z.string().min(1).max(160),
   kind: z.enum(['CUSTOM_LIST', 'WEBSITE_REMARKETING']).default('CUSTOM_LIST'),
   description: z.string().max(500).optional(),
   retentionDays: z.number().int().min(1).max(540).default(90),
+  rule: WebsiteRemarketingRuleSchema.optional(),
 });
 export type CreateCustomAudienceRequest = z.infer<typeof CreateCustomAudienceRequestSchema>;
 
@@ -209,6 +216,7 @@ export type SendConversionEventsRequest = z.infer<typeof SendConversionEventsReq
 export const SendConversionEventsResponseSchema = z.object({
   sent: z.number().int(),
   deduplicatedSkipped: z.number().int(),
+  failures: z.array(z.object({ index: z.number().int().nonnegative(), message: z.string() })).optional(),
 });
 export type SendConversionEventsResponse = z.infer<typeof SendConversionEventsResponseSchema>;
 

@@ -48,7 +48,11 @@ import {
   normalizeAndHashPhone,
   sha256Hex,
 } from '../../common/crypto/pii-hash';
-import { NotFoundError, ValidationError } from '../../common/errors/adpilot.error';
+import {
+  NotFoundError,
+  PlatformValidationError,
+  ValidationError,
+} from '../../common/errors/adpilot.error';
 import { RequestContext } from '../../common/request-id/request-context.decorator';
 import { GuardedWriteExecutor } from '../../common/write-pipeline/guarded-write.executor';
 import { CreativeTypeDomain, HashedServerConversionEvent } from '../../domain';
@@ -361,6 +365,7 @@ export class PlatformOpsService {
           kind: body.kind,
           description: body.description,
           retentionDays: body.retentionDays,
+          rule: body.rule,
         });
 
         return this.repo.upsertAudience({
@@ -594,10 +599,12 @@ export class PlatformOpsService {
     const existingKeys = await this.repo.findExistingEventDedupeKeys(candidateKeys);
 
     const seenInBatch = new Set<string>();
-    const freshEvents = body.events.filter((ev) => {
+    const freshEventIndexes: number[] = [];
+    const freshEvents = body.events.filter((ev, index) => {
       const key = `${tracker.id}:${ev.eventId}`;
       if (existingKeys.has(key) || seenInBatch.has(key)) return false;
       seenInBatch.add(key);
+      freshEventIndexes.push(index);
       return true;
     });
 
@@ -668,12 +675,38 @@ export class PlatformOpsService {
           }),
         );
 
-        return { sent: received, deduplicatedSkipped };
+        const failures = Array.from(failedByIndex, ([index, message]) => ({
+          index: freshEventIndexes[index]!,
+          message,
+        }));
+        const result = {
+          sent: received,
+          deduplicatedSkipped,
+          ...(failures.length > 0 ? { failures } : {}),
+        };
+        if (received === 0 && failures.length > 0) {
+          throw new PlatformValidationError(
+            'The ad platform rejected all submitted conversion events.',
+            result,
+          );
+        }
+        return result;
+      },
+      failedAfter: (err) => {
+        const details = err instanceof PlatformValidationError ? err.details : undefined;
+        if (!Array.isArray(details?.['failures'])) return undefined;
+        return {
+          trackerId: tracker.id,
+          sent: details['sent'],
+          deduplicatedSkipped,
+          failed: details['failures'].length,
+        };
       },
       after: (res) => ({
         trackerId: tracker.id,
         sent: res.sent,
         deduplicatedSkipped: res.deduplicatedSkipped,
+        ...(res.failures ? { failed: res.failures.length } : {}),
       }),
     });
   }

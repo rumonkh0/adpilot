@@ -1,5 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { requestIdContext } from '../request-id/request-id.middleware';
 import { ApiCallLogEntry, ApiCallLogWriter } from './http-client';
 
 @Injectable()
@@ -20,7 +21,7 @@ export class ApiCallLogService {
             latencyMs: entry.latencyMs,
             retryCount: entry.retryCount,
             error: entry.error,
-            requestId: entry.requestId ?? requestId ?? null,
+            requestId: entry.requestId ?? requestId ?? requestIdContext.getStore() ?? null,
           },
         });
       } catch {

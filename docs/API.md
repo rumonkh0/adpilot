@@ -573,6 +573,7 @@ Runs platform validate-only (no change on the platform) **and** guardrail checks
 ```json
 {
   "status": "VALIDATED",
+  "version": 3,
   "valid": true,
   "errors": [],
   "warnings": [ { "path": "adGroups[0].ads[0].headlines", "code": "FEW_HEADLINES", "message": "Add more headlines for better RSA performance." } ],
@@ -586,7 +587,7 @@ Runs platform validate-only (no change on the platform) **and** guardrail checks
   }
 }
 ```
-If invalid → `422 PLATFORM_VALIDATION_FAILED` or `422 GUARDRAIL_BLOCKED`; the draft stays `DRAFT` and the attempt is audited.
+An invalid draft returns `422 PLATFORM_VALIDATION_FAILED`. The error includes the saved draft version in `details.version`, which clients can use for the next edit or rejection. A guardrail rejection returns `422 GUARDRAIL_BLOCKED`. Both outcomes leave the draft in `DRAFT` and record the attempt in the audit log.
 
 ### 3.6 `POST /drafts/:id/approve` and `POST /drafts/:id/reject` → `200`
 - `POST /drafts/:id/approve`: Body `{ "version": 3, "note": "Looks good" }`. Moves `VALIDATED` (or `PENDING_APPROVAL`) → `APPROVED`.
@@ -916,7 +917,8 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
   - **Google Ads `v26` compliance:** Sends explicit bidding objects (`maximizeConversions`, `maximizeConversionValue`, `manualCpc`, `targetSpend`), Search `networkSettings`, `containsEuPoliticalAdvertising`, `startDateTime`/`endDateTime`, and full Performance Max `assetGroupAssets` + `assetGroupSignals` + `brandGuidelinesEnabled`.
   - **Meta Marketing API `v22.0` compliance:** Enforces `bid_strategy` (`LOWEST_COST_WITHOUT_CAP` / `LOWEST_COST_WITH_BID_CAP`), isolates CBO vs. ABO budgets, validates `lifetime_budget` + `end_time` on dayparted Ad Sets, and supports EU DSA (`dsaBeneficiary` / `dsaPayor`), Advantage+ Shopping, and Dynamic Product Catalogs (`catalogId`).
 - **`PATCH /campaigns/:id/budget` & `PATCH /ad-groups/:id/budget`**: Accept `dailyBudgetMicros` or `lifetimeBudgetMicros`, guarded by `maxDailyBudgetMicros` / `maxLifetimeBudgetMicros` and `maxChangePct`.
-- **`PATCH /campaigns/:id/schedule` & `PATCH /ad-groups/:id/schedule`**: Update dayparting windows (`[{ dayOfWeek: "MON", startHour: 8, endHour: 20, bidModifier: 1.15 }]`).
+- **`PATCH /campaigns/:id/schedule` & `PATCH /ad-groups/:id/schedule`** update dayparting windows (`[{ dayOfWeek: "MON", startHour: 8, endHour: 20, bidModifier: 1.15 }]`). On Google, a campaign update replaces its schedule criteria and an empty `schedule` clears them. Structure sync reads the resulting schedule from Google.
+- Google Shopping drafts use `merchantId` and an optional `feedLabel`. The adapter also accepts the two-letter `salesCountry` value from older drafts as a feed label.
 
 ### 7B.2 Media File Uploads & Live Creative Publishing
 - **`GET /media?accountId=&kind=`**: Lists uploaded image/video assets (`sha256`, `sizeBytes`, `url`, `externalId`).
@@ -925,13 +927,13 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 
 ### 7B.3 Audiences, Customer Match & Meta Lookalike Audiences
 - **`GET /audiences?accountId=&sync=true`**: Lists (and optionally syncs) Custom, Website Remarketing, and Lookalike audiences.
-- **`POST /audiences` → `201`**: Creates a Custom Audience or Google Customer Match / Remarketing user list.
+- **`POST /audiences` → `201`** creates a Custom Audience or Google Customer Match / Remarketing user list. Google website remarketing requires `kind: "WEBSITE_REMARKETING"` and `rule: { "ruleType": "URL_CONTAINS", "urlSubstring": "example.com" }`.
 - **`POST /audiences/:id/members` → `200`**: Normalizes and SHA-256 hashes raw emails/phones in memory (`normalizeAndHashEmail`, `normalizeAndHashPhone`) and attaches Google Consent Mode v2 (`consent: { adUserData, adPersonalization }`) before uploading to Meta `/{audience_id}/users` or Google `offlineUserDataJobs`; **zero raw PII is ever stored or written to `audit_log`**.
 - **`POST /audiences/lookalike` → `201`**: Creates a Meta Lookalike Audience (`country`, `ratio` 1%–20%) from a seed audience.
 
 ### 7B.4 Pixels, Conversion Trackers & Deduplicated Server-Side CAPI / Offline Conversions
 - **`GET /conversions/trackers?accountId=&sync=true`** & **`POST /conversions/trackers` → `201`**: Manage Meta Pixels (`/adspixels`), Custom Conversions (`/customconversions`), and Google Conversion Actions (`conversionActions:mutate`).
-- **`POST /conversions/events` → `200`**: Sends server-side conversions to Meta CAPI (`/{pixel_id}/events` with `client_ip_address`, `client_user_agent`, `fbp`, `fbc`, and SHA-256 `em`/`ph`) or Google Enhanced Click Conversions (`:uploadClickConversions` with `consent` and exact millisecond-free `yyyy-mm-dd hh:mm:ss+00:00` timestamps), deduplicating on `(trackerId, eventId)` via `conversion_event_logs`.
+- **`POST /conversions/events`** sends server-side conversions to Meta CAPI or Google `:uploadClickConversions` and deduplicates on `(trackerId, eventId)`. A `200` response includes `sent` and `deduplicatedSkipped`, plus `failures` when Google rejects individual events. Each failure contains its zero-based index in the original request and a message. If every submitted Google event is rejected, AdPilot records the failures and returns `422 PLATFORM_VALIDATION_FAILED` with those fields in `details`.
 
 ### 7B.5 Discovery: Live Targeting Autocomplete & Google Keyword Planner
 - **`GET /discovery/targeting?accountId=&q=&type=INTEREST|BEHAVIOR|GEO`**: Queries Meta `/search` (`adinterest`, `adbehavior`, `adgeolocation`) or Google `user_interest` / `geo_target_constant`.
@@ -983,6 +985,7 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 |---|---|---|
 | GET | `/health` | 4.5 |
 | GET | `/health/connections` | 4.4 |
+| GET | `/health/auth-check` | 1.2 |
 | GET | `/connections`, `/accounts` | 4.1 |
 | POST, PATCH | `/connections`, `/connections/:id` | 4.2 |
 | POST | `/connections/:platform/test` | 4.3 |
@@ -991,6 +994,7 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | GET | `/analytics/overview` | 2.1 |
 | GET | `/analytics/timeseries` | 2.2 |
 | GET | `/analytics/campaigns` | 2.3 |
+| GET | `/analytics/entities/:type/:id` | 2.3 |
 | GET | `/analytics/breakdown` | 2.4 |
 | GET | `/analytics/search-terms` | 2.5 |
 | GET | `/analytics/quality-score` | 2.6 |
@@ -1008,6 +1012,7 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | GET | `/campaigns/:id` | 3.8 |
 | POST | `/campaigns/:id/activate` | 3.8 |
 | PATCH | `/campaigns/:id/status`, `/campaigns/:id/budget` | 3.8 |
+| PATCH | `/campaigns/:id/schedule`, `/ad-groups/:id/schedule` | 7B.1 |
 | GET | `/ad-groups/:id` | 3.9 |
 | PATCH | `/ad-groups/:id/status`, `/ad-groups/:id/budget`, `/ad-groups/:id/targeting` | 3.9 |
 | GET, PATCH | `/ads/:id`, `/ads/:id/status` | 3.10 |
@@ -1020,7 +1025,13 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | GET, POST, DELETE | `/annotations`, `/annotations/:id` | 6.5 |
 | GET | `/analytics/attribution` | 7.1 |
 | GET | `/analytics/funnel`, `/analytics/seo/keywords` | 7.2 |
+| POST | `/analytics/funnel/ingest`, `/analytics/funnel/sync`, `/analytics/seo/ingest`, `/analytics/seo/sync` | 7.2 |
 | GET, POST | `/ai/recommendations`, `/ai/recommendations/:id/create-draft` | 7.3 |
+| GET, POST | `/media`, `/media/upload`, `/creatives/:id/publish` | 7B.2 |
+| GET, POST | `/audiences`, `/audiences/:id/members`, `/audiences/lookalike` | 7B.3 |
+| GET, POST | `/conversions/trackers`, `/conversions/events` | 7B.4 |
+| GET, POST | `/discovery/targeting`, `/discovery/pages`, `/discovery/keyword-ideas` | 7B.5 |
+| GET, POST | `/extensions`, `/extensions/:id/sync-leads`, `/leads`, `/catalogs`, `/experiments` | 7B.6 |
 | POST | `/webhooks/orders`, `/webhooks/leads` | 7B.7 |
 | GET | `/webhooks/leads` | 7B.7 |
 | PATCH | `/campaigns/:id/bidding` | 7B.7 |

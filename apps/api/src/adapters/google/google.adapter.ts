@@ -1,4 +1,5 @@
 import {
+  DayOfWeekEnumSchema,
   EntityStatus,
   microsToDecimalString,
   Money,
@@ -10,6 +11,7 @@ import {
   NotSupportedError,
   PermissionError,
   PlatformValidationError,
+  ValidationError,
 } from '../../common/errors/adpilot.error';
 import {
   AccountStructure,
@@ -83,7 +85,7 @@ import {
   normalizeGoogleSearchTermRow,
   resolveGoogleCountryCriterionId,
 } from './google.normalizer';
-import { GoogleAdsCredentials } from './google.types';
+import { GoogleAdsCredentials, GoogleGaqlRow } from './google.types';
 import { GoogleCampaignPlan, GoogleMutationResults, records, requireResourceName } from './google-campaign-plan';
 
 function extractResourceId(resourceName?: string): string {
@@ -189,6 +191,33 @@ function buildScheduleOperations(campaign: string, schedule: readonly AdSchedule
   }));
 }
 
+const GOOGLE_SCHEDULE_MINUTE_FRACTIONS: Readonly<Record<string, number>> = {
+  ZERO: 0,
+  FIFTEEN: 0.25,
+  THIRTY: 0.5,
+  FORTY_FIVE: 0.75,
+};
+
+function normalizeScheduleWindow(row: GoogleGaqlRow): AdScheduleWindowDomain | undefined {
+  const schedule = row.campaignCriterion?.adSchedule;
+  const bidModifier = row.campaignCriterion?.bidModifier;
+  const day = DayOfWeekEnumSchema.safeParse(schedule?.dayOfWeek?.slice(0, 3));
+  if (!schedule || !day.success || schedule.endHour === undefined) return undefined;
+
+  const startFraction = GOOGLE_SCHEDULE_MINUTE_FRACTIONS[schedule.startMinute ?? 'ZERO'] ?? 0;
+  const endFraction = GOOGLE_SCHEDULE_MINUTE_FRACTIONS[schedule.endMinute ?? 'ZERO'] ?? 0;
+  return {
+    dayOfWeek: day.data,
+    startHour: (schedule.startHour ?? 0) + startFraction,
+    endHour: schedule.endHour + endFraction,
+    ...(bidModifier !== undefined && bidModifier !== 1 ? { bidModifier } : {}),
+  };
+}
+
+function scheduleKey(window: AdScheduleWindowDomain): string {
+  return `${window.dayOfWeek}:${window.startHour}:${window.endHour}:${window.bidModifier ?? 1}`;
+}
+
 export class GoogleAdapter implements PlatformAdapter {
   public readonly platform: Platform = 'GOOGLE';
   private readonly client: GoogleAdsClient;
@@ -218,7 +247,7 @@ export class GoogleAdapter implements PlatformAdapter {
   }
 
   async listStructure(accountExternalId: string): Promise<AccountStructure> {
-    const [accountRows, campaignRows, adGroupRows, adRows, kwRows, negRows] = await Promise.all([
+    const [accountRows, campaignRows, adGroupRows, adRows, kwRows, negRows, scheduleRows] = await Promise.all([
       this.client.searchStream(
         accountExternalId,
         `SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone, customer.status FROM customer LIMIT 1`,
@@ -243,6 +272,7 @@ export class GoogleAdapter implements PlatformAdapter {
         accountExternalId,
         `SELECT campaign.id, campaign_criterion.criterion_id, campaign_criterion.negative, campaign_criterion.keyword.text, campaign_criterion.keyword.match_type FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' AND campaign_criterion.negative = TRUE`,
       ),
+      this.listCampaignScheduleRows(accountExternalId),
     ]);
 
     const account =
@@ -255,9 +285,23 @@ export class GoogleAdapter implements PlatformAdapter {
         status: 'ACTIVE',
       };
 
+    const schedulesByCampaign = new Map<string, AdScheduleWindowDomain[]>();
+    for (const row of scheduleRows) {
+      const campaignId = row.campaign?.id;
+      const window = normalizeScheduleWindow(row);
+      if (!campaignId || !window) continue;
+      const schedule = schedulesByCampaign.get(campaignId) ?? [];
+      schedule.push(window);
+      schedulesByCampaign.set(campaignId, schedule);
+    }
+
     const campaigns = campaignRows
       .map((r) => normalizeGoogleCampaign(r, account.externalId))
-      .filter((c): c is CampaignDomain => c !== null);
+      .filter((c): c is CampaignDomain => c !== null)
+      .map((campaign) => ({
+        ...campaign,
+        adSchedule: schedulesByCampaign.get(campaign.externalId) ?? [],
+      }));
 
     const adGroups = adGroupRows
       .map((r) => normalizeGoogleAdGroup(r))
@@ -1006,11 +1050,15 @@ export class GoogleAdapter implements PlatformAdapter {
     };
 
     if (channelType === 'SHOPPING' && payload['merchantId']) {
+      const legacyLabel = typeof payload['salesCountry'] === 'string' ? payload['salesCountry'] : '';
+      const feedLabel = typeof payload['feedLabel'] === 'string'
+        ? payload['feedLabel'].trim()
+        : legacyLabel.trim().toUpperCase();
       campaignCreate['shoppingSetting'] = {
         merchantId: String(payload['merchantId']),
-        salesCountry: String(payload['salesCountry'] ?? 'BD'),
         campaignPriority: Number(payload['campaignPriority'] ?? 0),
         enableLocal: false,
+        ...(feedLabel ? { feedLabel } : {}),
       };
     }
 
@@ -1372,6 +1420,17 @@ export class GoogleAdapter implements PlatformAdapter {
     ]);
   }
 
+  private listCampaignScheduleRows(
+    accountExternalId: string,
+    campaignId?: string,
+  ): Promise<GoogleGaqlRow[]> {
+    const campaignFilter = campaignId ? ` AND campaign.id = ${campaignId}` : '';
+    return this.client.searchStream(
+      accountExternalId,
+      `SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.bid_modifier, campaign_criterion.ad_schedule.day_of_week, campaign_criterion.ad_schedule.start_hour, campaign_criterion.ad_schedule.start_minute, campaign_criterion.ad_schedule.end_hour, campaign_criterion.ad_schedule.end_minute FROM campaign_criterion WHERE campaign_criterion.type = 'AD_SCHEDULE' AND campaign_criterion.status != 'REMOVED'${campaignFilter}`,
+    );
+  }
+
   async updateSchedule(
     ref: ExternalRef,
     schedule: readonly AdScheduleWindowDomain[],
@@ -1380,7 +1439,26 @@ export class GoogleAdapter implements PlatformAdapter {
       throw new NotSupportedError('Google Ads ad schedules apply at CAMPAIGN level.');
     }
     const cleanCustomer = stripGoogleCustomerId(ref.accountExternalId);
-    const ops = buildScheduleOperations(`customers/${cleanCustomer}/campaigns/${ref.externalId}`, schedule);
+    const existing = await this.listCampaignScheduleRows(ref.accountExternalId, ref.externalId);
+    const pending = new Map(schedule.map((window) => [scheduleKey(window), window]));
+    const removals: Array<{ remove: string }> = [];
+    for (const row of existing) {
+      const currentWindow = normalizeScheduleWindow(row);
+      if (currentWindow && pending.delete(scheduleKey(currentWindow))) continue;
+
+      const name = row.campaignCriterion?.resourceName;
+      if (!name) {
+        throw new PlatformValidationError('Google returned an ad schedule without a resource name.');
+      }
+      removals.push({ remove: name });
+    }
+    const ops = [
+      ...removals,
+      ...buildScheduleOperations(
+        `customers/${cleanCustomer}/campaigns/${ref.externalId}`,
+        [...pending.values()],
+      ),
+    ];
     if (ops.length > 0) {
       await this.client.mutate(ref.accountExternalId, 'campaignCriteria', ops);
     }
@@ -1563,6 +1641,10 @@ export class GoogleAdapter implements PlatformAdapter {
   }
 
   async createCustomAudience(input: CreateCustomAudienceInput): Promise<AudienceDomain> {
+    const urlSubstring = input.rule?.urlSubstring.trim();
+    if (input.kind === 'WEBSITE_REMARKETING' && !urlSubstring) {
+      throw new ValidationError('Google website remarketing requires a URL_CONTAINS rule.');
+    }
     const createBody: Record<string, unknown> = {
       name: input.name,
       description: input.description ?? '',
@@ -1575,7 +1657,25 @@ export class GoogleAdapter implements PlatformAdapter {
             },
           }
         : {
-            ruleBasedUserList: { prepopulationStatus: 'REQUESTED' },
+            ruleBasedUserList: {
+              prepopulationStatus: 'REQUESTED',
+              flexibleRuleUserList: {
+                inclusiveRuleOperator: 'AND',
+                inclusiveOperands: [
+                  {
+                    lookbackWindowDays: String(input.retentionDays),
+                    rule: {
+                      ruleItemGroups: [{
+                        ruleItems: [{
+                          name: 'url__',
+                          stringRuleItem: { operator: 'CONTAINS', value: urlSubstring },
+                        }],
+                      }],
+                    },
+                  },
+                ],
+              },
+            },
           }),
     };
 
@@ -1757,6 +1857,7 @@ export class GoogleAdapter implements PlatformAdapter {
     const failedByIndex = new Map<number, string>();
     const pf = res?.partialFailureError;
     if (pf) {
+      let unindexedMessage: string | undefined;
       for (const detail of pf.details ?? []) {
         for (const err of detail.errors ?? []) {
           const convPath = err.location?.fieldPathElements?.find(
@@ -1766,21 +1867,22 @@ export class GoogleAdapter implements PlatformAdapter {
           const msg = [errCode, err.message ?? pf.message ?? 'Google conversion upload error']
             .filter(Boolean)
             .join(' — ');
-          if (convPath && typeof convPath.index === 'number') {
-            const existing = failedByIndex.get(convPath.index);
-            failedByIndex.set(convPath.index, existing ? `${existing}; ${msg}` : msg);
+          const index = convPath?.index;
+          if (index !== undefined && Number.isInteger(index) && index >= 0 && index < conversions.length) {
+            const existing = failedByIndex.get(index);
+            failedByIndex.set(index, existing ? `${existing}; ${msg}` : msg);
+          } else {
+            unindexedMessage ??= msg;
           }
         }
       }
 
-      // If partialFailureError was returned without indexed fieldPathElements, inspect empty result slots
-      if (failedByIndex.size === 0) {
-        const results = Array.isArray(res.results) ? res.results : [];
-        for (let idx = 0; idx < conversions.length; idx += 1) {
-          const slot = results[idx];
-          if (!slot || Object.keys(slot).length === 0) {
-            failedByIndex.set(idx, pf.message ?? 'Google click conversion partial failure.');
-          }
+      // Google leaves failed result slots empty, including errors without an index.
+      const results = Array.isArray(res.results) ? res.results : [];
+      for (let idx = 0; idx < conversions.length; idx += 1) {
+        const slot = results[idx];
+        if (!failedByIndex.has(idx) && (!slot || Object.keys(slot).length === 0)) {
+          failedByIndex.set(idx, unindexedMessage ?? pf.message ?? 'Google click conversion partial failure.');
         }
       }
     }

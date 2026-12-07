@@ -252,7 +252,7 @@ export class DraftsService {
       },
       execute: async () => {
         if (!validation.valid) {
-          await this.repo.updateDraftWithVersion(draft.id, draft.version, {
+          const updated = await this.repo.updateDraftWithVersion(draft.id, draft.version, {
             status: 'DRAFT',
             validationResult: validation as unknown as Prisma.InputJsonValue,
             guardrailResult: {
@@ -261,6 +261,7 @@ export class DraftsService {
             } as unknown as Prisma.InputJsonValue,
           });
           throw new PlatformValidationError('Draft failed platform validation.', {
+            version: updated.version,
             errors: validation.errors,
             warnings: validation.warnings,
           });

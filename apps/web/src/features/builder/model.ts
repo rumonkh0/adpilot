@@ -133,7 +133,7 @@ export interface BuilderState {
   metaPageId: string;
   googleChannelType: GoogleChannelType;
   googleMerchantId: string;
-  googleSalesCountry: string;
+  googleFeedLabel: string;
   budgetKind: 'DAILY' | 'LIFETIME';
   budgetAmount: string;
   endDate: string;
@@ -270,7 +270,7 @@ export function createInitialBuilderState(params: {
     metaPageId: '',
     googleChannelType: 'SEARCH',
     googleMerchantId: '',
-    googleSalesCountry: 'BD',
+    googleFeedLabel: '',
     budgetKind: 'DAILY',
     budgetAmount: '25.00',
     endDate: '',
@@ -456,7 +456,7 @@ export function hydrateBuilderStateFromDraft(
     const channelType = str(p, 'channelType', 'SEARCH') as GoogleChannelType;
     base.googleChannelType = channelType;
     base.googleMerchantId = str(p, 'merchantId');
-    base.googleSalesCountry = str(p, 'salesCountry', base.googleSalesCountry);
+    base.googleFeedLabel = str(p, 'feedLabel', str(p, 'salesCountry'));
     base.geoTargets = strArr(p, 'geoTargets', base.geoTargets);
     base.languages = strArr(p, 'languages', base.languages);
 
@@ -841,7 +841,7 @@ export function serializeBuilderStateToPayload(state: BuilderState): Record<stri
       ...(channelType === 'SHOPPING' && state.googleMerchantId.trim()
         ? {
             merchantId: state.googleMerchantId.trim(),
-            salesCountry: state.googleSalesCountry.trim().toUpperCase() || 'BD',
+            feedLabel: state.googleFeedLabel.trim().toUpperCase(),
           }
         : {}),
       ...(state.endDate ? { endDate: state.endDate } : {}),

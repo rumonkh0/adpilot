@@ -334,6 +334,9 @@ export class SyncRepository {
 
     const campaignMap = new Map<string, string>();
     for (const cmp of structure.campaigns) {
+      const schedule = cmp.adSchedule === undefined
+        ? {}
+        : { adSchedule: cmp.adSchedule?.map((window) => ({ ...window })) ?? Prisma.JsonNull };
       const saved = await this.prisma.campaign.upsert({
         where: {
           accountId_externalId: { accountId, externalId: cmp.externalId },
@@ -343,6 +346,7 @@ export class SyncRepository {
           objective: cmp.objective ?? null,
           channelType: cmp.channelType ?? null,
           status: cmp.status,
+          ...schedule,
           dailyBudgetMicros: cmp.dailyBudgetMicros ?? null,
           lifetimeBudgetMicros: cmp.lifetimeBudgetMicros ?? null,
           biddingStrategy: cmp.biddingStrategy ?? null,
@@ -358,6 +362,7 @@ export class SyncRepository {
           objective: cmp.objective ?? null,
           channelType: cmp.channelType ?? null,
           status: cmp.status,
+          ...schedule,
           dailyBudgetMicros: cmp.dailyBudgetMicros ?? null,
           lifetimeBudgetMicros: cmp.lifetimeBudgetMicros ?? null,
           biddingStrategy: cmp.biddingStrategy ?? null,

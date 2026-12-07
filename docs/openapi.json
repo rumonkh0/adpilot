@@ -570,6 +570,53 @@
         ]
       }
     },
+    "/api/v1/settings/budgets": {
+      "get": {
+        "operationId": "BudgetsController_list",
+        "summary": "List configured monthly budget plans, billing VAT, and target margins",
+        "parameters": [
+          {
+            "name": "yearMonth",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Monthly budget plans list."
+          }
+        },
+        "tags": [
+          "Settings & Budget Plans"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "BudgetsController_upsert",
+        "summary": "Create or update a monthly budget & VAT plan (audited, ADMIN only)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Monthly budget plan saved."
+          }
+        },
+        "tags": [
+          "Settings & Budget Plans"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "HealthController_getHealth",
@@ -713,6 +760,46 @@
         "responses": {
           "200": {
             "description": "Daily time series."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/entities/{type}/{id}": {
+      "get": {
+        "operationId": "AnalyticsController_getAdPerformance",
+        "summary": "Single ad or ad group performance, including period totals and a daily trend",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Local entity UUID",
+            "schema": {}
+          },
+          {
+            "name": "type",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "AD",
+                "AD_GROUP"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entity metadata and scoped performance. Totals are null when no metrics were synced."
           }
         },
         "tags": [
@@ -913,6 +1000,66 @@
         "responses": {
           "200": {
             "description": "Attribution breakdown and top conversion paths."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/products-profitability": {
+      "get": {
+        "operationId": "AnalyticsController_getProductsProfitability",
+        "summary": "SKU-level revenue, COGS, direct ad spend via ad_product_links, and net profit after ads",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "SKU ad profitability breakdown."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/budget-forecast": {
+      "get": {
+        "operationId": "AnalyticsController_getBudgetForecast",
+        "summary": "Monthly budget plan pacing with VAT, 3/7/14-day moving averages, and month-end forecast",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Budget pacing & forecast report."
+          }
+        },
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/analytics/cohorts": {
+      "get": {
+        "operationId": "AnalyticsController_getCohorts",
+        "summary": "Customer acquisition cohort retention matrix, LTV, blended nCAC, and CAC payback days",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Cohort LTV and retention matrix."
           }
         },
         "tags": [
@@ -2350,6 +2497,26 @@
       "post": {
         "operationId": "DiscoveryController_generateKeywordIdeas",
         "summary": "Generate Google Keyword Planner volume, competition, and top-of-page CPC bid forecasts (:generateKeywordIdeas)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Discovery & Keyword Planner"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/discovery/pages": {
+      "get": {
+        "operationId": "DiscoveryController_listPromotablePages",
+        "summary": "List Meta promotable Facebook Pages (/{act_id}/promote_pages) for Ad Creative publishing",
         "parameters": [],
         "responses": {
           "200": {

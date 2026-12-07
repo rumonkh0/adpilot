@@ -97,6 +97,15 @@ export interface GoogleGaqlRow {
   };
   readonly campaignCriterion?: {
     readonly criterionId?: string;
+    readonly resourceName?: string;
+    readonly bidModifier?: number;
+    readonly adSchedule?: {
+      readonly dayOfWeek?: string;
+      readonly startHour?: number;
+      readonly startMinute?: string;
+      readonly endHour?: number;
+      readonly endMinute?: string;
+    };
     readonly negative?: boolean;
     readonly keyword?: {
       readonly text?: string;

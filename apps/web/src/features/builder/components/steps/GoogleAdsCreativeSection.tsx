@@ -144,8 +144,8 @@ export function GoogleAdsCreativeSection({
             </div>
             <p className="rounded-md border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
               Google Shopping Product Ads automatically pull SKUs, prices, and images from Merchant
-              Center ID <strong>{state.googleMerchantId || '(not set in Step 1)'}</strong> for{' '}
-              <strong>{state.googleSalesCountry || 'BD'}</strong>.
+              Center ID <strong>{state.googleMerchantId || '(not set in Step 1)'}</strong>.
+              {state.googleFeedLabel && <> Feed label <strong>{state.googleFeedLabel}</strong>.</>}
             </p>
             <div className="space-y-1.5">
               <Label htmlFor="shopping-final-url">Store Fallback URL</Label>

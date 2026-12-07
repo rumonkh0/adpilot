@@ -348,14 +348,14 @@ export function StepFoundation({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="google-sales-country">Feed Sales Country (ISO)</Label>
+                  <Label htmlFor="google-feed-label">Merchant Center Feed Label (Optional)</Label>
                   <Input
-                    id="google-sales-country"
-                    value={state.googleSalesCountry}
+                    id="google-feed-label"
+                    value={state.googleFeedLabel}
                     onChange={(e) =>
-                      onChange({ ...state, googleSalesCountry: e.target.value.toUpperCase() })
+                      onChange({ ...state, googleFeedLabel: e.target.value.toUpperCase() })
                     }
-                    placeholder="BD"
+                    maxLength={20}
                   />
                 </div>
               </>
