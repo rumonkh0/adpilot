@@ -955,10 +955,10 @@ export class GoogleAdapter implements PlatformAdapter {
     const budgetCreate: Record<string, unknown> = {
       name: `${String(payload['name'])} Budget`,
       deliveryMethod: 'STANDARD',
+      explicitlyShared: payload['explicitlyShared'] === true,
     };
     if (lifetimeRaw !== undefined && lifetimeRaw !== null) {
       budgetCreate['totalAmountMicros'] = parseMicros(String(lifetimeRaw)).toString();
-      budgetCreate['explicitlyShared'] = false;
     } else {
       budgetCreate['amountMicros'] = parseMicros(String(dailyRaw ?? '0')).toString();
     }
@@ -1333,25 +1333,19 @@ export class GoogleAdapter implements PlatformAdapter {
     if (input.strategy === 'MAXIMIZE_CONVERSION_VALUE' || input.strategy === 'TARGET_ROAS') {
       updateBody['maximizeConversionValue'] =
         input.targetRoas !== undefined ? { targetRoas: input.targetRoas } : {};
-      updateMask =
-        input.targetRoas !== undefined
-          ? 'maximize_conversion_value.target_roas'
-          : 'maximize_conversion_value';
+      updateMask = 'maximize_conversion_value.target_roas';
     } else if (input.strategy === 'MANUAL_CPC') {
       updateBody['manualCpc'] = { enhancedCpcEnabled: false };
       updateMask = 'manual_cpc.enhanced_cpc_enabled';
     } else if (input.strategy === 'MAXIMIZE_CLICKS') {
       updateBody['targetSpend'] = {};
-      updateMask = 'target_spend';
+      updateMask = 'target_spend.cpc_bid_ceiling_micros';
     } else {
       updateBody['maximizeConversions'] =
         input.targetCpaMicros !== undefined
           ? { targetCpaMicros: input.targetCpaMicros.toString() }
           : {};
-      updateMask =
-        input.targetCpaMicros !== undefined
-          ? 'maximize_conversions.target_cpa_micros'
-          : 'maximize_conversions';
+      updateMask = 'maximize_conversions.target_cpa_micros';
     }
 
     await this.client.mutate(ref.accountExternalId, 'campaigns', [
@@ -1919,6 +1913,9 @@ export class GoogleAdapter implements PlatformAdapter {
       };
     } else {
       fieldType = 'LEAD_FORM';
+      const rawFields = Array.isArray(input.spec['fields'])
+        ? (input.spec['fields'] as Array<Record<string, unknown>>)
+        : [{ inputType: 'EMAIL' }, { inputType: 'FULL_NAME' }];
       assetBody = {
         name: input.name,
         finalUrls: [String(input.spec['finalUrl'] ?? 'https://example.com')],
@@ -1929,6 +1926,7 @@ export class GoogleAdapter implements PlatformAdapter {
           headline: String(input.spec['headline'] ?? input.name),
           description: String(input.spec['description'] ?? ''),
           privacyPolicyUrl: String(input.spec['privacyPolicyUrl'] ?? 'https://example.com/privacy'),
+          fields: rawFields,
         },
       };
     }
@@ -2010,6 +2008,7 @@ export class GoogleAdapter implements PlatformAdapter {
 
   async createExperiment(input: CreateExperimentInput): Promise<ExternalRef> {
     const cleanCustomer = stripGoogleCustomerId(input.accountExternalId);
+    const suffix = `[exp-${Date.now().toString().slice(-6)}]`;
     const expRes = await this.client.mutate(input.accountExternalId, 'experiments', [
       {
         create: {
@@ -2017,6 +2016,7 @@ export class GoogleAdapter implements PlatformAdapter {
           description: input.hypothesis ?? '',
           type: 'SEARCH_CUSTOM',
           status: 'SETUP', // Safe setup/paused state
+          suffix,
           ...(input.startDate ? { startDate: input.startDate } : {}),
           ...(input.endDate ? { endDate: input.endDate } : {}),
         },
@@ -2040,7 +2040,6 @@ export class GoogleAdapter implements PlatformAdapter {
           name: 'Treatment',
           control: false,
           trafficSplit: input.trafficSplitPct,
-          campaigns: [`customers/${cleanCustomer}/campaigns/${input.treatmentCampaignExternalId}`],
         },
       },
     ]);

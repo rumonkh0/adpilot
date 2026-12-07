@@ -134,10 +134,31 @@ export class GoogleAdsClient {
 
     try {
       const parsed = JSON.parse(response.bodyText) as {
-        error?: { message?: string; status?: string };
+        error?: {
+          message?: string;
+          status?: string;
+          details?: Array<{
+            errors?: Array<{
+              message?: string;
+              errorCode?: Record<string, string>;
+            }>;
+          }>;
+        };
       };
       if (parsed.error?.message) errorMessage = parsed.error.message;
       if (parsed.error?.status) errorStatus = parsed.error.status;
+      const firstDetail = parsed.error?.details?.flatMap((d) => d.errors ?? [])[0];
+      if (firstDetail) {
+        const codePair = firstDetail.errorCode
+          ? Object.entries(firstDetail.errorCode)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(',')
+          : '';
+        const detailText = [codePair, firstDetail.message].filter(Boolean).join(': ');
+        if (detailText && !errorMessage.includes(detailText)) {
+          errorMessage = `${errorMessage} [${detailText}]`;
+        }
+      }
     } catch {
       // Keep default message if body is non-JSON
     }
