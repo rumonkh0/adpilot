@@ -1,7 +1,8 @@
 # AdPilot — Frontend Phase 2 & Polish Implementation Plan (`apps/web`)
 
+> **Status: COMPLETED (`P2-1` through `P2-6` implemented and verified in `apps/web`)**
 > **Target:** React 18 + Vite 6 + React Router 6 SPA in `apps/web`
-> **Audience:** The engineer / AI model executing Phase 2 (`P2-1` through `P2-6`)
+> **Audience:** Historical milestone blueprint for Phase 2 (`P2-1` through `P2-6`)
 > **Read before starting:** `AGENTS.MD`, `.agents/rules/frontend.md`, `docs/API.md`, `docs/FRONTEND_PLAN.md`, and `packages/shared/src/*.schemas.ts`.
 
 ---
@@ -56,16 +57,16 @@ Phase 1 is complete and verified on **React 18 + Vite 6 + React Router 6**. Alwa
 - `apps/web/src/features/**` **cannot** import from `app/**`.
 - Cross-feature imports must go through a feature's public `index.ts` barrel only when truly needed.
 
-### Existing Placeholder Routes to Replace in `apps/web/src/app/router.tsx`
-These routes currently point to `apps/web/src/app/pages/Phase2Pages.tsx`. Replace each placeholder with a lazy-loaded feature view in its corresponding milestone:
-- `/approvals` -> Milestone `P2-2`
-- `/builder` -> Milestone `P2-3`
-- `/intelligence/alerts` -> Milestone `P2-4`
-- `/intelligence/website` -> Milestone `P2-5`
-- `/ops/connections` -> Milestone `P2-4`
-- `/ops/sync` -> Milestone `P2-4`
-- `/ops/audit` -> Milestone `P2-4`
-- `/ops/settings` -> Milestone `P2-4`
+### Placeholder Routes Replaced (Completed)
+The original `Phase2Pages.tsx` and `PhasePlaceholderView.tsx` placeholders were replaced by lazy-loaded feature views and removed, and `/analytics/ads/:id` & `/analytics/ad-groups/:id` (`AdPerformanceView`) were added alongside them:
+- `/approvals` -> `ApprovalsInboxView` (`P2-2`)
+- `/builder` -> `BuilderHomeView` (`P2-3`)
+- `/intelligence/alerts` -> `AlertsInboxView` (`P2-4`)
+- `/intelligence/website` -> `WebsiteIntelligenceView` (`P2-5`, extended with `Ga4TrafficTab` in Phase 3)
+- `/ops/connections` -> `ConnectionsView` (`P2-4`)
+- `/ops/sync` -> `SyncView` (`P2-4`)
+- `/ops/audit` -> `AuditLogView` (`P2-4`)
+- `/ops/settings` -> `SettingsView` (`P2-4`, extended with `UnitEconomicsSettingsTab` in Phase 3)
 
 ---
 
@@ -257,8 +258,8 @@ Replace the `/intelligence/website` placeholder with `WebsiteIntelligenceView` (
 - Upgrade `CommandPalette.tsx` (`⌘K`) with a debounced campaign search input querying `GET /analytics/campaigns?q=<term>&limit=8` so users can jump straight to any campaign from anywhere.
 - Add global two-key navigation chords (when not focused in an `<input>`/`<textarea>`/`<select>`): `g o` (Overview), `g g` (Google Ads), `g m` (Meta Ads), `g a` (Approvals), `g c` (Cross-Channel), `/` (focus visible table search input).
 
-### 8.3 Optional Phase 2B Platform-Ops Expansion (Backend Already Ready)
-Backend endpoints already exist in `apps/api/src/modules/platform-ops/platform-ops.controller.ts` & `packages/shared/src/advanced.schemas.ts` if you choose to add a follow-on `features/platform-ops/` milestone later:
+### 8.3 Phase 2B Platform-Ops Expansion (Read/Sync UI Implemented)
+Backend endpoints exist in `apps/api/src/modules/platform-ops/platform-ops.controller.ts` & `packages/shared/src/advanced.schemas.ts`. Read and sync visibility for Assets & Tracking (`PlatformAssetsTab.tsx` on `/channels/:platform?tab=assets`) and `MediaAssetPicker.tsx` in the Ad Builder are now implemented; full standalone write UIs can expand from here if needed:
 - Media Library (`GET /media`, `POST /media/upload`, `POST /creatives/:id/publish`)
 - Audiences & Lookalikes (`GET /audiences`, `POST /audiences`, `POST /audiences/:id/members`, `POST /audiences/lookalike`)
 - Conversion Trackers & Server-Side CAPI (`GET/POST /conversions/trackers`, `POST /conversions/events`)

@@ -414,7 +414,7 @@ Query: common + `minSeverity`. Detection: rising `frequency` and falling CTR ove
   ]
 }
 ```
-If accounts use different currencies → `422 CURRENCY_MISMATCH` (MVP rule, see `DATA_MODEL.md` §5.4).
+Multi-currency workspaces normalize ad spend, order revenue, and profits via `exchange_rates` into `WORKSPACE_CURRENCY`. If a required FX rate pair is not configured → `422 CURRENCY_MISMATCH` (see `DATA_MODEL.md` §5.4).
 
 ### 2.11 `POST /analytics/budget-simulator`
 
@@ -448,10 +448,10 @@ Every platform mutation follows the golden write pipeline: **Validate → Guardr
 
 ### 3.1 Draft State Machine
 ```
-DRAFT → VALIDATED → (PENDING_APPROVAL → APPROVED) → PUBLISHED → ACTIVATED
-   └────────┴────────────────┴──► REJECTED | FAILED
+DRAFT → VALIDATED → (PENDING_APPROVAL → APPROVED) → PUBLISHING → PUBLISHED → ACTIVATED
+   └────────┴────────────────┴────────────────────────┴──► REJECTED | FAILED
 ```
-`PUBLISHED` = exists on the platform, **still PAUSED**. Invalid transitions → `409 INVALID_STATE`.
+`PUBLISHING` is the atomic claim state while calling the platform adapter; `PUBLISHED` = exists on the platform, **still PAUSED** (or executed for `BUDGET_CHANGE` / `STATUS_CHANGE`). Invalid transitions → `409 INVALID_STATE`.
 
 ### 3.2 `POST /drafts` → `201`
 
@@ -594,11 +594,11 @@ An invalid draft returns `422 PLATFORM_VALIDATION_FAILED`. The error includes th
 - `POST /drafts/:id/reject`: Body `{ "version": 3, "reason": "Creative copy needs revision" }`. Moves `DRAFT | VALIDATED | PENDING_APPROVAL` → `REJECTED` (audited as `draft.reject`).
 
 ### 3.7 `POST /drafts/:id/publish` → `200`
-Body: `{ "version": 4 }`. Creates the entity on the platform **in PAUSED state**.
+Body: `{ "version": 4 }`. Atomically claims the draft in `PUBLISHING` state before calling the platform adapter to create entities **in PAUSED state** (or execute `BUDGET_CHANGE` / `STATUS_CHANGE`).
 ```json
 { "status": "PUBLISHED", "externalRef": "1234567890", "campaignId": "uuid", "platformStatus": "PAUSED" }
 ```
-Failure → `502 PLATFORM_ERROR` and the draft becomes `FAILED` (with `errorMessage`). Repeating on an already published draft returns the same body.
+Failure → `502 PLATFORM_ERROR` and the draft becomes `FAILED` (with `errorMessage`; if Meta partially created a paused campaign before a child step failed, `externalRef` records the campaign ID). Repeating on an already published draft returns the same body.
 
 ### 3.8 Campaign Operations (`/campaigns/*`)
 
@@ -737,7 +737,7 @@ Create or update a connection (credentials are encrypted at rest with AES-256-GC
   "credentials": { "appId": "...", "appSecret": "...", "systemUserToken": "...", "adAccountId": "act_123" }
 }
 ```
-Response omits `credentials`. Validation rejects unknown/missing credential fields per platform.
+Response omits `credentials`. Validation rejects unknown/missing credential fields per platform (`GoogleCredentialsInputSchema`: `clientId`, `clientSecret`, `refreshToken`, `customerId`, optional `developerToken` & `loginCustomerId`; `MetaCredentialsInputSchema`: `appId`, `appSecret`, `systemUserToken`, `adAccountId`, optional `conversionActionType`).
 
 ### 4.3 `POST /connections/:platform/test`
 Optional body `{ "connectionId": "uuid" }` (required if several connections exist for the platform). Runs `adapter.checkConnection()` and returns the same report shape as §4.4 for that connection. Updates `status`, `lastCheckedAt`, `lastError`.
@@ -765,8 +765,9 @@ Optional body `{ "connectionId": "uuid" }` (required if several connections exis
 }
 ```
 
-### 4.5 `GET /health`
-Liveness: `{ "status": "ok", "mode": "demo", "version": "0.1.0", "time": "..." }` (no auth required).
+### 4.5 `GET /health` and `GET /health/auth-check`
+- `GET /health` (`@Public()`): Liveness probe returning `{ "status": "ok", "mode": "demo", "version": "0.1.0", "time": "..." }` (no auth required).
+- `GET /health/auth-check`: Authenticated bearer token verification returning `{ "authenticated": true }`.
 
 ---
 
@@ -776,7 +777,7 @@ Liveness: `{ "status": "ok", "mode": "demo", "version": "0.1.0", "time": "..." }
 ```json
 { "connectionId": "uuid", "jobs": ["METRICS_DAILY", "BREAKDOWNS"], "from": "2026-10-01", "to": "2026-10-31" }
 ```
-`jobs` defaults to all (`ACCOUNTS`, `STRUCTURE`, `METRICS_DAILY`, `BREAKDOWNS`, `SEARCH_TERMS`, `QUALITY`); omit dates for incremental (`lastSuccessfulDate - 3 days`). Returns `{ "runIds": ["uuid", ...] }`. Only one run per `(connection, job)` at a time; otherwise `409 INVALID_STATE` ("sync already running").
+`jobs` defaults to all (`ACCOUNTS`, `STRUCTURE`, `METRICS_DAILY`, `BREAKDOWNS`, `SEARCH_TERMS`, `QUALITY`); omit dates for incremental (`lastSuccessfulDate - 7 days`, configurable via `SYNC_INCREMENTAL_LOOKBACK_DAYS`). Returns `{ "runIds": ["uuid", ...] }`. Only one run per `(connection, job)` at a time; otherwise `409 INVALID_STATE` ("sync already running").
 
 ### 5.2 `GET /sync/runs` and `GET /sync/cursors`
 Query: `connectionId`, `job`, `status`, `limit`, `cursor`.
@@ -814,10 +815,13 @@ Query: `status`, `severity`, `type`, `platform`, `limit`, `cursor`.
 ```
 Types: `CREATIVE_FATIGUE`, `BUDGET_LIMITED`, `TRACKING_BROKEN`, `ANOMALY`, `SPEND_PACING`.
 
-### 6.2 `PATCH /alerts/:id`
+### 6.2 `POST /alerts/detect` → `200`
+Optional query: `from`, `to` (`YYYY-MM-DD`). Runs anomaly, creative fatigue, and budget-limited alert detectors on stored metrics and upserts deduplicated alerts, returning `{ "detected": 4 }`.
+
+### 6.3 `PATCH /alerts/:id`
 Body: `{ "status": "ACKNOWLEDGED" | "RESOLVED" }`.
 
-### 6.3 `GET /audit-log`
+### 6.4 `GET /audit-log`
 Query: `actor`, `action`, `entityType`, `entityId`, `outcome`, `from`, `to`, `limit`, `cursor` (newest first).
 ```json
 {
@@ -836,7 +840,7 @@ Query: `actor`, `action`, `entityType`, `entityId`, `outcome`, `from`, `to`, `li
 ```
 Read-only. No create/update/delete endpoints exist for audit.
 
-### 6.4 `GET /guardrails`, `POST /guardrails`, and `PUT /guardrails/:id`
+### 6.5 `GET /guardrails`, `POST /guardrails`, and `PUT /guardrails/:id`
 ```json
 {
   "id": "uuid", "scope": "GLOBAL", "platform": null, "accountId": null, "currency": "USD",
@@ -846,7 +850,7 @@ Read-only. No create/update/delete endpoints exist for audit.
 ```
 `POST` creates a `PLATFORM` or `ACCOUNT` scoped policy override; `PUT` replaces an existing policy (audited as `guardrail.update`). Setting `enabled: false` is allowed only in `demo`/`sandbox` mode.
 
-### 6.5 `GET /annotations`, `POST /annotations`, and `DELETE /annotations/:id`
+### 6.6 `GET /annotations`, `POST /annotations`, and `DELETE /annotations/:id`
 `GET ?from=&to=&platform=` → `{ "data": [ { "id", "date", "text", "platform" } ] }`.
 `POST` body `{ "date": "2026-11-12", "text": "Eid sale starts", "platform": null }` → `201`.
 
@@ -910,12 +914,12 @@ Deterministic optimization engine (`DETERMINISTIC_RULES_V1`) that synthesizes bu
 
 ## 7B. Full Platform Capabilities Expansion (M7.5: Media, Nested Publish, Audiences, CAPI, Discovery, Extensions, Catalogs & Experiments)
 
-All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Google Ads REST `v26`, configurable via `GOOGLE_ADS_API_VERSION`), and `MetaAdapter` (Meta Marketing API `v22.0`, configurable via `META_GRAPH_API_VERSION`), enforcing PII SHA-256 hashing, Consent Mode v2, `PAUSED`-first creation, guardrails, and `audit_log` persistence.
+All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Google Ads REST `v26`, configurable via `GOOGLE_ADS_API_VERSION`), and `MetaAdapter` (Meta Marketing API `v26.0`, configurable via `META_GRAPH_API_VERSION`), enforcing PII SHA-256 hashing, Consent Mode v2, `PAUSED`-first creation, guardrails, and `audit_log` persistence.
 
 ### 7B.1 Single-Click Nested Campaign Tree, Lifetime Budgets & Dayparting Schedules
 - **`POST /drafts/:id/publish`** (`kind: "CAMPAIGN"`): Calls `adapter.publishCampaignTree(...)` to create the entire Campaign + AdGroups/AdSets/AssetGroups + Creatives + Ads + Keywords + Negative Keywords + AdSchedules in one guarded operation, **all strictly `PAUSED`**, returning `createdChildren: { adGroups, creatives, ads, keywords, negativeKeywords }`.
   - **Google Ads `v26` compliance:** Sends explicit bidding objects (`maximizeConversions`, `maximizeConversionValue`, `manualCpc`, `targetSpend`), Search `networkSettings`, `containsEuPoliticalAdvertising`, `startDateTime`/`endDateTime`, and full Performance Max `assetGroupAssets` + `assetGroupSignals` + `brandGuidelinesEnabled`.
-  - **Meta Marketing API `v22.0` compliance:** Enforces `bid_strategy` (`LOWEST_COST_WITHOUT_CAP` / `LOWEST_COST_WITH_BID_CAP`), isolates CBO vs. ABO budgets, validates `lifetime_budget` + `end_time` on dayparted Ad Sets, and supports EU DSA (`dsaBeneficiary` / `dsaPayor`), Advantage+ Shopping, and Dynamic Product Catalogs (`catalogId`).
+  - **Meta Marketing API `v26.0` compliance:** Enforces `bid_strategy` (`LOWEST_COST_WITHOUT_CAP` / `LOWEST_COST_WITH_BID_CAP`), isolates CBO vs. ABO budgets, validates `lifetime_budget` + `end_time` on dayparted Ad Sets, and supports EU DSA (`dsaBeneficiary` / `dsaPayor`), Advantage+ Shopping, and Dynamic Product Catalogs (`catalogId`).
 - **`PATCH /campaigns/:id/budget` & `PATCH /ad-groups/:id/budget`**: Accept `dailyBudgetMicros` or `lifetimeBudgetMicros`, guarded by `maxDailyBudgetMicros` / `maxLifetimeBudgetMicros` and `maxChangePct`.
 - **`PATCH /campaigns/:id/schedule` & `PATCH /ad-groups/:id/schedule`** update dayparting windows (`[{ dayOfWeek: "MON", startHour: 8, endHour: 20, bidModifier: 1.15 }]`). On Google, a campaign update replaces its schedule criteria and an empty `schedule` clears them. Structure sync reads the resulting schedule from Google.
 - Google Shopping drafts use `merchantId` and an optional `feedLabel`. The adapter also accepts the two-letter `salesCountry` value from older drafts as a feed label.
@@ -935,8 +939,9 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 - **`GET /conversions/trackers?accountId=&sync=true`** & **`POST /conversions/trackers` → `201`**: Manage Meta Pixels (`/adspixels`), Custom Conversions (`/customconversions`), and Google Conversion Actions (`conversionActions:mutate`).
 - **`POST /conversions/events`** sends server-side conversions to Meta CAPI or Google `:uploadClickConversions` and deduplicates on `(trackerId, eventId)`. A `200` response includes `sent` and `deduplicatedSkipped`, plus `failures` when Google rejects individual events. Each failure contains its zero-based index in the original request and a message. If every submitted Google event is rejected, AdPilot records the failures and returns `422 PLATFORM_VALIDATION_FAILED` with those fields in `details`.
 
-### 7B.5 Discovery: Live Targeting Autocomplete & Google Keyword Planner
+### 7B.5 Discovery: Live Targeting Autocomplete, Promotable Pages & Google Keyword Planner
 - **`GET /discovery/targeting?accountId=&q=&type=INTEREST|BEHAVIOR|GEO`**: Queries Meta `/search` (`adinterest`, `adbehavior`, `adgeolocation`) or Google `user_interest` / `geo_target_constant`.
+- **`GET /discovery/pages?accountId=`**: Lists Meta promotable Facebook Pages (`/{act_id}/promote_pages`) for Ad Creative publishing (`NOT_SUPPORTED` on Google).
 - **`POST /discovery/keyword-ideas` → `200`**: Calls Google `KeywordPlanIdeaService` (`:generateKeywordIdeas`), returning monthly search volume, competition, and `lowTopOfPageBidMicros` / `highTopOfPageBidMicros` strings.
 
 ### 7B.6 Extensions, Instant Lead Forms, Catalogs & A/B Split-Test Experiments
@@ -994,7 +999,7 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | GET | `/analytics/overview` | 2.1 |
 | GET | `/analytics/timeseries` | 2.2 |
 | GET | `/analytics/campaigns` | 2.3 |
-| GET | `/analytics/entities/:type/:id` | 2.3 |
+| GET | `/analytics/entities/:type/:id` | 2.2.1 |
 | GET | `/analytics/breakdown` | 2.4 |
 | GET | `/analytics/search-terms` | 2.5 |
 | GET | `/analytics/quality-score` | 2.6 |
@@ -1019,10 +1024,10 @@ All M7.5 capabilities work identically across `MockAdapter`, `GoogleAdapter` (Go
 | GET, POST | `/creatives` | 3.10 |
 | GET, POST, PATCH | `/ad-groups/:id/keywords`, `/keywords/:id/status` | 3.11 |
 | GET, POST, DELETE | `/campaigns/:id/negative-keywords`, `/campaigns/:id/negative-keywords/:negId` | 3.11 |
-| GET, PATCH | `/alerts`, `/alerts/:id` | 6.1, 6.2 |
-| GET | `/audit-log` | 6.3 |
-| GET, POST, PUT | `/guardrails`, `/guardrails/:id` | 6.4 |
-| GET, POST, DELETE | `/annotations`, `/annotations/:id` | 6.5 |
+| GET, POST, PATCH | `/alerts`, `/alerts/detect`, `/alerts/:id` | 6.1–6.3 |
+| GET | `/audit-log` | 6.4 |
+| GET, POST, PUT | `/guardrails`, `/guardrails/:id` | 6.5 |
+| GET, POST, DELETE | `/annotations`, `/annotations/:id` | 6.6 |
 | GET | `/analytics/attribution` | 7.1 |
 | GET | `/analytics/funnel`, `/analytics/seo/keywords` | 7.2 |
 | POST | `/analytics/funnel/ingest`, `/analytics/funnel/sync`, `/analytics/seo/ingest`, `/analytics/seo/sync` | 7.2 |

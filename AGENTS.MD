@@ -8,13 +8,13 @@ TypeScript strict. NestJS, Prisma + PostgreSQL, zod, Jest + supertest, ESLint + 
 Frontend: React 18 + Vite + React Router, Tailwind, Radix/shadcn UI, Recharts, TanStack Query. pnpm workspaces.
 
 ## Golden rules (never break)
-1. Google/Meta SDK or HTTP code lives ONLY in apps/api/src/adapters/. Nowhere else.
+1. Google Ads, Meta Ads, GA4, and Google Search Console HTTP/API client code lives ONLY in apps/api/src/adapters/ (adapters/google/, adapters/meta/, adapters/google-marketing/, adapters/mock/). Nowhere else.
 2. All platform access goes through the PlatformAdapter interface. Services never import a concrete adapter.
 3. Money is never float or JS number. Use bigint micros + currency code. Serialize bigint as string in JSON.
 4. Time is UTC. Account timezone is a separate field.
 5. Sync writes are idempotent (upsert on the unique key). Bulk writes use raw SQL ON CONFLICT.
 6. New campaigns are ALWAYS created PAUSED. Never create ACTIVE directly.
-7. Every write operation: validate -> guardrail check -> execute -> audit_log (before/after).
+7. Every write operation executes through GuardedWriteExecutor: validate -> guardrail check -> execute -> audit_log (before/after).
 8. Secrets only from env. Never in code, logs, fixtures or git.
 9. Tests never touch the real network. Use fixtures and mocks.
 10. No business logic or DB access in apps/web. It only calls the API.

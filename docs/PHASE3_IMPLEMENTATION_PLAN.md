@@ -1,8 +1,9 @@
 # AdPilot — Phase 3 Implementation Plan: Real Unit Economics (Profit, POAS, AOV), CPM/CPC Visibility, Full GA4 Integration & Live-Mode Readiness
 
+> **Status: COMPLETED (`M3-1` through `M3-6` implemented, followed by migrations `0008` & `0009`)**
 > **Target Business Website:** `https://www.globalbrand.com.bd/`
 > **Stack:** TypeScript (`strict`), NestJS + Prisma + PostgreSQL 16 (`apps/api`), React 18 + Vite + React Router 6 (`apps/web`), Zod (`packages/shared`)
-> **Audience:** The engineer / AI model executing Phase 3 (`M3-1` through `M3-6`)
+> **Audience:** Historical implementation blueprint for Phase 3 (`M3-1` through `M3-6`)
 > **Prerequisites to read before starting any milestone:**
 > `AGENTS.MD`, `.agents/rules/backend.md`, `.agents/rules/frontend.md`, `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, and `docs/API.md`.
 
@@ -45,7 +46,7 @@ grep -rn "fetch(" apps/web/src --exclude-dir=api                         # must 
 
 | Area | Status in Phase 3 (`M3-1`–`M3-6`) | Notes |
 | :--- | :--- | :--- |
-| **Google Ads (`v26` configurable) & Meta Ads (`v22.0` configurable)** | **In Scope (`M3-2`)** | Harden live-mode startup & credential vault resolution, fix Meta multi-currency minor units, enable multi-currency FX (`USD` ads + `BDT` store orders), and ensure switching `MODE=live` with real credentials works seamlessly. (`MODE=demo` remains the safe default.) |
+| **Google Ads (`v26` configurable) & Meta Ads (`v26.0` configurable)** | **In Scope (`M3-2`)** | Harden live-mode startup & credential vault resolution, fix Meta multi-currency minor units, enable multi-currency FX (`USD` ads + `BDT` store orders), and ensure switching `MODE=live` with real credentials works seamlessly. (`MODE=demo` remains the safe default.) |
 | **Google Analytics 4 (`GA4 Data API v1beta`)** | **In Scope (`M3-3`, `M3-6`)** | Full integration: encrypted credentials + connection diagnostics, daily traffic/acquisition sync, landing-page sync, 5-step funnel sync, 6-hour scheduler, and full GA4 frontend tab. |
 | **Orders, SKU COGS & Unit Economics (`Profit`, `Net Margin`, `POAS`, `AOV`)** | **In Scope (`M3-1`, `M3-4`, `M3-5`, `M3-6`)** | WooCommerce-ready `products`, `orders`, and `order_items` schema, order `status` filtering (`CANCELLED` / `REFUNDED` / `FAILED` excluded from recognized revenue & CAPI), and full Unit Economics math & UI. |
 | **Stack-wide `CPM`, `CPC`, `CTR`, `ROAS`, `CPA` Visibility** | **In Scope (`M3-1`, `M3-4`, `M3-5`)** | Add `cpmMicros` end-to-end; surface `CPM`, `CPC`, `ROAS`, `CTR`, `CPA`, `Conv. Value` across Overview, Channel tables, Search Terms, Meta Creatives, and `/campaigns/:id`. |
@@ -121,8 +122,8 @@ Edit `apps/api/prisma/schema.prisma` and create `apps/api/prisma/migrations/2026
    - `id String @id @default(uuid())`
    - `provider MarketingProvider @unique`
    - `label String`
-   - `mode DbMode @default(DEMO)`
-   - `status ConnectionStatus @default(CONNECTED)`
+   - `mode Mode @default(DEMO)`
+   - `status ConnectionStatus @default(PENDING)`
    - `externalPropertyId String?` *(GA4 `propertyId` or GSC `siteUrl`)*
    - `encryptedCredentials String?` *(encrypted via `TokenVaultService`)*
    - `grantedScopes Json?`
@@ -422,3 +423,12 @@ Add and unit-test:
 4. **Full GA4 (`/intelligence/website` & `/ops/connections`):** Trigger `Sync GA4` -> verify Traffic, Channel Group, Device, Landing Pages, and Funnel tabs populate; verify `Test Connection` works on GA4 & GSC cards.
 5. **AI Recommendations Preview & Executable Drafts (`/approvals`):** Confirm the **"Demo / Rule-Based Preview — No AI Agent Active Yet"** banner is clearly visible; click **Create Draft** on a `BUDGET_CHANGE` recommendation -> Validate -> Approve -> **Publish** -> verify campaign daily budget actually updates and logs to `/ops/audit`.
 6. **API Offline Handling:** Stop `:4000` -> confirm top offline banner appears immediately with Retry; restart `:4000` -> click Retry and confirm recovery.
+
+---
+
+## 8. Post-Phase-3 Evolution Summary (`0008`, `0009`, & Entity Performance)
+
+After `M3-1`–`M3-6`, the codebase added:
+- **Migration `0008_complete_metrics_and_agent_foundation`:** Added `products` stock/category, `touchpoints.adId`, `ad_product_links`, `budgets` (`BudgetPlan` with VAT & margin targets), `feed_status` (`FeedHealthSnapshot`), and Phase 4 guarded agent foundation tables (`agent_rules`, `agent_runs`, `proposals`, `action_outcomes`), alongside `GET/PUT /settings/budgets`, `GET /analytics/products-profitability`, `GET /analytics/budget-forecast`, `GET /analytics/cohorts`, and campaign/ad `trueMetrics` (`trueRoas`, `truePoas`, `breakEvenRoas`).
+- **Migration `0009_provider_reporting_and_publish_safety`:** Added atomic `DraftStatus.PUBLISHING` state and scoped `funnel_steps_daily` (`propertyId`) and `organic_keywords_daily` (`siteUrl`) by property/site.
+- **Entity Performance Views:** Added `GET /analytics/entities/:type/:id` and `AdPerformanceView` (`/analytics/ads/:id`, `/analytics/ad-groups/:id`) plus `META_GRAPH_API_VERSION` defaulting to `v26.0` and configurable `SYNC_INCREMENTAL_LOOKBACK_DAYS` (7) / `SYNC_ATTRIBUTION_REFRESH_DAYS` (28).

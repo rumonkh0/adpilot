@@ -109,32 +109,35 @@ Seeing ad platform metrics alone is not enough to understand true ROI. AdPilot c
                 |                                   |
                 v                                   v
 +-------------------------------+   +-------------------------------+
-|  Next.js Dashboard (apps/web) |   |   Future AI Agent Layer       |
-|  Overview, Google, Meta,      |   |   Analyze -> Recommend ->     |
-|  Cross-Channel, Ad Builder,   |   |   Request Approval ->         |
-|  Health, Audit & Sync History |   |   Execute via Backend Tools   |
-+-------------------------------+   +-------------------------------+
+| React 18 + Vite SPA (apps/web)|   |   AI Agent Layer (Foundation) |
+| Overview, Google, Meta,       |   |   Deterministic Rules Preview |
+| Cross-Channel, Ad Builder,    |   |   & Guarded Agent Tables      |
+| Approvals, Alerts, Website,   |   |   (Live LLM Execution Future) |
+| Connections, Sync, Audit, Ops |   +-------------------------------+
++-------------------------------+
 ```
 
-- **Strict Boundary:** All platform reads and campaign writes pass through the NestJS backend (`apps/api`). Neither the Next.js frontend (`apps/web`) nor future AI agents ever call Google or Meta APIs directly.
+- **Strict Boundary:** All platform reads and campaign writes pass through the NestJS backend (`apps/api`). Neither the React SPA frontend (`apps/web`) nor future AI agents ever call Google, Meta, GA4, or GSC APIs directly.
 
-### Core Backend Modules (`apps/api/src/modules/`)
+### Core Backend Modules (`apps/api/src/modules/`, `adapters/`, & `common/`)
 
-| Module | Responsibility |
+| Module / Layer | Responsibility |
 | :--- | :--- |
-| `connections` | Google/Meta OAuth flow, credential references, token lifecycle |
-| `accounts` | Ad account discovery, metadata, currency, and timezone settings |
-| `adapters` | Platform-specific API communication behind `PlatformAdapter` |
-| `sync` | Scheduled sync jobs, backfill, cursor checkpointing, retry logic |
-| `normalization` | Maps platform-specific payloads into the common domain schema |
-| `analytics` | KPI aggregation, time-series trends, breakdowns, period comparison |
-| `campaigns` | Campaign, Ad Group/Ad Set, Ad, Creative, and Keyword operations |
-| `drafts` | Campaign creation and budget/status modification drafts |
-| `guardrails` | Budget caps, max percentage change limits, approval policy checks |
-| `approvals` | Human-in-the-loop approval state transitions before publishing |
-| `audit` | Immutable before/after audit trail for every write operation |
-| `diagnostics` | Connection health, token expiration, sync status, API error rates |
-| `alerts` | Creative fatigue detection, budget pacing anomalies, performance drops |
+| `auth` | Admin authentication (`ADMIN`), scrypt password hashing, HS256 JWTs, refresh token rotation & session management |
+| `connections` | Google/Meta OAuth & System User credentials, `MarketingIntegration` (GA4/GSC), AES-256-GCM `TokenVaultService`, ad account discovery & diagnostics |
+| `adapters` | Platform-specific REST clients & normalizers behind `PlatformAdapter` (`GoogleAdapter`, `MetaAdapter`, `MockAdapter`) and `MarketingSourceFactory` (`Ga4DataClient`, `SearchConsoleClient`) |
+| `sync` | Scheduled sync jobs (hourly incremental, 6h structure & GA4/GSC, nightly 28d attribution refresh), backfill, cursor checkpointing, retry logic |
+| `analytics` | Core KPIs (`CPM`, `CPC`, `ROAS`, `POAS`, `AOV`), entity performance, breakdowns, true unit economics, budget forecast/VAT, cohorts, SKU profitability, GA4, GSC, & attribution (`AnalyticsService` + `Phase2AnalyticsService`) |
+| `campaigns` | Draft lifecycle (`DraftsService`, `DraftPublisherService`), campaigns, ad groups/ad sets, ads, creatives, keywords & negative keywords |
+| `guardrails` | Budget caps, max percentage change limits, bid/ROAS bounds, approval policy checks, monthly `BudgetPlan`s & `ExchangeRate`s |
+| `common/write-pipeline` | `GuardedWriteExecutor` enforcing validate → guardrail check → execute → immutable `audit_log` (`SUCCESS` / `BLOCKED` / `FAILED`) |
+| `audit` | Append-only before/after audit trail queries for every write operation |
+| `alerts` | Creative fatigue, budget pacing, tracking-broken, and anomaly detection |
+| `annotations` | Chart date annotations |
+| `health` | Liveness probe (`/health`), connection diagnostics (`/health/connections`), and auth check |
+| `ingestion` | Storefront order/lead webhooks (`POST/PATCH /webhooks/orders`, `POST/GET /webhooks/leads`) & SKU COGS (`products`) |
+| `platform-ops` | M7.5 media uploads, Customer Match & Lookalike audiences, CAPI/Enhanced Conversions, Keyword Planner & targeting discovery, extensions, lead forms, catalogs, and A/B experiments |
+| `recommendations` | Deterministic threshold rules preview (`DETERMINISTIC_RULES_V1`) producing reviewable drafts |
 
 ---
 
@@ -145,17 +148,13 @@ Google Ads and Meta Ads have different hierarchies and capabilities:
 - **Meta Ads:** `Campaign -> Ad Set -> Ads + Creatives` (plus Placements, Age/Gender breakdowns, Frequency/Creative Fatigue, Video retention).
 
 ### Common `PlatformAdapter` Contract
-All adapters implement a shared core interface injected via the `PLATFORM_ADAPTERS` token (`adapter.factory.ts`):
-- `listAccounts()`
-- `listCampaigns()`
-- `fetchMetrics()`
-- `fetchBreakdown()`
-- `createCampaign()`
-- `updateBudget()`
-- `setStatus()`
+All adapters implement 9 role-segregated interfaces (`AdapterHealth`, `PlatformReader`, `CampaignWriter`, `KeywordWriter`, `MediaPublisher`, `AudienceManager`, `ConversionManager`, `DiscoveryProvider`, `AdvancedFormatsManager`) composed into `PlatformAdapter` and injected via the `PLATFORM_ADAPTERS` token (`adapter.factory.ts`), including:
+- `listAccounts()` & `listStructure()`
+- `fetchMetrics()`, `fetchBreakdown()`, `fetchSearchTerms()`, `fetchAuctionInsights()`, & `fetchQuality()`
+- `validateDraft()`, `createCampaign()`, `publishCampaignTree()`, `updateBudget()`, `setStatus()`, `updateCampaignBidding()`, `updateAdGroupBid()`, `updateSchedule()`, & `updateTargeting()`
 - `checkConnection()`
 
-Platform-specific capabilities (e.g., Google search terms/quality score vs. Meta placement/creative fatigue) are exposed via capability extensions or typed breakdown dimensions rather than forcing unnatural abstractions.
+Platform-specific capabilities (e.g., Google search terms/quality score/keyword ideas vs. Meta placement/creative fatigue/lookalike audiences) are declared in `PLATFORM_CAPABILITIES` (`platform-capabilities.ts`) and checked via `supportsCapability(...)` rather than hard-coding platform branches.
 
 ### Runtime Execution Modes (`MODE`)
 | Mode | Purpose |
@@ -168,42 +167,45 @@ Platform-specific capabilities (e.g., Google search terms/quality score vs. Meta
 
 ## 7. Database Model Architecture (PostgreSQL + Prisma)
 
-The database schema is organized into 7 domain groups:
+The database schema (`apps/api/prisma/schema.prisma`, 36 models across migrations `0001`–`0009`) is organized into 9 domain groups:
 
-1. **Connection & Account Data:** `Connection`, `AdAccount` (credential references, external IDs, currency code, IANA timezone, status).
+1. **Connection & Account Data:** `Connection`, `AdAccount`, `MarketingIntegration` (GA4/GSC encrypted OAuth credentials, property IDs, status).
 2. **Campaign Structure:** `Campaign`, `AdGroup`, `Ad`, `Creative`, `Keyword`, `NegativeKeyword`.
 3. **Marketing Analytics Data:** `MetricDaily`, `MetricBreakdown`, `SearchTerm`, `AuctionInsight`.
-4. **Business & Conversion Data:** `Customer`, `Order`, `TouchPoint` (enabling first-party revenue attribution and MER/Blended ROAS).
-5. **Campaign Execution & Safety:** `Draft`, `GuardrailPolicy`, `AuditLog` (capturing `before`, `after`, actor, and `mode`).
+4. **Business & Unit Economics Data:** `Customer`, `Order` (with `OrderStatus`, COGS, shipping, payment fees, signed `grossProfitMicros`), `Product`, `OrderItem`, `AdProductLink`, `TouchPoint`, `WebsiteLead`.
+5. **Campaign Execution, Safety & Governance:** `Draft`, `GuardrailPolicy`, `BudgetPlan` (`budgets`), `ExchangeRate`, `AuditLog` (capturing `before`, `after`, actor, and `mode`).
 6. **Sync & Operational Monitoring:** `SyncRun`, `SyncCursor`, `ApiCallLog`, `Alert`, `Annotation`.
-7. **Future Analytics Foundation:** `FunnelStepDaily`, `OrganicKeywordDaily` (to be expanded in Phase 2 with raw website tracking events and identity resolution).
+7. **Website, GA4, SEO & Feed Diagnostics:** `Ga4TrafficDaily`, `Ga4LandingPageDaily`, `FunnelStepDaily`, `OrganicKeywordDaily`, `FeedHealthSnapshot` (`feed_status`).
+8. **Platform Ops (M7.5):** `MediaAsset`, `Audience`, `ConversionTracker`, `ConversionEventLog`, `AdExtension`, `LeadItem`, `ProductCatalog`, `Experiment`.
+9. **Auth & Guarded Agent Foundation:** `User`, `AuthSession`, `AgentRuleConfig`, `AgentRun`, `AgentProposal`, `ActionOutcome`.
 
 ---
 
-## 8. Dashboard Views (Phase 1 MVP Specification)
+## 8. Dashboard Views (`apps/web`)
 
-The Next.js frontend (`apps/web`) provides 7 operational views:
+The React 18 + Vite 6 + React Router 6 SPA (`apps/web`) provides full operational views across 4 navigation groups (plus deep drill-down routes):
 
-1. **Overview:** Total Spend, Impressions, Clicks, Conversions, CPA, ROAS, Budget Pacing, and Google vs. Meta comparison.
-2. **Google Ads:** Campaign drill-down, Search Terms, Keywords, Quality Score, Impression Share, Device & Hourly breakdowns.
-3. **Meta Ads:** Campaign, Ad Set, Ads, Placement breakdown, Age/Gender breakdown, Creative Fatigue indicators, Video performance.
-4. **Cross-Channel Analytics:** Side-by-side Google vs. Meta comparison, Blended ROAS, Marketing Efficiency Ratio (MER), Marginal ROAS, and Budget Simulation.
-5. **Ad Builder:** Unified flow to draft Google/Meta campaigns and ads, preview creatives, validate, check guardrails, approve, and publish.
-6. **Connections & Health:** OAuth/credential status, API permissions, token expiry warnings, and sync diagnostics.
-7. **Audit & Sync History:** Chronological log of who changed what (with before/after diffs), sync run history, job failures, and error traces.
+1. **Overview (`/`):** 10-card KPI strip (`Spend`, `Impressions`, `Clicks`, `CTR`, `CPC`, `CPM`, `Conversions`, `CPA`, `Conv. Value`, `ROAS`), Recognized Unit Economics strip (`Net Revenue`, `Valid Orders`, `AOV`, `Gross Profit`, `Net Profit`, `MER`, `POAS`), timeseries with annotations, platform comparison, pacing, and top/bottom campaigns.
+2. **Google Ads (`/channels/google`):** Campaigns drill-down, Search Terms waste + bulk negative keywords, Quality Score, Auction Insights, Breakdowns, and Assets & Tracking.
+3. **Meta Ads (`/channels/meta`):** Campaigns, Ad Sets, Ads, Creatives + video retention funnel, Creative Fatigue, Breakdowns, and Assets & Tracking.
+4. **Campaign & Entity Detail (`/campaigns/:id`, `/analytics/ads/:id`, `/analytics/ad-groups/:id`):** Guarded status/budget/bidding/negative-keyword controls, KPI strips, trend charts, and ad/group historical performance.
+5. **Cross-Channel (`/cross-channel`):** Blended P&L & Unit Economics waterfall, Spend vs. Revenue mix, Claimed vs. Actual orders, Marginal ROAS & Budget Simulator, plus tabs for **Budget Forecast & VAT**, **Customer Cohorts & LTV**, and **SKU Ad Profitability**.
+6. **Approvals Inbox & Ad Builder (`/approvals`, `/approvals/drafts/:id`, `/builder`, `/builder/new`, `/builder/:id/edit`):** Multi-step campaign wizard with live SERP/Feed previews and keyword/targeting discovery, deterministic rule-based recommendations preview, validate/approve/reject/publish (`PAUSED`) pipeline, and explicit Type-to-Confirm activation.
+7. **Website & SEO (`/intelligence/website`) & Alerts (`/intelligence/alerts`):** GA4 Traffic & Landing Pages, GA4 Conversion Funnel, GSC SEO vs. Paid Search overlap, Multi-Touch Attribution, and Alerts Inbox.
+8. **Governance (`/ops/connections`, `/ops/sync`, `/ops/audit`, `/ops/settings`):** Ad & GA4/GSC connection diagnostics, Sync Engine runs/cursors, Audit Log with before/after diffs, and Settings (Guardrails, Unit Economics & FX, Admin Users, Sessions).
 
 ---
 
 ## 9. Safe Campaign Execution Workflow
 
-Every write operation (creating a campaign, updating a budget, changing status) must follow this strict pipeline via `CampaignService`:
+Every write operation (creating a campaign, updating a budget, changing status, adding negative keywords) executes through `GuardedWriteExecutor.run` across `DraftsService`, `DraftPublisherService`, and write services (`CampaignWritesService`, `AdGroupWritesService`, `AdWritesService`, `KeywordsService`):
 
-1. **Create Draft:** User (or future AI agent) specifies objective, budget, targeting, placement, and creative in a `Draft`.
-2. **Validate (`validateCampaign`):** Pure validation against Zod schemas and platform rules with no side effects.
-3. **Guardrail Check (`GuardrailService`):** Checks maximum daily/lifetime budget limits, maximum budget change percentage, and whether human approval is required.
+1. **Create Draft:** User (or rule-based recommendation) specifies objective, budget, targeting, placement, and creative in a `Draft`.
+2. **Validate (`validateDraft`):** Pure validation against Zod schemas and platform rules with no side effects.
+3. **Guardrail Check (`GuardrailsService`):** Checks maximum daily/lifetime budget limits, maximum budget change percentage, bid/ROAS bounds, currency match, and whether human approval is required.
 4. **Approve:** Human reviewer approves the draft if required by policy.
-5. **Publish (Always `PAUSED`):** Calls the platform adapter to create the campaign in `PAUSED` status. **Never creates an `ACTIVE` campaign directly.**
-6. **Audit Log:** Writes an immutable `AuditLog` entry containing the `before` state, `after` state, execution `mode`, and timestamp.
+5. **Publish (Always `PAUSED` for creations):** `DraftPublisherService` atomically claims the draft (`PUBLISHING`) and calls the platform adapter to create entities in `PAUSED` status (or execute `BUDGET_CHANGE` / `STATUS_CHANGE`). **Never creates an `ACTIVE` campaign directly.**
+6. **Audit Log:** `GuardedWriteExecutor` writes an immutable `AuditLog` entry (`SUCCESS`, `BLOCKED`, or `FAILED`) containing the `before` state, `after` state, execution `mode`, `requestId`, and timestamp.
 7. **Explicit Activation:** Activating a paused campaign requires a separate, explicit confirmation and guardrail/audit pass.
 
 ---
@@ -237,34 +239,31 @@ The AI Marketing Agent operates in a closed, supervised loop:
 
 ## 11. Phased Delivery Roadmap
 
-### Phase 1 — Current MVP: Google + Meta Marketing Control
+### Phase 1 — Core Google + Meta Marketing Control (Implemented)
 - `pnpm` monorepo (`packages/shared`, `apps/api`, `apps/web`)
-- NestJS Backend Foundation + PostgreSQL + Prisma schema
-- `PlatformAdapter` interface + `MockAdapter` with deterministic seeded data
-- `GoogleAdapter` and `MetaAdapter` structure + normalizers
+- NestJS Backend Foundation + PostgreSQL + Prisma schema (`0001`–`0006`) + Admin Auth (`User`, `AuthSession`)
+- Role-segregated `PlatformAdapter` interfaces + `MockAdapter` with deterministic seeded data
+- `GoogleAdapter` (`v26` REST) and `MetaAdapter` (`v26.0` Graph API) + normalizers + M7.5 platform ops
 - Account & campaign synchronization with idempotent bulk upserts
-- Analytics engine & all 7 Dashboard views
-- Safe Write Pipeline (`Draft -> Validate -> Guardrail -> Approve -> Publish PAUSED -> AuditLog`)
+- Analytics engine & full React 18 + Vite SPA workspace views
+- Safe Write Pipeline (`GuardedWriteExecutor` + `Draft -> Validate -> Guardrail -> Approve -> Publishing -> Publish PAUSED -> AuditLog`)
 - Connection diagnostics & health checks
 
-### Phase 2 — Website & Conversion Intelligence
-- GTM & GA4 data integration
-- Meta Pixel & Meta Conversions API (CAPI) server-side pipeline
-- Google Search Console (GSC) organic search sync
-- Website raw event ingestion, CRM/Order sync, customer identity resolution, multi-touch attribution
+### Phase 2 — Website, Attribution & Conversion Intelligence (Implemented)
+- Full GA4 Data API `v1beta` integration (`Ga4TrafficDaily`, `Ga4LandingPageDaily`, `FunnelStepDaily`)
+- Meta Pixel & Meta Conversions API (CAPI) + Google Enhanced Click Conversions server-side pipeline
+- Google Search Console (GSC) organic search sync & paid overlap detection
+- First-party order & lead webhooks (`POST/PATCH /webhooks/orders`, `POST/GET /webhooks/leads`), customer identity hashing, and multi-touch attribution
 
-### Phase 3 — AI Marketing Agent
-- AI Marketing Analyst & automated anomaly/opportunity detection
-- Campaign & budget optimization recommendations
-- Creative copy generation & negative keyword suggestions
-- SEO optimization agent (title/meta/content recommendations)
-- Human approval workflow & controlled tool execution
+### Phase 3 & Unit Economics Foundation (`M3-1`–`M3-6` & `M4-3`, Implemented)
+- Recognized Unit Economics (`OrderStatus` filtering, SKU COGS, `AOV`, `Gross/Net Profit`, `POAS`, `MER`, `nCAC`, multi-currency `ExchangeRate`s)
+- Campaign/Ad `trueMetrics`, SKU Ad Profitability, Monthly `BudgetPlan` & VAT Forecast, Customer Cohort LTV & Retention, and Entity Performance (`/analytics/entities/:type/:id`)
+- Deterministic rule-based optimization preview (`/ai/recommendations`, `DETERMINISTIC_RULES_V1`) + Phase 4 guarded agent database foundation (`agent_rules`, `agent_runs`, `proposals`, `action_outcomes`)
 
-### Phase 4 — Ecosystem Expansion
-- TikTok Ads & LinkedIn Ads adapters
-- Additional CRM/e-commerce connectors
-- Advanced incrementality and attribution modeling
-- Optional multi-tenant/workspace SaaS capabilities if expanded beyond internal operations
+### Phase 4 & Ecosystem Expansion (Upcoming)
+- Live LLM Marketing Agent orchestration & automated outcome evaluation loop on top of the `0008` guarded agent tables
+- WooCommerce REST pull adapter (plugging directly into `products`, `orders`, and `order_items`)
+- TikTok Ads & LinkedIn Ads adapters and additional CRM/e-commerce connectors
 
 ---
 
@@ -274,17 +273,17 @@ The AI Marketing Agent operates in a closed, supervised loop:
 | :--- | :--- |
 | **Monorepo** | `pnpm` workspaces (`apps/api`, `apps/web`, `packages/shared`) |
 | **Language** | TypeScript (`strict: true`, no `any`) |
-| **Frontend** | Next.js (App Router), React Server Components + Client Interactive Charts |
-| **UI & Styling** | Tailwind CSS + `shadcn/ui` |
-| **Charts** | Recharts |
-| **Client Data Fetching** | TanStack Query + typed API client using `packages/shared` |
-| **Backend** | NestJS (Modular Monolith: `Controller -> Service -> Repository`) |
-| **Database & ORM** | PostgreSQL + Prisma ORM (plus raw SQL `ON CONFLICT` for bulk upserts) |
-| **Validation** | Zod schemas in `packages/shared` |
+| **Frontend** | React 18 + Vite 6 + React Router 6 SPA |
+| **UI & Styling** | Tailwind CSS + Radix/shadcn UI + `cmdk` + `sonner` + `lucide-react` |
+| **Charts & Tables** | Recharts + TanStack Table v9 |
+| **Client Data Fetching** | TanStack Query v5 + typed API client using `packages/shared` |
+| **Backend** | NestJS (Modular Monolith: `Controller -> Service -> Repository | Adapter Interface`) |
+| **Database & ORM** | PostgreSQL 16 + Prisma ORM (plus raw SQL `ON CONFLICT` for bulk upserts) |
+| **Validation** | Zod schemas in `packages/shared` + `react-hook-form` |
 | **Scheduling** | `@nestjs/schedule` |
 | **Testing** | Jest + Supertest (unit, contract tests with fixtures, e2e tests) |
-| **Code Quality** | ESLint + Prettier |
-| **Local Infra** | Docker Compose (PostgreSQL) |
+| **Code Quality** | ESLint (with boundary rules) + Prettier |
+| **Local Infra** | Docker Compose (PostgreSQL 16 on port `5433`) |
 
 ---
 

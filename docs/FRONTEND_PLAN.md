@@ -37,28 +37,33 @@ src/
 │   ├── providers.tsx             # ThemeProvider, QueryClientProvider, AuthProvider, Toaster
 │   ├── ErrorBoundary.tsx         # Global runtime fallback
 │   ├── router.tsx                # React Router routes + lazy-loaded feature views
-│   └── pages/                    # Thin route wrappers (Login, Setup, Channel, Campaign, Phase 2 placeholders)
+│   └── pages/                    # Thin route wrappers (Login, SetupAdmin, Channel, Campaign, AdPerformance, Draft, BuilderWizard, NotFound)
 │
 ├── core/                         # App-wide singletons & infrastructure (never imports features/ or app/)
-│   ├── api/                      # ApiClient interface, fetch client, ApiError, tokenStore, queryClient
+│   ├── api/                      # ApiClient interface, fetch client, dev-error-reporter, ApiError, tokenStore, queryClient
 │   ├── auth/                     # AuthProvider, AuthGate, auth-api
 │   ├── theme/                    # ThemeProvider (dark/light persisted in localStorage)
 │   ├── config/                   # env (import.meta.env), PLATFORM_REGISTRY, NAVIGATION_GROUPS
 │   ├── workspace/                # GlobalFilterContext (URL-synced), RightPanelContext (Inspector/Copilot)
-│   └── shell/                    # AppShell, Sidebar, Topbar, ModeBadge, LiveModeBanner, CommandPalette, RightPanelDrawer
+│   └── shell/                    # AppShell, Sidebar (+ MobileSidebar), Topbar, ModeBadge, LiveModeBanner (+ API offline banner), CommandPalette, RightPanelDrawer
 │
 ├── shared/                       # Domain-agnostic UI & utilities (never imports features/ or app/)
 │   ├── ui/                       # Radix/shadcn primitives
 │   ├── patterns/                 # PageShell, SectionCard, ChartCard, KpiCard, DataTable, FilterBar,
-│   │                             # EmptyState, ErrorState, StatusBadge, PlatformBadge, DeltaChip, MoneyCell
+│   │                             # EmptyState, ErrorState, StatusBadge, PlatformBadge, DeltaChip, MoneyCell (+ SignedMoneyCell)
 │   ├── charts/                   # TimeseriesChart, ComparisonBarChart, BreakdownBarChart, HeatmapChart, PacingBar
-│   └── utils/                    # cn, format (BigInt money), metrics (labels/glossary/polarity), dates
+│   ├── writes/                   # ConfirmWriteDialog, DiffView, GuardrailChecklist, MoneyInput, TypeToConfirmInput
+│   └── utils/                    # cn, format (BigInt + signed money), metrics (labels/glossary/polarity), dates
 │
 └── features/                     # Self-contained domain modules (never imports app/)
-    ├── overview/                 # Overview KPIs, timeseries, platform mix, pacing, top/bottom campaigns
-    ├── channels/                 # Registry-driven ChannelWorkspace + shared & platform-specific tabs
-    ├── campaigns/                # Campaign detail view (+ Phase 2 guarded edits)
-    └── intelligence/             # Cross-channel & Budget Simulator (+ Phase 2 website/SEO/alerts)
+    ├── overview/                 # Overview KPIs, UnitEconomicsStrip, timeseries, platform mix, pacing, top/bottom campaigns
+    ├── channels/                 # Registry-driven ChannelWorkspace + SearchTerms, QualityScore, AuctionInsights, Creatives, Fatigue, Breakdowns, PlatformAssetsTab
+    ├── campaigns/                # CampaignDetailView (+ guarded status/budget/bidding/negatives) & AdPerformanceView (/analytics/ads/:id, /analytics/ad-groups/:id)
+    ├── intelligence/             # CrossChannelView (P&L waterfall, Budget Simulator, Forecast & VAT, Cohorts & LTV, SKU Profitability) + WebsiteIntelligenceView (GA4 Traffic, Funnel, SEO, Attribution)
+    ├── approvals/                # ApprovalsInboxView (Drafts + Recommendations Preview) & DraftDetailView
+    ├── builder/                  # BuilderHomeView (+ CreativeLibraryTab) & BuilderWizardView (+ MediaAssetPicker & SERP/Feed previews)
+    ├── alerts/                   # AlertsInboxView & detector triggers
+    └── ops/                      # connections/ (ad + GA4/GSC), sync/, audit/, settings/ (Guardrails, Unit Economics & FX, Users, Sessions)
 ```
 
 Each feature folder follows:
@@ -97,15 +102,21 @@ features/<domain>/
 - **F4 Channels & Campaign Detail:** Registry-driven `/channels/google` (Campaigns drill-down, Search Terms waste report, Quality Score, Auction Insights, Breakdowns) & `/channels/meta` (Campaigns/Ad Sets/Ads, Creatives + video funnel, Creative Fatigue, Breakdowns), plus read-only `/campaigns/[id]`.
 - **F5 Cross-Channel & Placeholders:** Blended MER / nCAC / claimed vs. actual orders, marginal ROAS table, interactive `BudgetSimulatorCard`, and clean Phase 2 placeholder pages for all remaining nav links.
 
-### Phase 2 (Writes, Unified Approvals, Ops & AI Readiness)
-> See the full execution-ready milestone specification in **`docs/FRONTEND_PHASE2_PLAN.md`** (`P2-1` through `P2-6`).
+### Phase 2 (Writes, Unified Approvals, Ops & Website/SEO) — COMPLETED (`P2-1`–`P2-6`)
+> Full milestone specification: **`docs/FRONTEND_PHASE2_PLAN.md`** (`P2-1` through `P2-6`).
 
 - **P2-1 Guarded Write Engine:** `shared/writes/` (`ConfirmWriteDialog`, `DiffView`, `GuardrailChecklist`, `MoneyInput`, `TypeToConfirmInput`), campaign/ad-group status, budget, bidding, negative keywords, bulk search-term negatives, and chart annotations.
 - **P2-2 Unified Approvals Inbox (`features/approvals/`):** Human drafts + deterministic recommendations side-by-side (`ActionProposal` + `PROPOSAL_RENDERER_REGISTRY`), Validate -> Approve/Reject -> Publish (`PAUSED`) -> Explicit Activate, and `409 VERSION_CONFLICT` reload handling.
-- **P2-3 Ad Builder Wizard (`features/builder/`):** Multi-step Google/Meta campaign wizard with `GET /discovery/targeting` & `POST /discovery/keyword-ideas`, creative library, and live SERP/Feed previews.
+- **P2-3 Ad Builder Wizard (`features/builder/`):** Multi-step Google/Meta campaign wizard with `GET /discovery/targeting` & `POST /discovery/keyword-ideas`, creative library, media picker, and live SERP/Feed previews.
 - **P2-4 Governance, Ops & Alerts:** `/intelligence/alerts`, `/ops/connections`, `/ops/sync` (live polling), `/ops/audit` (`DiffView`), and `/ops/settings` (Guardrails, Users, Sessions).
 - **P2-5 Website & SEO (`features/intelligence/`):** GA4 Conversion Funnel, GSC SEO vs. Paid overlap, and Multi-Touch Attribution.
 - **P2-6 Performance & Polish:** Vite `manualChunks` bundle splitting, per-route `document.title`, `⌘K` campaign search, keyboard chords, and end-to-end demo QA.
+
+### Phase 3 & Phase 4 (`M4-3`) Additions — COMPLETED
+- **Unit Economics & Complete Metrics:** `CPC`, `CPM`, `AOV`, `Gross/Net Profit` (`SignedMoneyCell`), `POAS`, `MER`, `nCAC`, and P&L waterfall across Overview, Channels, Campaign Detail, and Cross-Channel views, plus honest `"Demo / Rule-Based Preview"` banner on AI Recommendations.
+- **Full GA4, Marketing Connections & SKU COGS/FX:** `Ga4TrafficTab` (Traffic, Channel Groups, Device, Landing Pages), `MarketingIntegrationDialog` for GA4/GSC on `/ops/connections`, and `UnitEconomicsSettingsTab` (SKU COGS & Exchange Rates) on `/ops/settings`.
+- **Cross-Channel & Entity Extensions:** `BudgetForecastCard` (VAT & moving averages), `CohortsTab` (LTV & retention), `ProductsProfitabilityTab` (SKU ad profitability), `AdPerformanceView` (`/analytics/ads/:id`, `/analytics/ad-groups/:id`), and `PlatformAssetsTab` (`/channels/:platform?tab=assets`).
+- **Shell & DX Polish:** Responsive mobile navigation (`MobileSidebar`), API-offline banner with Retry in `LiveModeBanner`, and Vite dev client error forwarding (`/__dev/client-error`).
 
 ---
 
@@ -128,7 +139,7 @@ Hygiene audits:
 
 ## 7. Production SPA Fallback
 
-Because `apps/web` builds to static client-rendered assets via Vite (`apps/web/dist`), configure your static host (Nginx, Caddy, CDN, or NestJS ServeStatic) to rewrite unknown non-asset paths to `/index.html` so direct deep links (`/campaigns/:id`, `/approvals/drafts/:id`, `/builder/:id/edit`) reload cleanly:
+Because `apps/web` builds to static client-rendered assets via Vite (`apps/web/dist`), `apps/web/vercel.json` already configures rewrites to `/index.html`. For self-hosted static servers (Nginx, Caddy, CDN, or NestJS ServeStatic), similarly rewrite unknown non-asset paths to `/index.html` so direct deep links (`/campaigns/:id`, `/approvals/drafts/:id`, `/builder/:id/edit`) reload cleanly:
 
 ```nginx
 location / {
