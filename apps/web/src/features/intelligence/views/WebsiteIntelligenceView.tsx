@@ -30,8 +30,9 @@ export function WebsiteIntelligenceView(): React.ReactElement {
     <PageShell
       title="Website Funnel & SEO"
       description="GA4 conversion funnel, Search Console organic vs. paid search overlap, and multi-touch attribution."
-      hideCompareFilter
+      hideCompareFilter={activeTab !== 'traffic'}
       hidePlatformFilter={activeTab !== 'attribution'}
+      hideAccountFilter={activeTab !== 'attribution'}
     >
       <Tabs value={activeTab} onValueChange={handleTabChange}>
         <TabsList>
