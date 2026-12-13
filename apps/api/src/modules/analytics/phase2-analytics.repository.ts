@@ -490,19 +490,22 @@ export class Phase2AnalyticsRepository {
     landingPageRowsUpserted: number;
     funnelRowsUpserted: number;
   }> {
-    return this.prisma.$transaction(async (tx) => {
-      const trafficRowsUpserted = await this.bulkUpsertGa4Traffic(params.trafficRows, tx);
-      const landingPageRowsUpserted = await this.bulkUpsertGa4LandingPages(
-        params.landingPageRows,
-        tx,
-      );
-      const funnelRowsUpserted = await this.bulkUpsertFunnelSteps(
-        params.funnelRows,
-        params.propertyId,
-        tx,
-      );
-      return { trafficRowsUpserted, landingPageRowsUpserted, funnelRowsUpserted };
-    });
+    return this.prisma.$transaction(
+      async (tx) => {
+        const trafficRowsUpserted = await this.bulkUpsertGa4Traffic(params.trafficRows, tx);
+        const landingPageRowsUpserted = await this.bulkUpsertGa4LandingPages(
+          params.landingPageRows,
+          tx,
+        );
+        const funnelRowsUpserted = await this.bulkUpsertFunnelSteps(
+          params.funnelRows,
+          params.propertyId,
+          tx,
+        );
+        return { trafficRowsUpserted, landingPageRowsUpserted, funnelRowsUpserted };
+      },
+      { timeout: 30_000 },
+    );
   }
 
   async queryGa4Traffic(
