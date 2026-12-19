@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { isApiError } from '@/core/api';
 import { useAuth } from '@/core/auth';
+import { usePageMeta } from '../usePageMeta';
 import {
   Badge,
   Button,
@@ -18,6 +19,10 @@ import {
 } from '@/shared/ui';
 
 export function SetupAdminPage(): React.ReactElement {
+  usePageMeta({
+    title: 'Initial Setup — AdPilot',
+    robots: 'noindex, nofollow',
+  });
   const { setupAdmin } = useAuth();
   const navigate = useNavigate();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

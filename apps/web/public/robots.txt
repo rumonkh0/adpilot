@@ -1,0 +1,15 @@
+User-agent: *
+Allow: /
+Disallow: /login
+Disallow: /setup
+Disallow: /dashboard
+Disallow: /channels/
+Disallow: /campaigns/
+Disallow: /analytics/
+Disallow: /cross-channel
+Disallow: /approvals
+Disallow: /builder
+Disallow: /intelligence/
+Disallow: /ops/
+
+Sitemap: https://selimbadal.com/sitemap.xml

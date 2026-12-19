@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { usePageMeta } from '../usePageMeta';
 
 type ArticleKey = 'asus' | 'mdf' | 'ovijaan' | 'leadership';
 
@@ -239,11 +240,13 @@ export function LandingPage(): React.ReactElement {
     }, 2600);
   };
 
+  usePageMeta({
+    title: 'Selim Badal — Head of Brand Marketing & Thought Leadership',
+    robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+  });
+
   useEffect(() => {
-    const previousTitle = document.title;
-    document.title = 'Selim Badal — Personal Brand & Thought Leadership';
     return () => {
-      document.title = previousTitle;
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }

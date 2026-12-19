@@ -8,6 +8,7 @@ import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { SetupAdminPage } from './pages/SetupAdminPage';
+import { usePageMeta } from './usePageMeta';
 
 const OverviewView = lazy(() =>
   import('@/features/overview').then((m) => ({ default: m.OverviewView })),
@@ -60,6 +61,10 @@ function RouteSkeleton(): React.ReactElement {
 }
 
 function WorkspaceShell(): React.ReactElement {
+  usePageMeta({
+    title: 'AdPilot — Marketing Operations & Analytics',
+    robots: 'noindex, nofollow',
+  });
   return (
     <AuthGate>
       <GlobalFilterProvider>

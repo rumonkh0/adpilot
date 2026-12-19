@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { isApiError } from '@/core/api';
 import { useAuth } from '@/core/auth';
 import { APP_ENV } from '@/core/config/env';
+import { usePageMeta } from '../usePageMeta';
 import {
   Badge,
   Button,
@@ -19,6 +20,10 @@ import {
 } from '@/shared/ui';
 
 export function LoginPage(): React.ReactElement {
+  usePageMeta({
+    title: 'Sign in — AdPilot',
+    robots: 'noindex, nofollow',
+  });
   const { state, login, continueWithDemoToken } = useAuth();
   const navigate = useNavigate();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
