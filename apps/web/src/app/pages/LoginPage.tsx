@@ -1,6 +1,6 @@
 import { LoginRequestSchema, type LoginRequest } from '@adpilot/shared';
 import { zodResolver } from '@hookform/resolvers/zod';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { isApiError } from '@/core/api';
@@ -35,11 +35,17 @@ export function LoginPage(): React.ReactElement {
     (state.status === 'unauthenticated' || state.status === 'authenticated') &&
     (state.authStatus?.staticApiTokenEnabled ?? Boolean(APP_ENV.staticApiToken));
 
+  useEffect(() => {
+    if (state.status === 'authenticated') {
+      navigate('/dashboard', { replace: true });
+    }
+  }, [state.status, navigate]);
+
   const onSubmit = async (values: LoginRequest) => {
     setErrorMsg(null);
     try {
       await login(values);
-      navigate('/', { replace: true });
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setErrorMsg(
         isApiError(err) ? `${err.message} (${err.code})` : 'Sign in failed. Please try again.',
@@ -50,7 +56,7 @@ export function LoginPage(): React.ReactElement {
   const handleDemoLogin = async () => {
     setErrorMsg(null);
     await continueWithDemoToken();
-    navigate('/', { replace: true });
+    navigate('/dashboard', { replace: true });
   };
 
   return (

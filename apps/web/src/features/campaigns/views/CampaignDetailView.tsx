@@ -246,7 +246,7 @@ export function CampaignDetailView({
     return (
       <div className="space-y-4">
         <Button asChild variant="outline" size="sm">
-          <Link to="/">
+          <Link to="/dashboard">
             <ArrowLeft className="h-3.5 w-3.5" />
             Back to Overview
           </Link>

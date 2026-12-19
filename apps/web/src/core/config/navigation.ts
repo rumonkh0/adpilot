@@ -34,7 +34,7 @@ export const NAVIGATION_GROUPS: NavGroupConfig[] = [
       {
         id: 'overview',
         label: 'Overview',
-        href: '/',
+        href: '/dashboard',
         icon: 'layout-dashboard',
         phase: 1,
         shortcut: 'g o',

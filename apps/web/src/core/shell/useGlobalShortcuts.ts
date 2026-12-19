@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 const CHORD_ROUTES: Record<string, string> = {
-  o: '/',
+  o: '/dashboard',
   g: '/channels/google',
   m: '/channels/meta',
   a: '/approvals',

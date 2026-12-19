@@ -4,6 +4,7 @@ import { AuthGate } from '@/core/auth';
 import { AppShell } from '@/core/shell';
 import { GlobalFilterProvider, RightPanelProvider } from '@/core/workspace';
 import { Skeleton } from '@/shared/ui';
+import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { SetupAdminPage } from './pages/SetupAdminPage';
@@ -75,13 +76,13 @@ function WorkspaceShell(): React.ReactElement {
 }
 
 export const router = createBrowserRouter([
+  { path: '/', element: <LandingPage /> },
   { path: '/login', element: <LoginPage /> },
   { path: '/setup', element: <SetupAdminPage /> },
   {
-    path: '/',
     element: <WorkspaceShell />,
     children: [
-      { index: true, element: <OverviewView /> },
+      { path: '/dashboard', element: <OverviewView /> },
       { path: 'channels/:platform', element: <ChannelRoutePage /> },
       { path: 'google', element: <Navigate to="/channels/google" replace /> },
       { path: 'meta', element: <Navigate to="/channels/meta" replace /> },

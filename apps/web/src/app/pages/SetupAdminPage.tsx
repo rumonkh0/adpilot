@@ -34,7 +34,7 @@ export function SetupAdminPage(): React.ReactElement {
     setErrorMsg(null);
     try {
       await setupAdmin(values);
-      navigate('/', { replace: true });
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setErrorMsg(
         isApiError(err) ? `${err.message} (${err.code})` : 'Admin setup failed.',

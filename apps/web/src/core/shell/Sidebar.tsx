@@ -40,8 +40,8 @@ const ICON_MAP: Record<NavItemConfig['icon'], React.ComponentType<{ className?: 
 };
 
 function isNavItemActive(pathname: string, href: string): boolean {
-  if (href === '/') {
-    return pathname === '/';
+  if (href === '/dashboard') {
+    return pathname === '/dashboard';
   }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
@@ -139,7 +139,7 @@ export function MobileSidebar({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="left" className="w-72 max-w-[85vw] p-0 md:hidden">
         <div className="flex h-14 items-center border-b border-border px-4">
-          <Link to="/" onClick={() => onOpenChange(false)} className="flex items-center gap-2.5">
+          <Link to="/dashboard" onClick={() => onOpenChange(false)} className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-bold text-primary-foreground shadow-sm">
               AP
             </div>
@@ -184,7 +184,7 @@ export function Sidebar(): React.ReactElement {
     >
       <div className="flex h-14 items-center justify-between border-b border-border px-3.5">
         <Link
-          to="/"
+          to="/dashboard"
           className={cn(
             'flex items-center gap-2.5 overflow-hidden',
             collapsed && 'justify-center',

@@ -13,7 +13,7 @@ export function NotFoundPage(): React.ReactElement {
         The requested workspace view or entity could not be located.
       </p>
       <Button asChild size="sm" className="mt-2">
-        <Link to="/">Return to Overview</Link>
+        <Link to="/dashboard">Return to Overview</Link>
       </Button>
     </div>
   );

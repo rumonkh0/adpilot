@@ -27,26 +27,28 @@ import { ModeBadge } from './ModeBadge';
 
 function useBreadcrumbs(): Array<{ label: string; href: string }> {
   const { pathname } = useLocation();
-  if (pathname === '/') {
-    return [{ label: 'Overview', href: '/' }];
+  if (pathname === '/dashboard') {
+    return [{ label: 'Overview', href: '/dashboard' }];
   }
 
-  const matched = ALL_NAV_ITEMS.find((item) => item.href !== '/' && pathname.startsWith(item.href));
+  const matched = ALL_NAV_ITEMS.find(
+    (item) => item.href !== '/dashboard' && pathname.startsWith(item.href),
+  );
   if (matched) {
     return [
-      { label: 'Workspace', href: '/' },
+      { label: 'Workspace', href: '/dashboard' },
       { label: matched.label, href: matched.href },
     ];
   }
 
   if (pathname.startsWith('/campaigns/')) {
     return [
-      { label: 'Workspace', href: '/' },
+      { label: 'Workspace', href: '/dashboard' },
       { label: 'Campaign Detail', href: pathname },
     ];
   }
 
-  return [{ label: 'Workspace', href: '/' }];
+  return [{ label: 'Workspace', href: '/dashboard' }];
 }
 
 export function Topbar({
